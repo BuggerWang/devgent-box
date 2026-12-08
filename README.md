@@ -8,14 +8,15 @@
 Unify CodeGraph, databases, search, SSH/Docker, and project memory behind one encrypted MCP gateway — built for minimal token overhead.</p>
 
 <p>
-  <!-- Uncomment dynamic Release/Stars/CI badges once the repository is Public:
-  <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&labelColor=14171c&color=10b981" alt="Release" /></a>
-  <a href="https://github.com/BuggerWang/devgent-box/stargazers"><img src="https://img.shields.io/github/stars/BuggerWang/devgent-box?style=flat-square&labelColor=14171c&color=272c35" alt="Stars" /></a>
+  <!-- After switching the repo to Public, swap the Release badge to dynamic:
+  <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=10b981" alt="Release" /></a>
+  <a href="https://github.com/BuggerWang/devgent-box/stargazers"><img src="https://img.shields.io/github/stars/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=f59e0b" alt="Stars" /></a>
   -->
-  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-10b981?style=flat-square&labelColor=14171c" alt="MCP Streamable HTTP" />
-  <img src="https://img.shields.io/badge/Local--First-Single%20Binary-272c35?style=flat-square&labelColor=14171c" alt="Local-First Single Binary" />
-  <img src="https://img.shields.io/badge/Vault-AES--256--GCM-272c35?style=flat-square&labelColor=14171c" alt="AES-256-GCM Vault" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-272c35?style=flat-square&labelColor=14171c" alt="MIT License" /></a>
+  <a href="../../releases"><img src="https://img.shields.io/badge/Release-v0.1.0-10b981?style=flat-square&logo=github&logoColor=white&labelColor=1e232a" alt="Release v0.1.0" /></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2563eb?style=flat-square&labelColor=1e232a" alt="macOS · Linux · Windows" /></a>
+  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6366f1?style=flat-square&labelColor=1e232a" alt="MCP Streamable HTTP" />
+  <img src="https://img.shields.io/badge/Go%20%2B%20React-Single%20Binary-0284c7?style=flat-square&logo=go&logoColor=white&labelColor=1e232a" alt="Go + React Single Binary" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square&labelColor=1e232a" alt="MIT License" /></a>
 </p>
 
 <table>
@@ -32,11 +33,7 @@ Unify CodeGraph, databases, search, SSH/Docker, and project memory behind one en
 
 <br />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.webp" />
-  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.webp" />
-  <img src="./docs/assets/hero-dark.webp" alt="Devgent Box Console — 12-Week Token Heatmap & Observability" width="100%" />
-</picture>
+<img src="./docs/assets/demo.gif" alt="Devgent Box Live Console Tour — Token Heatmap, SQL Console, CodeGraph & Multi-Agent Control Plane" width="100%" />
 
 </div>
 
@@ -152,13 +149,17 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
 </table>
 
 <details>
-<summary><strong>More Screenshots &amp; Live Console Tour</strong> (Animated GIF · Config Modals · Cross-IDE Rules Sync · Custom Tools)</summary>
+<summary><strong>More Screenshots</strong> (12-Week Heatmap Dark/Light · Config Modals · Cross-IDE Rules Sync · Custom Tools)</summary>
 
 <br />
 
 <div align="center">
-  <p><strong>Interactive Console Tour</strong></p>
-  <img src="./docs/assets/demo.gif" alt="Devgent Box Console Tour" width="94%" />
+  <p><strong>12-Week Token Heatmap &amp; Tool Observability (Auto Dark / Light)</strong></p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.webp" />
+    <img src="./docs/assets/hero-dark.webp" alt="12-Week Token Heatmap & Tool Observability" width="96%" />
+  </picture>
 </div>
 
 <br />

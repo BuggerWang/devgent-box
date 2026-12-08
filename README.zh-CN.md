@@ -8,14 +8,15 @@
 将代码图谱、数据库、全文检索、SSH/Docker 与项目记忆收拢为一个本地加密 MCP 网关——统一工程上下文，极致省 Token。</p>
 
 <p>
-  <!-- 仓库切为 Public 后可取消注释动态 Release / Stars 徽章：
-  <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&labelColor=14171c&color=10b981" alt="Release" /></a>
-  <a href="https://github.com/BuggerWang/devgent-box/stargazers"><img src="https://img.shields.io/github/stars/BuggerWang/devgent-box?style=flat-square&labelColor=14171c&color=272c35" alt="Stars" /></a>
+  <!-- 仓库切为 Public 后可替换为动态 Release / Stars 徽章：
+  <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=10b981" alt="Release" /></a>
+  <a href="https://github.com/BuggerWang/devgent-box/stargazers"><img src="https://img.shields.io/github/stars/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=f59e0b" alt="Stars" /></a>
   -->
-  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-10b981?style=flat-square&labelColor=14171c" alt="MCP Streamable HTTP" />
-  <img src="https://img.shields.io/badge/Local--First-%E5%8D%95%E6%96%87%E4%BB%B6%E9%9B%B6%E4%BE%9D%E8%B5%96-272c35?style=flat-square&labelColor=14171c" alt="单文件零依赖" />
-  <img src="https://img.shields.io/badge/Vault-AES--256--GCM-272c35?style=flat-square&labelColor=14171c" alt="AES-256-GCM 密库" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-272c35?style=flat-square&labelColor=14171c" alt="MIT License" /></a>
+  <a href="../../releases"><img src="https://img.shields.io/badge/Release-v0.1.0-10b981?style=flat-square&logo=github&logoColor=white&labelColor=1e232a" alt="Release v0.1.0" /></a>
+  <a href="#快速开始"><img src="https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2563eb?style=flat-square&labelColor=1e232a" alt="macOS · Linux · Windows" /></a>
+  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6366f1?style=flat-square&labelColor=1e232a" alt="MCP Streamable HTTP" />
+  <img src="https://img.shields.io/badge/Go%20%2B%20React-%E5%8D%95%E6%96%87%E4%BB%B6-0284c7?style=flat-square&logo=go&logoColor=white&labelColor=1e232a" alt="Go + React 单文件" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square&labelColor=1e232a" alt="MIT License" /></a>
 </p>
 
 <table>
@@ -32,11 +33,7 @@
 
 <br />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.webp" />
-  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.webp" />
-  <img src="./docs/assets/hero-dark.webp" alt="Devgent Box 控制台 — 12 周 Token 热力图与工具观测" width="100%" />
-</picture>
+<img src="./docs/assets/demo.gif" alt="Devgent Box 控制台实景演示 — Token 热力图、数据库脱敏、代码图谱与多客户端总控台" width="100%" />
 
 </div>
 
@@ -152,13 +149,17 @@ make build
 </table>
 
 <details>
-<summary><strong>展开更多界面与 8 屏动图巡览</strong>（实景 GIF · 居中配置弹窗 · 跨 IDE 规则同步 · 自定义工具）</summary>
+<summary><strong>展开更多高清界面</strong>（12 周深浅自适应热力图 · 居中配置弹窗 · 跨 IDE 规则同步 · 自定义工具）</summary>
 
 <br />
 
 <div align="center">
-  <p><strong>控制台 8 屏实景巡览</strong></p>
-  <img src="./docs/assets/demo.gif" alt="Devgent Box 控制台动图" width="94%" />
+  <p><strong>12 周 Token 热力图与工具观测（随 GitHub 深/浅色主题自动切换）</strong></p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.webp" />
+    <img src="./docs/assets/hero-dark.webp" alt="12 周 Token 热力图与工具观测" width="96%" />
+  </picture>
 </div>
 
 <br />
