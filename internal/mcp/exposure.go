@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	extconn "github.com/loreline/loreline-hub/internal/connectors/ext"
-	"github.com/loreline/loreline-hub/internal/policy"
+	extconn "github.com/BuggerWang/devgent-box/internal/connectors/ext"
+	"github.com/BuggerWang/devgent-box/internal/policy"
 )
 
 type assetAvailability struct {

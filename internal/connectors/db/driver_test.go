@@ -3,7 +3,7 @@ package dbconn
 import (
 	"testing"
 
-	"github.com/loreline/loreline-hub/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
 func TestWithDatabaseMultiTenantSwitchingAndSafety(t *testing.T) {

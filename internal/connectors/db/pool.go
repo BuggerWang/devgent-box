@@ -14,8 +14,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/loreline/loreline-hub/internal/netutil"
-	"github.com/loreline/loreline-hub/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/netutil"
+	"github.com/BuggerWang/devgent-box/internal/store"
 	"github.com/redis/go-redis/v9"
 )
 

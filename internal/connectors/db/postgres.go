@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/loreline/loreline-hub/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
 type postgresDriver struct {

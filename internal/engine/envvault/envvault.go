@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/loreline/loreline-hub/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
 type Service struct {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loreline/loreline-hub/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/policy"
 )
 
 // registerDomainAggregatorTools registers the 4 intuitive Domain-Root tools used in `compact` exposure mode

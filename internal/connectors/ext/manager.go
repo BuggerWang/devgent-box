@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
 type Manager struct {

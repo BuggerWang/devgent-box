@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	dbconn "github.com/loreline/loreline-hub/internal/connectors/db"
-	"github.com/loreline/loreline-hub/internal/engine/codegraph"
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
-	"github.com/loreline/loreline-hub/internal/vault"
+	dbconn "github.com/BuggerWang/devgent-box/internal/connectors/db"
+	"github.com/BuggerWang/devgent-box/internal/engine/codegraph"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 )
 
 func openPhase2TestServer(t *testing.T) (*Server, *store.Store, store.Workspace) {

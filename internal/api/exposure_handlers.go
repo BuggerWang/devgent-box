@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
-	"github.com/loreline/loreline-hub/skills"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/BuggerWang/devgent-box/skills"
 )
 
 func (s *Server) registerExposureRoutes() {

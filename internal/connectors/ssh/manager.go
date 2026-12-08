@@ -17,11 +17,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/loreline/loreline-hub/internal/netutil"
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
-	"github.com/loreline/loreline-hub/internal/telemetry"
-	"github.com/loreline/loreline-hub/internal/vault"
+	"github.com/BuggerWang/devgent-box/internal/netutil"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/telemetry"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )

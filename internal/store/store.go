@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/vault"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 	_ "modernc.org/sqlite"
 )
 

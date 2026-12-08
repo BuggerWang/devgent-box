@@ -212,7 +212,7 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
 <summary><strong>Inspect repository layout</strong> (Pure-Go zero-CGO backend + embedded React 19 console)</summary>
 
 ```text
-cmd/loreline-hub/         Single-binary CLI entrypoint (serve / run / doctor / version)
+cmd/devgent-box/          Single-binary CLI entrypoint (serve / run / doctor / version)
 internal/
   vault/                  Argon2id + AES-256-GCM local credential vault
   store/                  Pure-Go SQLite (WAL mode) & tiered audit compaction

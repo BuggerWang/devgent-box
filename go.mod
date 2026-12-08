@@ -1,4 +1,4 @@
-module github.com/loreline/loreline-hub
+module github.com/BuggerWang/devgent-box
 
 go 1.27.4
 

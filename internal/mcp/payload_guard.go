@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/loreline/loreline-hub/internal/engine/scm"
-	"github.com/loreline/loreline-hub/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/engine/scm"
+	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
 const (

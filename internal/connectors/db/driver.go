@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
-	"github.com/loreline/loreline-hub/internal/telemetry"
-	"github.com/loreline/loreline-hub/internal/vault"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/telemetry"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 )
 
 // TunnelDialer abstracts SSH jump-host tunneling (Dependency Inversion).

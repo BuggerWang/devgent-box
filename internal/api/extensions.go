@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	searchconn "github.com/loreline/loreline-hub/internal/connectors/search"
-	"github.com/loreline/loreline-hub/internal/engine/project"
-	"github.com/loreline/loreline-hub/internal/engine/runner"
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
+	searchconn "github.com/BuggerWang/devgent-box/internal/connectors/search"
+	"github.com/BuggerWang/devgent-box/internal/engine/project"
+	"github.com/BuggerWang/devgent-box/internal/engine/runner"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
 func decodeJSON(r *http.Request, dst any) error {

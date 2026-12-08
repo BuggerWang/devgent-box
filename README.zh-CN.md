@@ -212,7 +212,7 @@ make build
 <summary><strong>展开目录结构</strong>（纯 Go 零 CGO 后端 + 内嵌 React 19 控制台）</summary>
 
 ```text
-cmd/loreline-hub/         单文件 CLI 入口（serve / run / doctor / version）
+cmd/devgent-box/          单文件 CLI 入口（serve / run / doctor / version）
 internal/
   vault/                  Argon2id + AES-256-GCM 本地凭据密库
   store/                  纯 Go SQLite（WAL 模式）与分层审计压缩

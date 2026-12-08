@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/loreline/loreline-hub/skills"
+	"github.com/BuggerWang/devgent-box/skills"
 )
 
 //go:embed registry.json

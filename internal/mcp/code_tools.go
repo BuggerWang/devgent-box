@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loreline/loreline-hub/internal/engine/codegraph"
-	"github.com/loreline/loreline-hub/internal/engine/scm"
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/engine/codegraph"
+	"github.com/BuggerWang/devgent-box/internal/engine/scm"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
 func (s *Server) SetCodeGraphEngine(cg *codegraph.Engine) {

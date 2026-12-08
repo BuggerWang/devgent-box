@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/vault"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 )
 
 func TestToolObservabilityHeatmapsAndDrilldown(t *testing.T) {

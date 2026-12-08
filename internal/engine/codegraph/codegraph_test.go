@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/loreline/loreline-hub/internal/store"
-	"github.com/loreline/loreline-hub/internal/vault"
+	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 )
 
 func TestMultiLanguageCodeGraphAndFTS5(t *testing.T) {

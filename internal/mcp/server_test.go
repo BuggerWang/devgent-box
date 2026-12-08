@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	dbconn "github.com/loreline/loreline-hub/internal/connectors/db"
-	sshconn "github.com/loreline/loreline-hub/internal/connectors/ssh"
-	"github.com/loreline/loreline-hub/internal/engine/envvault"
-	"github.com/loreline/loreline-hub/internal/policy"
-	"github.com/loreline/loreline-hub/internal/store"
-	"github.com/loreline/loreline-hub/internal/telemetry"
-	"github.com/loreline/loreline-hub/internal/vault"
+	dbconn "github.com/BuggerWang/devgent-box/internal/connectors/db"
+	sshconn "github.com/BuggerWang/devgent-box/internal/connectors/ssh"
+	"github.com/BuggerWang/devgent-box/internal/engine/envvault"
+	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/telemetry"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 )
 
 func TestMCPDynamicScopeAndEnvSchemaSafety(t *testing.T) {

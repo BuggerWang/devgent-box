@@ -8,16 +8,16 @@ build-web:
 	cd web && pnpm build
 
 build: build-web
-	CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BIN_DIR)/$(APP_NAME) ./cmd/loreline-hub
+	CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BIN_DIR)/$(APP_NAME) ./cmd/devgent-box
 
 build-go:
-	CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BIN_DIR)/$(APP_NAME) ./cmd/loreline-hub
+	CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BIN_DIR)/$(APP_NAME) ./cmd/devgent-box
 
 test:
 	CGO_ENABLED=0 go test ./...
 
 dev-api:
-	go run ./cmd/loreline-hub serve --addr 127.0.0.1:7420
+	go run ./cmd/devgent-box serve --addr 127.0.0.1:7420
 
 dev-web:
 	cd web && pnpm dev
