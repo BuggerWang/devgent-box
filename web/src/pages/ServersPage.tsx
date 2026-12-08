@@ -1,0 +1,1299 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowUp,
+  ChevronRight,
+  Clock,
+  Copy,
+  Cpu,
+  Download,
+  ExternalLink,
+  FileText,
+  Folder,
+  HardDrive,
+  Maximize2,
+  Minimize2,
+  Network,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Server,
+  Terminal as TerminalIcon,
+} from 'lucide-react';
+import {
+  api,
+  type DockerContainer,
+  type EphemeralStatus,
+  type HostMetricPoint,
+  type ImportedSSHHost,
+  type RemoteFileEntry,
+  type SSHHost,
+} from '../lib/api';
+import {
+  AetherSelect,
+  CenterModal,
+  ChoicePills,
+  CollapsibleSection,
+  ConfirmAction,
+  FormField,
+  FormSection,
+  GlassCard,
+  PrimaryButton,
+  RingGauge,
+  SegmentedTabs,
+  SparkAreaChart,
+  useToast,
+} from '../components/Primitives';
+import { WebTerminal } from '../components/WebTerminal';
+import { RecordDetailModal } from '../components/RecordDetailModal';
+import { RemoteDirPicker } from '../components/ResourcePickers';
+
+const EMPTY_SSH_FORM = {
+  id: '',
+  alias: '',
+  host: '',
+  port: 22,
+  username: 'root',
+  auth_type: 'key' as 'key' | 'password' | 'agent',
+  secret: '',
+  passphrase: '',
+  key_path: '~/.ssh/id_ed25519',
+  jump_host_id: '',
+  proxy_url: '',
+  web_url: '',
+  fingerprint: '',
+  allowed_roots: '/var/log, /srv',
+  note: '',
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function ServersPage({ workspaceId }: { workspaceId: string }) {
+  const toast = useToast();
+  const [hosts, setHosts] = useState<SSHHost[]>([]);
+  const [hostSearch, setHostSearch] = useState('');
+  const [activeId, setActiveId] = useState('');
+  const [tab, setTab] = useState<'monitor' | 'docker' | 'pty' | 'sftp' | 'memo'>('monitor');
+
+  // Detailed Probe state
+  const [metrics, setMetrics] = useState<{ current: HostMetricPoint; history: HostMetricPoint[] } | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [probeDetailTab, setProbeDetailTab] = useState<'procs' | 'disks' | 'ports'>('procs');
+  const [procSort, setProcSort] = useState<'cpu' | 'mem'>('cpu');
+  const [detailModal, setDetailModal] = useState<{
+    title: string;
+    subtitle?: string;
+    records: Record<string, any>[];
+    index: number;
+  } | null>(null);
+  const [errMsg, setErrMsg] = useState('');
+
+  // Docker state
+  const [containers, setContainers] = useState<DockerContainer[]>([]);
+  const [logContainer, setLogContainer] = useState('');
+  const [dockerLog, setDockerLog] = useState('');
+  const [dockerFilter, setDockerFilter] = useState('');
+  const [dockerTail, setDockerTail] = useState('150');
+
+  // SFTP dual-pane state
+  const [sftpPath, setSftpPath] = useState('/');
+  const [sftpEntries, setSftpEntries] = useState<RemoteFileEntry[]>([]);
+  const [sftpFilter, setSftpFilter] = useState('');
+  const [sftpFullscreen, setSftpFullscreen] = useState(false);
+  const [filePreview, setFilePreview] = useState<{ path: string; content: string; truncated?: boolean } | null>(null);
+
+  const [noteDraft, setNoteDraft] = useState('');
+  const [rootsDraft, setRootsDraft] = useState('');
+
+  // Ephemeral bastion token
+  const [ephStatus, setEphStatus] = useState<EphemeralStatus>({ active: false, remaining_sec: 0 });
+  const [ephOpen, setEphOpen] = useState(false);
+  const [ephSecret, setEphSecret] = useState('');
+  const [ephTTL, setEphTTL] = useState('240');
+
+  // Create / Edit Drawer
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [importedList, setImportedList] = useState<ImportedSSHHost[]>([]);
+  const [form, setForm] = useState({ ...EMPTY_SSH_FORM });
+  const [testMsg, setTestMsg] = useState('');
+
+  const active = hosts.find((h) => h.id === activeId) ?? hosts[0];
+
+  const visibleHosts = useMemo(() => {
+    const q = hostSearch.trim().toLowerCase();
+    if (!q) return hosts;
+    return hosts.filter((h) => h.alias.toLowerCase().includes(q) || h.host.toLowerCase().includes(q));
+  }, [hosts, hostSearch]);
+
+  const reload = async () => {
+    const list = await api.listServers(workspaceId);
+    setHosts(list);
+    if (list.length > 0 && !list.some((x) => x.id === activeId)) {
+      setActiveId(list[0].id);
+    }
+  };
+
+  useEffect(() => {
+    reload();
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (!active) return;
+    setNoteDraft(active.note || '');
+    setRootsDraft((active.allowed_roots || []).join(', '));
+    setMetrics(null);
+    setContainers([]);
+    setLogContainer('');
+    setDockerLog('');
+    setFilePreview(null);
+    setErrMsg('');
+    api.getEphemeral(active.id).then(setEphStatus).catch(() => {});
+  }, [active?.id]);
+
+  useEffect(() => {
+    if (!active) return;
+    if (tab === 'monitor' && !metrics) fetchMetrics(active);
+    if (tab === 'docker' && containers.length === 0) fetchDocker(active);
+    if (tab === 'sftp' && sftpEntries.length === 0) fetchSFTP(active, active.allowed_roots?.[0] || '/');
+  }, [active?.id, tab]);
+
+  const fetchMetrics = async (h: SSHHost) => {
+    setErrMsg('');
+    setProbing(true);
+    try {
+      setMetrics(await api.serverMetrics(h.id));
+    } catch (e: any) {
+      setErrMsg(e.message);
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const fetchDocker = async (h: SSHHost) => {
+    setErrMsg('');
+    try {
+      const list = await api.serverDocker(h.id);
+      setContainers(list);
+      if (list.length > 0 && !logContainer) {
+        loadDockerLog(list[0].names, Number(dockerTail));
+      }
+    } catch (e: any) {
+      setErrMsg(e.message);
+    }
+  };
+
+  const loadDockerLog = async (name: string, tailNum = Number(dockerTail)) => {
+    if (!active) return;
+    setLogContainer(name);
+    setDockerLog('加载日志中...');
+    try {
+      const res = await api.serverDockerLogs(active.id, name, tailNum);
+      setDockerLog(res.logs || '(empty)');
+    } catch (e: any) {
+      setDockerLog(e.message);
+    }
+  };
+
+  const fetchSFTP = async (h: SSHHost, dir: string) => {
+    setErrMsg('');
+    try {
+      const res = await api.serverSFTP(h.id, dir);
+      setSftpPath(res.path);
+      setSftpEntries(res.entries);
+    } catch (e: any) {
+      setErrMsg(e.message);
+    }
+  };
+
+  const jumpToSFTPPath = (dir: string) => {
+    if (!active) return;
+    setTab('sftp');
+    setSftpPath(dir);
+    fetchSFTP(active, dir);
+  };
+
+  const previewRemoteFile = async (p: string) => {
+    if (!active) return;
+    try {
+      const res = await api.serverSFTPRead(active.id, p);
+      setFilePreview({ path: res.path, content: res.content, truncated: res.truncated });
+    } catch (e: any) {
+      setErrMsg(e.message);
+    }
+  };
+
+  const openCreate = () => {
+    setForm({ ...EMPTY_SSH_FORM });
+    setImportedList([]);
+    setTestMsg('');
+    setDrawerOpen(true);
+  };
+
+  const openEdit = (h: SSHHost) => {
+    setForm({
+      id: h.id,
+      alias: h.alias,
+      host: h.host,
+      port: h.port,
+      username: h.username,
+      auth_type: h.auth_type,
+      secret: '',
+      passphrase: '',
+      key_path: h.key_path || '',
+      jump_host_id: h.jump_host_id || '',
+      proxy_url: h.proxy_url || '',
+      web_url: h.web_url || '',
+      fingerprint: h.fingerprint || '',
+      allowed_roots: (h.allowed_roots || []).join(', '),
+      note: h.note || '',
+    });
+    setImportedList([]);
+    setTestMsg('');
+    setDrawerOpen(true);
+  };
+
+  const handleImportConfig = async () => {
+    try {
+      const items = await api.importSSHConfig();
+      setImportedList(items);
+      if (items.length === 0) toast('~/.ssh/config 未发现可导入主机', 'info');
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+
+  const handleTestUnsaved = async () => {
+    setTestMsg('测试中...');
+    try {
+      const res = await api.testUnsavedServer({
+        ...form,
+        allowed_roots: form.allowed_roots.split(',').map((s) => s.trim()).filter(Boolean),
+      });
+      if (res.ok) {
+        if (res.fingerprint) setForm((f) => ({ ...f, fingerprint: res.fingerprint! }));
+        setTestMsg(`✓ ${res.latency_ms}ms${res.has_docker ? ' · Docker' : ''}`);
+      } else {
+        setTestMsg(`✗ ${res.error}`);
+      }
+    } catch (e: any) {
+      setTestMsg(`✗ ${e.message}`);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!form.alias.trim() || !form.host.trim() || !form.username.trim()) {
+      toast('请填写别名、主机和用户名', 'err');
+      return;
+    }
+    const payload = {
+      ...form,
+      allowed_roots: form.allowed_roots.split(',').map((s) => s.trim()).filter(Boolean),
+    };
+    try {
+      if (form.id) {
+        await api.updateServer(form.id, payload);
+        toast('主机配置已更新');
+      } else {
+        const created = await api.createServer(workspaceId, payload);
+        setActiveId(created.id);
+        toast('主机已加密保存');
+      }
+      setDrawerOpen(false);
+      await reload();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+
+  const saveEphemeral = async () => {
+    if (!active || !ephSecret.trim()) return;
+    const st = await api.setEphemeral(active.id, ephSecret.trim(), Number(ephTTL));
+    setEphStatus(st);
+    setEphSecret('');
+    setEphOpen(false);
+    toast('堡垒机临时令牌已生效（仅存内存）');
+  };
+
+  const cur = metrics?.current;
+
+  const sortedProcs = useMemo(() => {
+    const list = [...(cur?.top_procs ?? [])];
+    list.sort((a, b) => (procSort === 'cpu' ? b.cpu - a.cpu : b.mem - a.mem));
+    return list;
+  }, [cur?.top_procs, procSort]);
+
+  const filteredSftpEntries = useMemo(() => {
+    const q = sftpFilter.trim().toLowerCase();
+    const list = q ? sftpEntries.filter((e) => e.name.toLowerCase().includes(q)) : sftpEntries;
+    return [...list].sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name));
+  }, [sftpEntries, sftpFilter]);
+
+  const filteredDockerLogs = useMemo(() => {
+    if (!dockerFilter.trim()) return dockerLog;
+    const q = dockerFilter.trim().toLowerCase();
+    return dockerLog
+      .split('\n')
+      .filter((ln) => ln.toLowerCase().includes(q))
+      .join('\n');
+  }, [dockerLog, dockerFilter]);
+
+  const pathBreadcrumbs = useMemo(() => {
+    const clean = sftpPath.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+    if (clean === '/') return [{ label: '/', full: '/' }];
+    const parts = clean.split('/').filter(Boolean);
+    return [
+      { label: '/', full: '/' },
+      ...parts.map((seg, i) => ({
+        label: seg,
+        full: '/' + parts.slice(0, i + 1).join('/'),
+      })),
+    ];
+  }, [sftpPath]);
+
+  const parentDir = () => {
+    const clean = sftpPath.replace(/\/+/g, '/').replace(/\/$/, '');
+    const idx = clean.lastIndexOf('/');
+    return idx <= 0 ? '/' : clean.slice(0, idx);
+  };
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden stagger-in">
+      {hosts.length === 0 ? (
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="max-w-lg mx-auto py-12">
+          <GlassCard className="p-10 text-center space-y-5">
+            <div className="w-14 h-14 mx-auto rounded-2xl border border-[var(--border-bright)] bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+              <Server className="w-7 h-7" />
+            </div>
+            <div className="text-[17px] font-semibold">暂无服务器</div>
+            <PrimaryButton onClick={openCreate} className="px-5 py-2.5">
+              <Plus className="w-4 h-4" />
+              添加服务器
+            </PrimaryButton>
+          </GlassCard>
+        </div>
+        </div>
+      ) : (
+        <>
+          {/* Compact Full-Width Top Resource Strip (Replaces bulky 1/3 left column) */}
+          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5 flex-1 min-w-0">
+                {visibleHosts.map((h) => {
+                  const selected = active?.id === h.id;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => setActiveId(h.id)}
+                      className={`shrink-0 px-3.5 py-1.5 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer ${
+                        selected
+                          ? 'border-emerald-500/45 bg-emerald-500/10 text-[var(--text-main)] shadow-xs'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 text-[var(--text-sub)] hover:border-[var(--border-bright)]'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${selected ? 'bg-emerald-400' : 'bg-zinc-400/70'}`} />
+                      <span className="text-[13.5px] font-semibold font-mono-num">{h.alias}</span>
+                      <span className="text-[12px] font-mono-num text-[var(--text-muted)] hidden sm:inline">
+                        {h.username}@{h.host}
+                      </span>
+                      {h.jump_host_id && <span className="text-[10.5px] font-mono-num px-1.5 rounded bg-indigo-500/15 text-indigo-400">跳板</span>}
+                      {h.proxy_url && <span className="text-[10.5px] font-mono-num px-1.5 rounded bg-amber-500/15 text-amber-400">代理</span>}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {hosts.length > 5 && (
+                  <div className="relative w-44">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={hostSearch}
+                      onChange={(e) => setHostSearch(e.target.value)}
+                      placeholder="筛选主机..."
+                      className="field-input py-1.5 pl-8 text-[12.5px] font-mono-num"
+                    />
+                  </div>
+                )}
+                <button
+                  onClick={openCreate}
+                  className="btn-press px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] text-[13px] font-medium text-[var(--accent-cyan)] hover:bg-sky-500/8 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 添加
+                </button>
+              </div>
+            </div>
+
+            {active && (
+              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between flex-wrap gap-3">
+                <SegmentedTabs
+                  value={tab}
+                  onChange={setTab}
+                  items={[
+                    { id: 'monitor', label: '探针监控' },
+                    { id: 'docker', label: 'Docker' },
+                    { id: 'pty', label: '终端' },
+                    { id: 'sftp', label: 'SFTP' },
+                    { id: 'memo', label: '记忆' },
+                  ]}
+                />
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  {active.web_url && (
+                    <a
+                      href={active.web_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-[var(--accent-cyan)] flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Web 堡垒机
+                    </a>
+                  )}
+                  <button
+                    onClick={() => setEphOpen(true)}
+                    className={`btn-press px-2.5 py-1.5 rounded-xl border text-[12.5px] font-mono-num flex items-center gap-1.5 cursor-pointer ${
+                      ephStatus.active
+                        ? 'border-amber-500/45 bg-amber-500/12 text-amber-400'
+                        : 'border-[var(--border-subtle)] text-[var(--text-sub)] hover:border-[var(--border-bright)]'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    {ephStatus.active ? `临时令牌 ${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
+                  </button>
+                  {tab === 'monitor' && (
+                    <button
+                      onClick={() => fetchMetrics(active)}
+                      disabled={probing}
+                      className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-emerald-400 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} /> 刷新
+                    </button>
+                  )}
+                  <button
+                    onClick={() => openEdit(active)}
+                    className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> 编辑
+                  </button>
+                  <ConfirmAction
+                    onConfirm={async () => {
+                      await api.deleteServer(active.id);
+                      reload();
+                      toast(`已删除 ${active.alias}`);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {errMsg && <div className="p-3.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[13px] font-mono-num text-rose-400">{errMsg}</div>}
+
+          {active && (
+            <>
+              {/* TAB 1: DETAILED ZERO-AGENT PROBE */}
+              {tab === 'monitor' && (
+                <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
+                  {/* Host Hardware & OS Profile Bar */}
+                  <GlassCard className="px-5 py-3.5 flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-x-5 gap-y-1.5 flex-wrap text-[12.5px] font-mono-num">
+                      <span className="font-semibold text-[var(--text-main)] flex items-center gap-2">
+                        <Activity className="w-4 h-4 text-emerald-400" />
+                        {cur?.hostname || active.alias}
+                      </span>
+                      {cur?.os_name && <span className="text-[var(--text-sub)]">{cur.os_name}</span>}
+                      {cur?.kernel && <span className="text-[var(--text-muted)]">Kernel {cur.kernel}</span>}
+                      {cur?.arch && <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">{cur.arch}</span>}
+                      {cur?.ip_addrs && <span className="text-sky-400">{cur.ip_addrs}</span>}
+                      {cur?.uptime && <span className="text-[var(--text-muted)]">{cur.uptime}</span>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setTab('pty')}
+                        className="btn-press px-3 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-medium text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <TerminalIcon className="w-3.5 h-3.5 text-emerald-400" /> 打开终端
+                      </button>
+                      <button
+                        onClick={() => jumpToSFTPPath('/')}
+                        className="btn-press px-3 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-medium text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Folder className="w-3.5 h-3.5 text-sky-400" /> 文件浏览
+                      </button>
+                    </div>
+                  </GlassCard>
+
+                  {/* 4 Clickable Drill-Down Telemetry Cards */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                    <div
+                      onClick={() => {
+                        setProbeDetailTab('procs');
+                        setProcSort('cpu');
+                      }}
+                      className="cursor-pointer group"
+                    >
+                      <RingGauge
+                        label={`CPU · ${cur?.cores ?? '—'}C`}
+                        value={cur?.cpu_percent ?? 0}
+                        sub={`Load ${cur?.load_avg || '—'} · us ${cur?.cpu_user ?? 0}% sy ${cur?.cpu_sys ?? 0}% io ${cur?.cpu_iowait ?? 0}%`}
+                        color="#38bdf8"
+                      />
+                    </div>
+
+                    <div
+                      onClick={() => {
+                        setProbeDetailTab('procs');
+                        setProcSort('mem');
+                      }}
+                      className="cursor-pointer group"
+                    >
+                      <RingGauge
+                        label="内存与 Swap"
+                        value={cur?.mem_percent ?? 0}
+                        sub={
+                          cur
+                            ? `${cur.mem_used_gb}/${cur.mem_total_gb} GB · Cache ${cur.mem_cached_gb ?? 0}G${
+                                (cur.swap_total_gb ?? 0) > 0 ? ` · Swap ${cur.swap_percent ?? 0}%` : ''
+                              }`
+                            : '—'
+                        }
+                        color="#6366f1"
+                      />
+                    </div>
+
+                    <div onClick={() => setProbeDetailTab('disks')} className="cursor-pointer group">
+                      <RingGauge
+                        label={`磁盘 / · ${(cur?.disks?.length ?? 0) || 1} 分区`}
+                        value={cur?.disk_percent ?? 0}
+                        sub={cur ? `${cur.disk_used_gb}/${cur.disk_total_gb} GB · 点击查看挂载点` : '—'}
+                        color="#22c55e"
+                      />
+                    </div>
+
+                    <GlassCard
+                      onClick={() => setProbeDetailTab('ports')}
+                      className="p-5 flex flex-col justify-between cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13px] font-medium text-[var(--text-sub)] flex items-center gap-1.5">
+                          <Network className="w-4 h-4 text-amber-400" /> 网络与连接
+                        </span>
+                        <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] group-hover:text-[var(--accent-cyan)] transition">
+                          {cur?.ports?.length ?? 0} 监听端口 →
+                        </span>
+                      </div>
+                      <div className="mt-3 grid grid-cols-2 gap-3 font-mono-num">
+                        <div>
+                          <div className="text-[11px] text-[var(--text-muted)]">入站 RX</div>
+                          <div className="text-[18px] font-semibold text-emerald-400">{cur?.net_rx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-[var(--text-muted)]">出站 TX</div>
+                          <div className="text-[18px] font-semibold text-sky-400">{cur?.net_tx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
+                        </div>
+                      </div>
+                      <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-[12px] font-mono-num text-[var(--text-muted)]">
+                        <span>TCP ESTAB {cur?.tcp_established ?? 0}</span>
+                        <span>TIME_WAIT {cur?.tcp_time_wait ?? 0}</span>
+                        <span>进程 {cur?.proc_total ?? 0}</span>
+                      </div>
+                    </GlassCard>
+                  </div>
+
+                  {/* Full-Width Live Trend + Interactive Probe Details */}
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                    <GlassCard className="xl:col-span-5 p-5 space-y-3 flex flex-col justify-between">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[14.5px] font-semibold">CPU & 内存采样趋势</span>
+                          <div className="flex items-center gap-3 text-[12px] font-mono-num">
+                            <span className="text-sky-400">● CPU</span>
+                            <span className="text-indigo-400">● MEM</span>
+                          </div>
+                        </div>
+                        <SparkAreaChart
+                          values={(metrics?.history ?? []).map((p) => p.cpu_percent)}
+                          secondary={(metrics?.history ?? []).map((p) => p.mem_percent)}
+                          color="#38bdf8"
+                          secondaryColor="#6366f1"
+                          idSuffix="host"
+                        />
+                      </div>
+                      {cur?.cpu_model && (
+                        <div className="pt-3 border-t border-[var(--border-subtle)] text-[12px] font-mono-num text-[var(--text-muted)] flex items-center gap-2 truncate">
+                          <Cpu className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+                          <span className="truncate">{cur.cpu_model}</span>
+                        </div>
+                      )}
+                    </GlassCard>
+
+                    <GlassCard className="xl:col-span-7 p-5 space-y-4">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <SegmentedTabs
+                          value={probeDetailTab}
+                          onChange={setProbeDetailTab}
+                          items={[
+                            { id: 'procs', label: `Top 进程 (${cur?.top_procs?.length ?? 0})` },
+                            { id: 'disks', label: `磁盘分区 (${cur?.disks?.length ?? 0})` },
+                            { id: 'ports', label: `监听端口 (${cur?.ports?.length ?? 0})` },
+                          ]}
+                        />
+                        {probeDetailTab === 'procs' && (
+                          <div className="flex items-center gap-1.5 text-[12px] font-mono-num">
+                            <button
+                              onClick={() => setProcSort('cpu')}
+                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
+                                procSort === 'cpu' ? 'border-sky-500/40 bg-sky-500/12 text-sky-400' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                              }`}
+                            >
+                              按 CPU
+                            </button>
+                            <button
+                              onClick={() => setProcSort('mem')}
+                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
+                                procSort === 'mem' ? 'border-indigo-500/40 bg-indigo-500/12 text-indigo-400' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                              }`}
+                            >
+                              按内存
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {probeDetailTab === 'procs' && (
+                        <div className="overflow-x-auto max-h-[260px]">
+                          <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                            <thead className="text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
+                              <tr>
+                                <th className="py-2 pr-3">PID</th>
+                                <th className="py-2 pr-3">用户</th>
+                                <th className="py-2 pr-3">进程</th>
+                                <th className="py-2 pr-3 text-right">CPU%</th>
+                                <th className="py-2 pr-3 text-right">MEM%</th>
+                                <th className="py-2 text-right">RSS</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--border-subtle)]/60">
+                              {sortedProcs.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
+                                    {probing ? '探针采集中...' : '暂无进程数据'}
+                                  </td>
+                                </tr>
+                              ) : (
+                                sortedProcs.map((p, idx) => (
+                                  <tr
+                                    key={p.pid}
+                                    onClick={() =>
+                                      setDetailModal({
+                                        title: `进程详情 · PID ${p.pid}`,
+                                        subtitle: active?.alias,
+                                        records: sortedProcs,
+                                        index: idx,
+                                      })
+                                    }
+                                    title="点击查看完整进程详情"
+                                    className="hover:bg-emerald-500/10 cursor-pointer transition-colors"
+                                  >
+                                    <td className="py-2 pr-3 text-[var(--text-muted)]">{p.pid}</td>
+                                    <td className="py-2 pr-3 text-[var(--text-sub)]">{p.user}</td>
+                                    <td className="py-2 pr-3 font-medium text-[var(--text-main)]">{p.command}</td>
+                                    <td className={`py-2 pr-3 text-right ${p.cpu >= 50 ? 'text-rose-400 font-semibold' : 'text-sky-400'}`}>{p.cpu}%</td>
+                                    <td className={`py-2 pr-3 text-right ${p.mem >= 30 ? 'text-amber-400 font-semibold' : 'text-indigo-400'}`}>{p.mem}%</td>
+                                    <td className="py-2 text-right text-[var(--text-sub)]">{p.rss_mb} MB</td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {probeDetailTab === 'disks' && (
+                        <div className="space-y-2.5 max-h-[260px] overflow-y-auto">
+                          {(cur?.disks ?? []).length === 0 ? (
+                            <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">暂无磁盘挂载数据</div>
+                          ) : (
+                            (cur?.disks ?? []).map((d) => (
+                              <div
+                                key={d.mount}
+                                onClick={() => jumpToSFTPPath(d.mount)}
+                                title={`点击直接用 SFTP 打开 ${d.mount}`}
+                                className="p-3 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/40 cursor-pointer transition space-y-1.5 group"
+                              >
+                                <div className="flex items-center justify-between text-[12.5px] font-mono-num">
+                                  <span className="flex items-center gap-2 font-semibold text-[var(--text-main)]">
+                                    <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
+                                    {d.mount}
+                                    <span className="text-[11.5px] font-normal text-[var(--text-muted)]">{d.fs}</span>
+                                  </span>
+                                  <span className="text-[var(--text-sub)] group-hover:text-[var(--accent-cyan)] transition">
+                                    {d.used_gb} / {d.total_gb} GB ({d.percent}%) · 打开 SFTP →
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${d.percent >= 85 ? 'bg-rose-500' : d.percent >= 70 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                    style={{ width: `${Math.min(100, d.percent)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+
+                      {probeDetailTab === 'ports' && (
+                        <div className="overflow-x-auto max-h-[260px]">
+                          <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                            <thead className="text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
+                              <tr>
+                                <th className="py-2 pr-3">端口</th>
+                                <th className="py-2 pr-3">监听地址</th>
+                                <th className="py-2">进程</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--border-subtle)]/60">
+                              {(cur?.ports ?? []).length === 0 ? (
+                                <tr>
+                                  <td colSpan={3} className="py-6 text-center text-[var(--text-muted)]">
+                                    未采集到监听端口（可能需要 `ss` 权限）
+                                  </td>
+                                </tr>
+                              ) : (
+                                (cur?.ports ?? []).map((pt, i) => (
+                                  <tr
+                                    key={`${pt.address}:${pt.port}-${i}`}
+                                    onClick={() =>
+                                      setDetailModal({
+                                        title: `监听端口详情 · :${pt.port}`,
+                                        subtitle: active?.alias,
+                                        records: cur?.ports ?? [],
+                                        index: i,
+                                      })
+                                    }
+                                    title="点击查看完整端口详情"
+                                    className="hover:bg-emerald-500/10 cursor-pointer transition-colors"
+                                  >
+                                    <td className="py-2 pr-3">
+                                      <span className="px-2 py-0.5 rounded bg-sky-500/12 text-sky-400 font-semibold">:{pt.port}</span>
+                                    </td>
+                                    <td className="py-2 pr-3 text-[var(--text-sub)]">{pt.address}</td>
+                                    <td className="py-2 text-[var(--text-main)]">{pt.process || '—'}</td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </GlassCard>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: FULL-WIDTH DOCKER SPLIT WORKBENCH */}
+              {tab === 'docker' && (
+                <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4 overflow-hidden">
+                  <GlassCard className="xl:col-span-5 h-full min-h-0 p-4 flex flex-col gap-3 overflow-hidden">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[14.5px] font-semibold">容器 ({containers.length})</span>
+                      <button onClick={() => fetchDocker(active)} className="text-[12.5px] text-[var(--accent-cyan)] flex items-center gap-1 cursor-pointer">
+                        <RefreshCw className="w-3.5 h-3.5" /> 刷新
+                      </button>
+                    </div>
+                    <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+                      {containers.length === 0 ? (
+                        <div className="py-12 text-center text-[13.5px] text-[var(--text-muted)]">无运行容器</div>
+                      ) : (
+                        containers.map((c) => (
+                          <div
+                            key={c.id}
+                            onClick={() => loadDockerLog(c.names)}
+                            className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition ${
+                              logContainer === c.names
+                                ? 'border-emerald-500/45 bg-emerald-500/8'
+                                : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/40'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-mono-num text-[13.5px] font-semibold flex items-center gap-2 truncate">
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${c.state === 'running' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                                <span className="truncate">{c.names}</span>
+                              </div>
+                              <div className="text-[12px] font-mono-num text-[var(--text-muted)] truncate mt-0.5">{c.image}</div>
+                              <div className="text-[12px] font-mono-num text-[var(--text-sub)] mt-0.5 truncate">{c.status}</div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-sky-500/12 text-sky-400 shrink-0">日志</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </GlassCard>
+
+                  <GlassCard className="xl:col-span-7 h-full min-h-0 overflow-hidden flex flex-col">
+                    <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-2 font-mono-num text-[13px] min-w-0">
+                        <span className="font-semibold truncate">{logContainer || '选择左侧容器查看日志'}</span>
+                        {logContainer && <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[11px]">已脱敏</span>}
+                      </div>
+                      {logContainer && (
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={dockerFilter}
+                            onChange={(e) => setDockerFilter(e.target.value)}
+                            placeholder="过滤关键词..."
+                            className="field-input py-1 px-2.5 w-36 text-[12px] font-mono-num"
+                          />
+                          <AetherSelect
+                            className="w-28"
+                            value={dockerTail}
+                            onChange={(v) => {
+                              setDockerTail(v);
+                              loadDockerLog(logContainer, Number(v));
+                            }}
+                            options={[
+                              { value: '100', label: '100 行' },
+                              { value: '200', label: '200 行' },
+                              { value: '500', label: '500 行' },
+                            ]}
+                          />
+                          <button
+                            onClick={() => loadDockerLog(logContainer)}
+                            className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
+                            title="刷新日志"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <pre
+                      className="p-4 flex-1 font-mono-num text-[12.5px] leading-6 overflow-auto whitespace-pre-wrap"
+                      style={{ background: 'var(--terminal-bg)', color: '#cbd5e1' }}
+                    >
+                      {logContainer ? filteredDockerLogs || '(无匹配日志)' : '选择容器查看日志'}
+                    </pre>
+                  </GlassCard>
+                </div>
+              )}
+
+              {/* TAB 3: FULL-WIDTH & FULL-VIEWPORT WEB TERMINAL */}
+              {tab === 'pty' && (
+                <div className="flex-1 min-h-0 overflow-y-auto">
+                  <WebTerminal hostId={active.id} label={`${active.alias} · ${active.username}@${active.host}:${active.port}`} />
+                </div>
+              )}
+
+              {/* TAB 4: FULL-WIDTH DUAL-PANE SFTP WORKBENCH */}
+              {tab === 'sftp' && (
+                <div
+                  className={
+                    sftpFullscreen
+                      ? 'fixed inset-0 z-50 bg-[var(--bg-base)] p-4 flex flex-col gap-3 overflow-hidden'
+                      : 'flex-1 min-h-0 flex flex-col gap-3 overflow-hidden'
+                  }
+                >
+                  {/* Breadcrumb & Quick Jump Toolbar */}
+                  <GlassCard className="shrink-0 px-4 py-2.5 flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-1.5 flex-wrap font-mono-num text-[12.5px] min-w-0">
+                      <button
+                        onClick={() => fetchSFTP(active, parentDir())}
+                        title="返回上级目录"
+                        className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      {pathBreadcrumbs.map((b, idx) => (
+                        <span key={b.full} className="flex items-center gap-1">
+                          {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+                          <button
+                            onClick={() => fetchSFTP(active, b.full)}
+                            className="px-2 py-0.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-sub)] hover:text-[var(--accent-cyan)] cursor-pointer transition"
+                          >
+                            {b.label}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {['/', '/var/log', '/etc', '/srv'].map((qPath) => (
+                        <button
+                          key={qPath}
+                          onClick={() => fetchSFTP(active, qPath)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[11.5px] font-mono-num text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                        >
+                          {qPath}
+                        </button>
+                      ))}
+                      <input
+                        value={sftpPath}
+                        onChange={(e) => setSftpPath(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && fetchSFTP(active, sftpPath)}
+                        className="field-input py-1 px-2.5 w-48 text-[12.5px] font-mono-num"
+                      />
+                      <button
+                        onClick={() => fetchSFTP(active, sftpPath)}
+                        className="btn-press px-3 py-1 rounded-lg border border-[var(--border-bright)] bg-sky-500/15 text-[12.5px] text-[var(--accent-cyan)] cursor-pointer"
+                      >
+                        跳转
+                      </button>
+                      <button
+                        onClick={() => setSftpFullscreen((f) => !f)}
+                        className="btn-press px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] flex items-center gap-1 cursor-pointer"
+                      >
+                        {sftpFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                        {sftpFullscreen ? '退出' : '全屏'}
+                      </button>
+                    </div>
+                  </GlassCard>
+
+                  {/* Dual Pane: Left Directory Table + Right Large File Preview */}
+                  <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
+                    <GlassCard className="lg:col-span-5 h-full min-h-0 flex flex-col overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-mono-num text-[var(--text-muted)]">{filteredSftpEntries.length} 项</span>
+                        <input
+                          value={sftpFilter}
+                          onChange={(e) => setSftpFilter(e.target.value)}
+                          placeholder="筛选当前目录..."
+                          className="field-input py-1 px-2.5 w-44 text-[12px] font-mono-num"
+                        />
+                      </div>
+                      <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]/60 font-mono-num text-[13px] px-2 py-1">
+                        {filteredSftpEntries.map((ent) => {
+                          const selected = filePreview?.path === ent.path;
+                          return (
+                            <div
+                              key={ent.path}
+                              onClick={() => (ent.is_dir ? fetchSFTP(active, ent.path) : previewRemoteFile(ent.path))}
+                              className={`py-2 px-2.5 flex items-center justify-between gap-3 rounded-lg cursor-pointer transition ${
+                                selected ? 'bg-sky-500/12 text-[var(--text-main)]' : 'hover:bg-[var(--bg-hover)]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 min-w-0">
+                                {ent.is_dir ? (
+                                  <Folder className="w-4 h-4 text-sky-400 shrink-0" />
+                                ) : (
+                                  <FileText className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                                )}
+                                <span className="truncate">{ent.name}</span>
+                              </span>
+                              <span className="text-[11.5px] text-[var(--text-muted)] shrink-0">
+                                {ent.is_dir ? 'DIR' : formatBytes(ent.size)} · {ent.mod_time}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </GlassCard>
+
+                    <GlassCard className="lg:col-span-7 h-full min-h-0 flex flex-col overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 flex items-center justify-between gap-3">
+                        <span className="font-mono-num text-[13px] font-semibold truncate">
+                          {filePreview ? filePreview.path : '文件预览'}
+                        </span>
+                        {filePreview && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            {filePreview.truncated && (
+                              <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400">已截断</span>
+                            )}
+                            <button
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(filePreview.content).catch(() => {});
+                                toast('已复制文件内容');
+                              }}
+                              className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--text-sub)] flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" /> 复制
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <pre
+                        className="p-4 flex-1 font-mono-num text-[12.5px] leading-6 overflow-auto whitespace-pre-wrap"
+                        style={{ background: 'var(--terminal-bg)', color: '#cbd5e1' }}
+                      >
+                        {filePreview ? filePreview.content : '选择文件预览'}
+                      </pre>
+                    </GlassCard>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 5: OPS MEMORY & SANDBOX */}
+              {tab === 'memo' && (
+                <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+                  <GlassCard className="p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[15px] font-semibold">备注与白名单</span>
+                    <button
+                      onClick={async () => {
+                        await api.updateServerMeta(active.id, {
+                          note: noteDraft,
+                          allowed_roots: rootsDraft.split(',').map((s) => s.trim()).filter(Boolean),
+                        });
+                        reload();
+                        toast('已保存');
+                      }}
+                      className="btn-press px-4 py-1.5 rounded-xl border border-[var(--border-bright)] text-[13px] text-[var(--accent-cyan)] cursor-pointer"
+                    >
+                      保存
+                    </button>
+                  </div>
+                  <RemoteDirPicker
+                    serverId={active.id}
+                    value={rootsDraft}
+                    onChange={setRootsDraft}
+                    allowedRoots={active.allowed_roots}
+                    placeholder="allowedRoots: /var/log, /srv"
+                  />
+                  <textarea rows={5} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="服务目录、日志路径、运维说明" className="field-input font-mono-num text-[13.5px]" />
+                    {active.fingerprint && <div className="text-[12.5px] font-mono-num text-emerald-400">指纹: {active.fingerprint}</div>}
+                  </GlassCard>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {/* Add / Edit SSH Server Centered Modal */}
+      <CenterModal
+        open={drawerOpen}
+        title={form.id ? `编辑服务器 · ${form.alias}` : '添加 SSH 服务器'}
+        subtitle="支持日志排查、Docker 诊断与数据库跳板隧道，私钥与密码均加密存储"
+        size="lg"
+        onClose={() => setDrawerOpen(false)}
+        footer={
+          <div className="space-y-2.5">
+            {testMsg && <div className={`text-[12.5px] font-mono-num ${testMsg.startsWith('✓') ? 'text-emerald-400' : 'text-rose-400'}`}>{testMsg}</div>}
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={handleTestUnsaved}
+                className="btn-press px-4 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[13.5px] text-[var(--text-sub)] cursor-pointer"
+              >
+                测试连通
+              </button>
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  className="px-4 py-2 rounded-xl text-[13.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                >
+                  取消
+                </button>
+                <PrimaryButton onClick={handleSave}>保存服务器</PrimaryButton>
+              </div>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <FormSection
+            title="主机连接"
+            action={
+              !form.id ? (
+                <button
+                  type="button"
+                  onClick={handleImportConfig}
+                  className="inline-flex items-center gap-1.5 text-[12px] text-[var(--accent-cyan)] hover:underline cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  导入 ~/.ssh/config
+                </button>
+              ) : undefined
+            }
+          >
+            {importedList.length > 0 && (
+              <div className="p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] space-y-1 max-h-32 overflow-y-auto">
+                {importedList.map((it) => (
+                  <button
+                    key={it.alias}
+                    type="button"
+                    onClick={() =>
+                      setForm((f) => ({
+                        ...f,
+                        alias: it.alias,
+                        host: it.host,
+                        port: it.port,
+                        username: it.username,
+                        key_path: it.key_path || f.key_path,
+                      }))
+                    }
+                    className="w-full text-left px-3 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[12.5px] font-mono-num flex justify-between cursor-pointer"
+                  >
+                    <span className="text-[var(--accent-cyan)]">{it.alias}</span>
+                    <span className="text-[var(--text-muted)]">{it.username}@{it.host}:{it.port}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+              <FormField label="别名" required className="sm:col-span-4">
+                <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} placeholder="api-staging-01" className="field-input font-mono-num" />
+              </FormField>
+              <FormField label="主机地址" required className="sm:col-span-6">
+                <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="10.20.8.11" className="field-input font-mono-num" />
+              </FormField>
+              <FormField label="端口" required className="sm:col-span-2">
+                <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} className="field-input font-mono-num" />
+              </FormField>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end">
+              <FormField label="用户名" required className="sm:col-span-4">
+                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="root" className="field-input font-mono-num" />
+              </FormField>
+              <FormField label="认证方式" className="sm:col-span-8">
+                <ChoicePills
+                  value={form.auth_type}
+                  onChange={(val) => setForm({ ...form, auth_type: val as 'key' | 'password' | 'agent' })}
+                  options={[
+                    { value: 'key', label: 'SSH 私钥' },
+                    { value: 'password', label: '密码 / 令牌' },
+                    { value: 'agent', label: 'ssh-agent' },
+                  ]}
+                />
+              </FormField>
+            </div>
+
+            {form.auth_type === 'password' && (
+              <FormField label="登录密码" hint={form.id ? '留空不变' : undefined}>
+                <input type="password" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="••••••••" className="field-input font-mono-num" />
+              </FormField>
+            )}
+
+            {form.auth_type === 'key' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <FormField label="私钥路径">
+                    <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-mono-num" />
+                  </FormField>
+                  <FormField label="私钥口令" hint="可选">
+                    <input type="password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} placeholder="Passphrase" className="field-input font-mono-num" />
+                  </FormField>
+                </div>
+                <FormField label="内联私钥内容" hint="可选 · 优先于路径">
+                  <textarea rows={2} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="field-input font-mono-num text-[12px]" />
+                </FormField>
+              </div>
+            )}
+          </FormSection>
+
+          <CollapsibleSection
+            title="跳板机、代理与文件沙箱"
+            hasValue={Boolean(form.jump_host_id || form.proxy_url || form.web_url || form.allowed_roots)}
+            summary={
+              [
+                form.jump_host_id ? '经跳板机' : '',
+                form.proxy_url ? '代理' : '',
+                form.web_url ? '堡垒机' : '',
+                form.allowed_roots ? '沙箱目录' : '',
+              ]
+                .filter(Boolean)
+                .join(' · ') || '直连 · 默认沙箱'
+            }
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="跳板机">
+                <AetherSelect
+                  value={form.jump_host_id}
+                  onChange={(val) => setForm({ ...form, jump_host_id: val })}
+                  options={[
+                    { value: '', label: '直连' },
+                    ...hosts.filter((h) => h.id !== form.id).map((h) => ({ value: h.id, label: `经 ${h.alias}`, description: `${h.host}:${h.port}` })),
+                  ]}
+                />
+              </FormField>
+              <FormField label="VPN / 代理出口" hint="可选">
+                <input value={form.proxy_url} onChange={(e) => setForm({ ...form, proxy_url: e.target.value })} placeholder="socks5://127.0.0.1:1080" className="field-input font-mono-num" />
+              </FormField>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="Web 堡垒机地址" hint="快捷打开">
+                <input value={form.web_url} onChange={(e) => setForm({ ...form, web_url: e.target.value })} placeholder="https://bastion.corp" className="field-input font-mono-num" />
+              </FormField>
+              <FormField label="文件沙箱根目录" hint="allowedRoots">
+                <RemoteDirPicker
+                  serverId={form.id || undefined}
+                  value={form.allowed_roots}
+                  onChange={(v) => setForm({ ...form, allowed_roots: v })}
+                  placeholder="/var/log, /srv"
+                />
+              </FormField>
+            </div>
+          </CollapsibleSection>
+        </div>
+      </CenterModal>
+
+      <RecordDetailModal
+        open={Boolean(detailModal)}
+        title={detailModal?.title ?? '详情'}
+        subtitle={detailModal?.subtitle}
+        records={detailModal?.records ?? []}
+        index={detailModal?.index ?? 0}
+        onChangeIndex={(next) => setDetailModal((m) => (m ? { ...m, index: next } : null))}
+        onClose={() => setDetailModal(null)}
+      />
+
+      {/* Ephemeral Bastion Token Centered Modal */}
+      <CenterModal
+        open={ephOpen}
+        title="堡垒机临时令牌（仅存内存）"
+        subtitle="不落盘，到期自动销毁"
+        size="sm"
+        onClose={() => setEphOpen(false)}
+        footer={
+          <div className="flex items-center justify-between">
+            {ephStatus.active ? (
+              <button
+                onClick={async () => {
+                  if (!active) return;
+                  await api.deleteEphemeral(active.id);
+                  setEphStatus({ active: false, remaining_sec: 0 });
+                  setEphOpen(false);
+                  toast('临时令牌已清除');
+                }}
+                className="text-[13.5px] text-rose-400 hover:underline cursor-pointer"
+              >
+                立即清除
+              </button>
+            ) : <span />}
+            <PrimaryButton onClick={saveEphemeral}>应用</PrimaryButton>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">短期 Token / 一次性密码</label>
+            <input type="password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} placeholder="粘贴 JumpServer / 堡垒机短期令牌" className="field-input font-mono-num" />
+          </div>
+          <div>
+            <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">有效期</label>
+            <AetherSelect
+              value={ephTTL}
+              onChange={setEphTTL}
+              options={[
+                { value: '60', label: '1 小时' },
+                { value: '240', label: '4 小时' },
+                { value: '480', label: '8 小时' },
+              ]}
+            />
+          </div>
+        </div>
+      </CenterModal>
+    </div>
+  );
+}

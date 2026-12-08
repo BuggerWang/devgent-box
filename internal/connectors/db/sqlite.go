@@ -1,0 +1,192 @@
+package dbconn
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/loreline/loreline-hub/internal/store"
+	_ "modernc.org/sqlite"
+)
+
+type sqliteDriver struct{}
+
+var safeSQLiteIdent = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
+
+func openSQLiteRO(cfg *store.DatabaseConfig) (*sql.DB, error) {
+	path := cfg.DBName
+	if path == "" {
+		path = cfg.Host
+	}
+	return sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(3000)")
+}
+
+func (sqliteDriver) Ping(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer) (string, error) {
+	db, err := openSQLiteRO(cfg)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var ver string
+	if err := db.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&ver); err != nil {
+		return "", err
+	}
+	return "SQLite " + ver, nil
+}
+
+func (sqliteDriver) ListDatabases(_ context.Context, _ *store.DatabaseConfig, _ TunnelDialer) ([]string, error) {
+	return []string{"main"}, nil
+}
+
+func (sqliteDriver) ListSchemas(_ context.Context, _ *store.DatabaseConfig, _ TunnelDialer) ([]string, error) {
+	return []string{"main"}, nil
+}
+
+func (sqliteDriver) ListTables(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _ string) ([]TableInfo, error) {
+	db, err := openSQLiteRO(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]TableInfo, 0)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err == nil {
+			out = append(out, TableInfo{Schema: "main", Name: name})
+		}
+	}
+	return out, rows.Err()
+}
+
+func (sqliteDriver) DescribeTable(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _, table string) ([]ColumnInfo, error) {
+	if _, t, ok := strings.Cut(table, "."); ok {
+		table = t
+	}
+	if !safeSQLiteIdent.MatchString(table) {
+		return nil, fmt.Errorf("invalid sqlite table name %q", table)
+	}
+	db, err := openSQLiteRO(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info("%s")`, table))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ColumnInfo, 0)
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil {
+			out = append(out, ColumnInfo{
+				Name:       name,
+				Type:       ctype,
+				Nullable:   notnull == 0,
+				PrimaryKey: pk > 0,
+				DefaultVal: dflt.String,
+			})
+		}
+	}
+	return out, rows.Err()
+}
+
+func (sqliteDriver) QueryReadOnly(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _, safeSQL string) (QueryResult, error) {
+	start := time.Now()
+	db, err := openSQLiteRO(cfg)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, safeSQL)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	defer rows.Close()
+	return scanSQLRows(rows, cfg.MaxRows, start, safeSQL)
+}
+
+func (sqliteDriver) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _, safeSQL string) (ExecResult, error) {
+	start := time.Now()
+	path := cfg.DBName
+	if path == "" {
+		path = cfg.Host
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return ExecResult{}, err
+	}
+	defer db.Close()
+
+	res, err := db.ExecContext(ctx, safeSQL)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	affected, _ := res.RowsAffected()
+	lastID, _ := res.LastInsertId()
+	return ExecResult{
+		RowsAffected: affected,
+		LastInsertID: lastID,
+		DurationMs:   time.Since(start).Milliseconds(),
+	}, nil
+}
+
+func (sqliteDriver) Explain(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _, safeSQL string) (string, error) {
+	db, err := openSQLiteRO(cfg)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	q := safeSQL
+	if !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(q)), "EXPLAIN") {
+		q = "EXPLAIN QUERY PLAN " + q
+	}
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	res, err := scanSQLRows(rows, 50, time.Now(), q)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, r := range res.Rows {
+		parts := make([]string, len(r))
+		for i, v := range r {
+			parts[i] = fmt.Sprint(v)
+		}
+		b.WriteString(strings.Join(parts, " | ") + "\n")
+	}
+	return b.String(), nil
+}
+
+func (sqliteDriver) Metrics(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer) (DBMetricPoint, []SlowQuery, error) {
+	path := cfg.DBName
+	if path == "" {
+		path = cfg.Host
+	}
+	var sizeMB float64
+	if st, err := os.Stat(path); err == nil {
+		sizeMB = float64(int((float64(st.Size())/(1024*1024))*10)) / 10
+	}
+	return DBMetricPoint{
+		Timestamp:     time.Now().Format("15:04:05"),
+		ActiveConns:   1,
+		MaxConns:      1,
+		CacheHitRatio: 100,
+		QPS:           0,
+		SizeMB:        sizeMB,
+	}, []SlowQuery{}, nil
+}

@@ -1,0 +1,505 @@
+@import "tailwindcss";
+
+/* SIL OFL 1.1 Open-Source Embedded Fallback (50 KB latin variable weight, only loaded when local system font is absent) */
+@font-face {
+  font-family: "Google Sans Flex Embedded";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ============================================================================
+   Devgent Box — Executive High-Contrast Design System (3 Palettes × Dark/Light)
+   Architecture:
+   - 4 unmistakable surface luminance steps: base -> sidebar -> surface -> elevated
+   - WCAG AA/AAA text hierarchy: main (>=16:1), sub (>=8:1), muted (>=4.8:1)
+   - Zero hazy card blur, zero layout-thrashing spotlight reflow, crisp 1px borders
+   - Restrained single-hue semantic accent (< 80% saturation, no neon glows)
+   ============================================================================ */
+
+/* 1. MAGPIE — 曜石深松 (Graphite Ink & Deep Pine · Default) */
+:root,
+html[data-palette="magpie"] {
+  --bg-base: #090b0e;
+  --bg-sidebar: #0e1116;
+  --bg-header: #0e1116;
+  --bg-surface: #13171e;
+  --bg-surface-solid: #13171e;
+  --bg-elevated: #1c222c;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+
+  --border-subtle: rgba(226, 232, 240, 0.11);
+  --border-bright: rgba(226, 232, 240, 0.24);
+  --border-rim: rgba(255, 255, 255, 0.06);
+
+  --text-main: #f3f6fa;
+  --text-sub: #b5bfce;
+  --text-muted: #8692a6;
+
+  --cta-bg: #f3f6fa;
+  --cta-fg: #090b0e;
+  --cta-hover: #e2e8f0;
+  --cta-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent-primary: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(16, 185, 129, 0.36);
+  --accent-cyan: #34d399;
+  --accent-indigo: #818cf8;
+  --accent-emerald: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+
+  --brand-from: #141a21;
+  --brand-to: #0d1117;
+  --brand-accent: #10b981;
+  --brand-stroke: #f1f5f9;
+
+  --terminal-bg: #080a0d;
+  --input-bg: #0d1015;
+  --ring-track: rgba(226, 232, 240, 0.11);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.42), 0 8px 24px -16px rgba(0, 0, 0, 0.65);
+  --card-hover-shadow: 0 2px 6px rgba(0, 0, 0, 0.48), 0 12px 28px -16px rgba(0, 0, 0, 0.72);
+  --popover-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(226, 232, 240, 0.12);
+  --pill-bg: #1b212b;
+  --pill-active-border: rgba(226, 232, 240, 0.16);
+}
+
+html.light-theme,
+html.light-theme[data-palette="magpie"] {
+  --bg-base: #eef1f4;
+  --bg-sidebar: #f6f8fa;
+  --bg-header: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-solid: #ffffff;
+  --bg-elevated: #e8edf2;
+  --bg-hover: rgba(15, 23, 32, 0.05);
+
+  --border-subtle: #d5dde5;
+  --border-bright: #aebac7;
+  --border-rim: rgba(255, 255, 255, 0.95);
+
+  --text-main: #0f1419;
+  --text-sub: #384451;
+  --text-muted: #5b6877;
+
+  --cta-bg: #111820;
+  --cta-fg: #ffffff;
+  --cta-hover: #212c38;
+  --cta-shadow: 0 1px 2px rgba(15, 20, 25, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --accent-primary: #047857;
+  --accent-soft: rgba(4, 120, 87, 0.10);
+  --accent-border: rgba(4, 120, 87, 0.30);
+  --accent-cyan: #0f766e;
+  --accent-indigo: #4338ca;
+  --accent-emerald: #047857;
+  --accent-amber: #b45309;
+  --accent-rose: #be123c;
+
+  --brand-from: #141b22;
+  --brand-to: #222d37;
+  --brand-accent: #10b981;
+  --brand-stroke: #f8fafc;
+
+  --terminal-bg: #0f1318;
+  --input-bg: #ffffff;
+  --ring-track: #dde4eb;
+  --card-shadow: 0 1px 2px rgba(15, 23, 32, 0.06), 0 4px 12px -6px rgba(15, 23, 32, 0.08);
+  --card-hover-shadow: 0 2px 6px rgba(15, 23, 32, 0.08), 0 10px 22px -10px rgba(15, 23, 32, 0.12);
+  --popover-shadow: 0 16px 36px -10px rgba(15, 23, 32, 0.18), 0 0 0 1px #cbd5e1;
+  --pill-bg: #e7ecf1;
+  --pill-active-border: #c5d0dc;
+}
+
+/* 2. CLAUDE — 墨砚暖瓷 (Warm Espresso Ink & Archival Porcelain + Burnt Terracotta) */
+html[data-palette="claude"] {
+  --bg-base: #11100e;
+  --bg-sidebar: #171512;
+  --bg-header: #171512;
+  --bg-surface: #1e1b18;
+  --bg-surface-solid: #1e1b18;
+  --bg-elevated: #282420;
+  --bg-hover: rgba(246, 240, 231, 0.06);
+
+  --border-subtle: rgba(246, 240, 231, 0.12);
+  --border-bright: rgba(246, 240, 231, 0.25);
+  --border-rim: rgba(246, 240, 231, 0.06);
+
+  --text-main: #f6f1e9;
+  --text-sub: #c3b9ac;
+  --text-muted: #93897b;
+
+  --cta-bg: #f6f1e9;
+  --cta-fg: #141210;
+  --cta-hover: #e7dfd2;
+  --cta-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent-primary: #d97757;
+  --accent-soft: rgba(217, 119, 87, 0.15);
+  --accent-border: rgba(217, 119, 87, 0.38);
+  --accent-cyan: #e08b6e;
+  --accent-indigo: #a78bfa;
+  --accent-emerald: #34d399;
+  --accent-amber: #f59e0b;
+  --accent-rose: #fb7185;
+
+  --brand-from: #26211d;
+  --brand-to: #191613;
+  --brand-accent: #d97757;
+  --brand-stroke: #f6f1e9;
+
+  --terminal-bg: #0f0e0c;
+  --input-bg: #151310;
+  --ring-track: rgba(246, 240, 231, 0.11);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.44), 0 8px 24px -16px rgba(0, 0, 0, 0.68);
+  --card-hover-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), 0 12px 28px -16px rgba(0, 0, 0, 0.74);
+  --popover-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(246, 240, 231, 0.13);
+  --pill-bg: #292520;
+  --pill-active-border: rgba(246, 240, 231, 0.17);
+}
+
+html.light-theme[data-palette="claude"] {
+  --bg-base: #f0ece4;
+  --bg-sidebar: #f7f4ee;
+  --bg-header: #fdfcfa;
+  --bg-surface: #ffffff;
+  --bg-surface-solid: #ffffff;
+  --bg-elevated: #e8e2d6;
+  --bg-hover: rgba(28, 25, 22, 0.05);
+
+  --border-subtle: #dad2c5;
+  --border-bright: #b9ae9c;
+  --border-rim: rgba(255, 255, 255, 0.96);
+
+  --text-main: #191714;
+  --text-sub: #474139;
+  --text-muted: #665e53;
+
+  --cta-bg: #1c1916;
+  --cta-fg: #fdfbf7;
+  --cta-hover: #302b26;
+  --cta-shadow: 0 1px 2px rgba(28, 25, 22, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --accent-primary: #b8502f;
+  --accent-soft: rgba(184, 80, 47, 0.11);
+  --accent-border: rgba(184, 80, 47, 0.30);
+  --accent-cyan: #b8502f;
+  --accent-indigo: #4338ca;
+  --accent-emerald: #047857;
+  --accent-amber: #b45309;
+  --accent-rose: #be123c;
+
+  --brand-from: #231f1b;
+  --brand-to: #332d27;
+  --brand-accent: #d97757;
+  --brand-stroke: #fdfbf7;
+
+  --terminal-bg: #171512;
+  --input-bg: #ffffff;
+  --ring-track: #e1d9cc;
+  --card-shadow: 0 1px 2px rgba(28, 25, 22, 0.06), 0 4px 12px -6px rgba(28, 25, 22, 0.08);
+  --card-hover-shadow: 0 2px 6px rgba(28, 25, 22, 0.08), 0 10px 22px -10px rgba(28, 25, 22, 0.12);
+  --popover-shadow: 0 16px 36px -10px rgba(28, 25, 22, 0.18), 0 0 0 1px #cec4b4;
+  --pill-bg: #e9e3d7;
+  --pill-active-border: #cbbda9;
+}
+
+/* 3. LINEAR — 深海钛银 (Deep Slate Titanium & Steel Sapphire) */
+html[data-palette="linear"] {
+  --bg-base: #0a0d12;
+  --bg-sidebar: #0f131b;
+  --bg-header: #0f131b;
+  --bg-surface: #151b26;
+  --bg-surface-solid: #151b26;
+  --bg-elevated: #1f2736;
+  --bg-hover: rgba(226, 232, 240, 0.055);
+
+  --border-subtle: rgba(203, 213, 225, 0.12);
+  --border-bright: rgba(203, 213, 225, 0.25);
+  --border-rim: rgba(255, 255, 255, 0.065);
+
+  --text-main: #f4f7fb;
+  --text-sub: #b3bfd1;
+  --text-muted: #8493ab;
+
+  --cta-bg: #f4f7fb;
+  --cta-fg: #0a0d12;
+  --cta-hover: #e2e8f0;
+  --cta-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent-primary: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.15);
+  --accent-border: rgba(59, 130, 246, 0.38);
+  --accent-cyan: #60a5fa;
+  --accent-indigo: #818cf8;
+  --accent-emerald: #22c55e;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+
+  --brand-from: #141c2b;
+  --brand-to: #0d131f;
+  --brand-accent: #60a5fa;
+  --brand-stroke: #f4f7fb;
+
+  --terminal-bg: #080b10;
+  --input-bg: #0e121a;
+  --ring-track: rgba(203, 213, 225, 0.12);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px -16px rgba(0, 0, 0, 0.68);
+  --card-hover-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), 0 12px 28px -16px rgba(0, 0, 0, 0.75);
+  --popover-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(203, 213, 225, 0.13);
+  --pill-bg: #1e2636;
+  --pill-active-border: rgba(203, 213, 225, 0.17);
+}
+
+html.light-theme[data-palette="linear"] {
+  --bg-base: #edf1f6;
+  --bg-sidebar: #f6f8fb;
+  --bg-header: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-solid: #ffffff;
+  --bg-elevated: #e5ebf3;
+  --bg-hover: rgba(15, 23, 42, 0.05);
+
+  --border-subtle: #d2dce8;
+  --border-bright: #a7b8cc;
+  --border-rim: rgba(255, 255, 255, 0.96);
+
+  --text-main: #0f172a;
+  --text-sub: #334155;
+  --text-muted: #526175;
+
+  --cta-bg: #0f172a;
+  --cta-fg: #ffffff;
+  --cta-hover: #1e293b;
+  --cta-shadow: 0 1px 2px rgba(15, 23, 42, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --accent-primary: #1d4ed8;
+  --accent-soft: rgba(29, 78, 216, 0.10);
+  --accent-border: rgba(29, 78, 216, 0.28);
+  --accent-cyan: #1d4ed8;
+  --accent-indigo: #4338ca;
+  --accent-emerald: #047857;
+  --accent-amber: #b45309;
+  --accent-rose: #be123c;
+
+  --brand-from: #131c2e;
+  --brand-to: #1e2c47;
+  --brand-accent: #60a5fa;
+  --brand-stroke: #ffffff;
+
+  --terminal-bg: #0d121c;
+  --input-bg: #ffffff;
+  --ring-track: #d9e2ec;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px -6px rgba(15, 23, 42, 0.08);
+  --card-hover-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 10px 22px -10px rgba(15, 23, 42, 0.12);
+  --popover-shadow: 0 16px 36px -10px rgba(15, 23, 42, 0.18), 0 0 0 1px #c3d0df;
+  --pill-bg: #e5ebf3;
+  --pill-active-border: #c1cfe0;
+}
+
+/* ============================================================================
+   Light-Mode High-Contrast Semantic Calibration (WCAG AA >= 4.5:1 on white)
+   Prevents pale -400 Tailwind accents from washing out on light porcelain cards.
+   ============================================================================ */
+html.light-theme .text-sky-400 { color: #0369a1; }
+html.light-theme .text-emerald-400 { color: #047857; }
+html.light-theme .text-amber-400 { color: #b45309; }
+html.light-theme .text-indigo-400 { color: #4338ca; }
+html.light-theme .text-violet-400 { color: #6d28d9; }
+html.light-theme .text-rose-400 { color: #be123c; }
+html.light-theme .text-cyan-400 { color: #0e7490; }
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  font-size: 16px;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-base);
+  color: var(--text-main);
+  font-size: 15px;
+  line-height: 1.6;
+  letter-spacing: -0.005em;
+  font-family: "Google Sans Flex", "Google Sans Flex Embedded", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Unified UI typography with crisp aligned tabular numerals (prevents Chinese mixed-monospace clash) */
+.font-mono-num {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Strictly for real code, SQL, JSON, paths, and terminal output */
+.font-code,
+pre,
+code {
+  font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Calm precision canvas */
+.aether-canvas {
+  background-color: var(--bg-base);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+@layer components {
+  /* Precision Surface Card (solid, crisp 1px border, zero foggy blur or spotlight reflow) */
+  .glass-card {
+    position: relative;
+    background-color: var(--bg-surface-solid);
+    border: 1px solid var(--border-subtle);
+    box-shadow: inset 0 1px 0 0 var(--border-rim), var(--card-shadow);
+    transition: border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1), transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .glass-card.cursor-pointer:hover {
+    border-color: var(--border-bright);
+    box-shadow: inset 0 1px 0 0 var(--border-rim), var(--card-hover-shadow);
+  }
+
+  .field-input {
+    width: 100%;
+    padding: 9px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: var(--input-bg);
+    color: var(--text-main);
+    font-size: 14.5px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .field-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .field-input:hover {
+    border-color: var(--border-bright);
+  }
+
+  .field-input:focus {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 18%, transparent);
+  }
+
+  .cta-primary {
+    background: var(--cta-bg);
+    color: var(--cta-fg);
+    font-weight: 500;
+    box-shadow: var(--cta-shadow);
+    transition: background-color 0.15s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.15s ease;
+  }
+
+  .cta-primary:hover:not(:disabled) {
+    background: var(--cta-hover);
+  }
+
+  .btn-press {
+    transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  }
+  .btn-press:active {
+    transform: scale(0.98);
+  }
+}
+
+/* Refined Radix Tooltip Animation */
+@keyframes tooltipPop {
+  from { opacity: 0; transform: scale(0.96) translateY(2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.aether-tooltip {
+  animation: tooltipPop 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  box-shadow: var(--popover-shadow);
+}
+
+/* Purposeful telemetry micro-animations (Hardware accelerated transform/opacity only) */
+@keyframes radarPulse {
+  0% { transform: scale(0.95); opacity: 0.78; }
+  75% { transform: scale(2.15); opacity: 0; }
+  100% { transform: scale(2.15); opacity: 0; }
+}
+.pulse-ring {
+  animation: radarPulse 2.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+@keyframes beamFlow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+.beam-flow {
+  stroke-dasharray: 5 7;
+  animation: beamFlow 1.6s linear infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.shimmer-skeleton {
+  background: linear-gradient(90deg, var(--bg-elevated) 25%, var(--bg-hover) 50%, var(--bg-elevated) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite linear;
+}
+
+/* Crisp custom scrollbars */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-muted) 34%, transparent); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-muted) 56%, transparent); }
+
+/* Theme-adaptive Diff surface tokens (crisp in both Dark & Light themes) */
+:root {
+  --diff-add-bg: rgba(16, 185, 129, 0.13);
+  --diff-add-gutter: rgba(16, 185, 129, 0.22);
+  --diff-add-word: rgba(16, 185, 129, 0.34);
+  --diff-add-sign: #34d399;
+
+  --diff-del-bg: rgba(244, 63, 94, 0.13);
+  --diff-del-gutter: rgba(244, 63, 94, 0.22);
+  --diff-del-word: rgba(244, 63, 94, 0.34);
+  --diff-del-sign: #fb7185;
+
+  --diff-hunk-bg: rgba(99, 102, 241, 0.10);
+  --diff-empty-bg: repeating-linear-gradient(-45deg, transparent, transparent 6px, rgba(148, 163, 184, 0.05) 6px, rgba(148, 163, 184, 0.05) 12px);
+}
+
+html.light-theme {
+  --diff-add-bg: rgba(16, 185, 129, 0.11);
+  --diff-add-gutter: rgba(16, 185, 129, 0.20);
+  --diff-add-word: rgba(16, 185, 129, 0.30);
+  --diff-add-sign: #047857;
+
+  --diff-del-bg: rgba(244, 63, 94, 0.10);
+  --diff-del-gutter: rgba(244, 63, 94, 0.18);
+  --diff-del-word: rgba(244, 63, 94, 0.28);
+  --diff-del-sign: #be123c;
+
+  --diff-hunk-bg: rgba(79, 70, 229, 0.07);
+  --diff-empty-bg: repeating-linear-gradient(-45deg, transparent, transparent 6px, rgba(15, 23, 42, 0.03) 6px, rgba(15, 23, 42, 0.03) 12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+}

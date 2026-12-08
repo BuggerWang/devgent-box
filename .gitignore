@@ -1,0 +1,28 @@
+# Binaries & build artifacts
+/loreline-hub
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Frontend
+web/node_modules/
+web/dist/
+!web/dist/.gitkeep
+*.tsbuildinfo
+
+# Local runtime data & IDE files
+.devgent-box/
+.loreline-hub/
+.idea/
+.vscode/
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+.DS_Store
+*.swp
+*.bak
+*.orig
