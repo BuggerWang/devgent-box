@@ -8,11 +8,8 @@
 Unify CodeGraph, databases, search, SSH/Docker, and project memory behind one encrypted MCP gateway — built for minimal token overhead.</p>
 
 <p>
-  <!-- After switching the repo to Public, swap the Release badge to dynamic:
-  <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=10b981" alt="Release" /></a>
-  <a href="https://github.com/BuggerWang/devgent-box/stargazers"><img src="https://img.shields.io/github/stars/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=f59e0b" alt="Stars" /></a>
-  -->
-  <a href="../../releases"><img src="https://img.shields.io/badge/Release-v0.1.0-10b981?style=flat-square&logo=github&logoColor=white&labelColor=1e232a" alt="Release v0.1.0" /></a>
+  <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&logo=github&logoColor=white&labelColor=1e232a&color=10b981" alt="Release" /></a>
+  <a href="https://github.com/BuggerWang/devgent-box/stargazers"><img src="https://img.shields.io/github/stars/BuggerWang/devgent-box?style=flat-square&logo=github&logoColor=white&labelColor=1e232a&color=f59e0b" alt="Stars" /></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2563eb?style=flat-square&labelColor=1e232a" alt="macOS · Linux · Windows" /></a>
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6366f1?style=flat-square&labelColor=1e232a" alt="MCP Streamable HTTP" />
   <img src="https://img.shields.io/badge/Go%20%2B%20React-Single%20Binary-0284c7?style=flat-square&logo=go&logoColor=white&labelColor=1e232a" alt="Go + React Single Binary" />
