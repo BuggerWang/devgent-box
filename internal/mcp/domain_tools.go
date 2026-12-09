@@ -93,16 +93,20 @@ func (s *Server) registerDomainAggregatorTools() {
 
 	s.register(ToolSpec{
 		Name:        "ops",
-		Description: "Unified server, Docker & local service diagnostics. action: hosts | metrics | docker_ps | docker_logs | read_file (sensitive credential files blocked) | exec (read-only allowlisted diagnostics) | job_status | service_logs.",
+		Description: "Unified server, Docker & SFTP tool. action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | upload (writable host) | write_file (writable host) | exec | job_status | service_logs.",
 		InputSchema: objSchemaReq(map[string]any{
-			"action":    prop("string", "hosts | metrics | docker_ps | docker_logs | read_file | exec | job_status | service_logs"),
-			"cwd":       prop("string", "Optional project directory"),
-			"host":      prop("string", "Optional SSH host alias"),
-			"container": prop("string", "Docker container name (for docker_logs)"),
-			"path":      prop("string", "Remote file path within allowedRoots (for read_file)"),
-			"command":   prop("string", "Read-only allowlisted shell diagnostic command (for exec)"),
-			"service":   prop("string", "Local dev service name (for service_logs)"),
-			"lines":     prop("integer", "Tail lines"),
+			"action":     prop("string", "hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | upload | write_file | exec | job_status | service_logs"),
+			"cwd":        prop("string", "Optional project directory"),
+			"host":       prop("string", "Optional SSH host alias"),
+			"container":  prop("string", "Docker container name (for docker_logs)"),
+			"path":       prop("string", "Remote file or directory path inside allowedRoots"),
+			"local_path": prop("string", "Local file path for zero-token SFTP upload/download"),
+			"content":    prop("string", "UTF-8 file content (for write_file)"),
+			"overwrite":  prop("boolean", "Overwrite existing file (default true)"),
+			"backup":     prop("boolean", "Save .bak before overwriting (default true for write_file)"),
+			"command":    prop("string", "Shell command (for exec)"),
+			"service":    prop("string", "Local dev service name (for service_logs)"),
+			"lines":      prop("integer", "Tail lines"),
 		}, "action"),
 		Annotations: readOnlyHints("Server, Docker & Service Diagnostics"),
 		Visible: func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 || sc.DockerRead },
@@ -116,8 +120,16 @@ func (s *Server) registerDomainAggregatorTools() {
 				return delegate(ctx, c, "docker_ps")
 			case "docker_logs", "logs":
 				return delegate(ctx, c, "docker_logs")
+			case "list_dir", "ls", "dir":
+				return delegate(ctx, c, "ssh_list_dir")
 			case "read_file", "read":
 				return delegate(ctx, c, "ssh_read_file")
+			case "download", "get":
+				return delegate(ctx, c, "ssh_download")
+			case "upload", "put":
+				return delegate(ctx, c, "ssh_upload")
+			case "write_file", "write":
+				return delegate(ctx, c, "ssh_write_file")
 			case "exec":
 				return delegate(ctx, c, "ssh_exec")
 			case "job_status":
@@ -125,7 +137,7 @@ func (s *Server) registerDomainAggregatorTools() {
 			case "service_logs", "local_logs":
 				return delegate(ctx, c, "project_service_logs")
 			default:
-				return ToolResult{}, fmt.Errorf("unsupported ops action %q (use hosts|metrics|docker_ps|docker_logs|read_file|exec|job_status|service_logs)", argStr(c.Args, "action"))
+				return ToolResult{}, fmt.Errorf("unsupported ops action %q (use hosts|metrics|docker_ps|docker_logs|list_dir|read_file|download|upload|write_file|exec|job_status|service_logs)", argStr(c.Args, "action"))
 			}
 		},
 	})

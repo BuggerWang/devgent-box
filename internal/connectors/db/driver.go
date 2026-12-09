@@ -188,18 +188,30 @@ type qpsSample struct {
 	at      time.Time
 }
 
+type cachedDBMetric struct {
+	resp DBMetricsResponse
+	at   time.Time
+}
+
+type cachedRedisMetric struct {
+	resp RedisMetricsResponse
+	at   time.Time
+}
+
 type Manager struct {
-	dialer      TunnelDialer
-	ephemeral   *vault.EphemeralStore
-	cache       MetadataCache
-	pools       *connPoolHub
-	drivers     map[string]SQLDriver
-	mu          sync.Mutex
-	dbHist      map[string]*telemetry.RingBuffer[DBMetricPoint]
-	prevQPS     map[string]qpsSample
-	redisHist   map[string]*telemetry.RingBuffer[RedisMetricPoint]
-	cacheHits   atomic.Int64
-	cacheMisses atomic.Int64
+	dialer          TunnelDialer
+	ephemeral       *vault.EphemeralStore
+	cache           MetadataCache
+	pools           *connPoolHub
+	drivers         map[string]SQLDriver
+	mu              sync.Mutex
+	dbHist          map[string]*telemetry.RingBuffer[DBMetricPoint]
+	prevQPS         map[string]qpsSample
+	redisHist       map[string]*telemetry.RingBuffer[RedisMetricPoint]
+	dbMetricLast    map[string]cachedDBMetric
+	redisMetricLast map[string]cachedRedisMetric
+	cacheHits       atomic.Int64
+	cacheMisses     atomic.Int64
 }
 
 func NewManager(dialer TunnelDialer, eph *vault.EphemeralStore) *Manager {
@@ -216,9 +228,11 @@ func NewManager(dialer TunnelDialer, eph *vault.EphemeralStore) *Manager {
 			"mysql":    mysqlDriver{pools: pools},
 			"sqlite":   sqliteDriver{},
 		},
-		dbHist:    make(map[string]*telemetry.RingBuffer[DBMetricPoint]),
-		prevQPS:   make(map[string]qpsSample),
-		redisHist: make(map[string]*telemetry.RingBuffer[RedisMetricPoint]),
+		dbHist:          make(map[string]*telemetry.RingBuffer[DBMetricPoint]),
+		prevQPS:         make(map[string]qpsSample),
+		redisHist:       make(map[string]*telemetry.RingBuffer[RedisMetricPoint]),
+		dbMetricLast:    make(map[string]cachedDBMetric),
+		redisMetricLast: make(map[string]cachedRedisMetric),
 	}
 }
 
@@ -232,6 +246,18 @@ func (m *Manager) InvalidateDB(dbID string) {
 	if m.pools != nil {
 		m.pools.InvalidateDB(dbID)
 	}
+	if dbID == "" {
+		return
+	}
+	m.mu.Lock()
+	prefix := dbID + ":"
+	for k := range m.dbMetricLast {
+		if k == dbID || strings.HasPrefix(k, prefix) {
+			delete(m.dbMetricLast, k)
+		}
+	}
+	delete(m.redisMetricLast, dbID)
+	m.mu.Unlock()
 }
 
 func (m *Manager) SetCache(c MetadataCache) {
@@ -770,6 +796,19 @@ func (m *Manager) Explain(ctx context.Context, cfg *store.DatabaseConfig, schema
 	return drv.Explain(qctx, eff, m.dialer, targetSchema, safeSQL)
 }
 
+func (m *Manager) GetDBMetricsCached(ctx context.Context, cfg *store.DatabaseConfig, maxAge time.Duration) (DBMetricsResponse, error) {
+	if maxAge > 0 && cfg != nil && cfg.ID != "" {
+		key := cfg.ID + ":" + DefaultDatabaseFor(cfg)
+		m.mu.Lock()
+		cached, ok := m.dbMetricLast[key]
+		m.mu.Unlock()
+		if ok && time.Since(cached.at) < maxAge {
+			return cached.resp, nil
+		}
+	}
+	return m.GetDBMetrics(ctx, cfg)
+}
+
 func (m *Manager) GetDBMetrics(ctx context.Context, cfg *store.DatabaseConfig) (DBMetricsResponse, error) {
 	eff := m.effectiveConfig(cfg)
 	drv, ok := m.drivers[eff.Kind]
@@ -783,6 +822,7 @@ func (m *Manager) GetDBMetrics(ctx context.Context, cfg *store.DatabaseConfig) (
 
 	// Real delta-based QPS computation
 	now := time.Now()
+	key := eff.ID + ":" + DefaultDatabaseFor(eff)
 	m.mu.Lock()
 	if prev, ok := m.prevQPS[eff.ID]; ok && pt.RawTxCount >= prev.txCount {
 		dt := now.Sub(prev.at).Seconds()
@@ -801,7 +841,25 @@ func (m *Manager) GetDBMetrics(ctx context.Context, cfg *store.DatabaseConfig) (
 	if slow == nil {
 		slow = []SlowQuery{}
 	}
-	return DBMetricsResponse{Current: pt, History: buf.Snapshot(), SlowQueries: slow}, nil
+	out := DBMetricsResponse{Current: pt, History: buf.Snapshot(), SlowQueries: slow}
+	if eff.ID != "" {
+		m.mu.Lock()
+		m.dbMetricLast[key] = cachedDBMetric{resp: out, at: now}
+		m.mu.Unlock()
+	}
+	return out, nil
+}
+
+func (m *Manager) GetRedisMetricsCached(ctx context.Context, cfg *store.DatabaseConfig, maxAge time.Duration) (RedisMetricsResponse, error) {
+	if maxAge > 0 && cfg != nil && cfg.ID != "" {
+		m.mu.Lock()
+		cached, ok := m.redisMetricLast[cfg.ID]
+		m.mu.Unlock()
+		if ok && time.Since(cached.at) < maxAge {
+			return cached.resp, nil
+		}
+	}
+	return m.GetRedisMetrics(ctx, cfg)
 }
 
 func (m *Manager) GetRedisMetrics(ctx context.Context, cfg *store.DatabaseConfig) (RedisMetricsResponse, error) {
@@ -818,7 +876,13 @@ func (m *Manager) GetRedisMetrics(ctx context.Context, cfg *store.DatabaseConfig
 	}
 	m.mu.Unlock()
 	buf.Push(pt)
-	return RedisMetricsResponse{Current: pt, History: buf.Snapshot()}, nil
+	out := RedisMetricsResponse{Current: pt, History: buf.Snapshot()}
+	if eff.ID != "" {
+		m.mu.Lock()
+		m.redisMetricLast[eff.ID] = cachedRedisMetric{resp: out, at: time.Now()}
+		m.mu.Unlock()
+	}
+	return out, nil
 }
 
 func (m *Manager) RedisScan(ctx context.Context, cfg *store.DatabaseConfig, pattern string, cursor uint64, count int64) (RedisScanResult, error) {

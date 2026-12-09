@@ -78,6 +78,20 @@ type HostMetricsResponse struct {
 	History []HostMetricPoint `json:"history"`
 }
 
+// CollectMetricsCached returns a recent in-memory probe snapshot when younger than maxAge,
+// eliminating redundant SSH probes on rapid host switching while keeping ?refresh=1 instant.
+func (m *Manager) CollectMetricsCached(ctx context.Context, host *store.SSHHost, maxAge time.Duration) (HostMetricsResponse, error) {
+	if maxAge > 0 && host != nil && host.ID != "" {
+		m.mu.RLock()
+		cached, ok := m.metricLast[host.ID]
+		m.mu.RUnlock()
+		if ok && time.Since(cached.at) < maxAge {
+			return cached.resp, nil
+		}
+	}
+	return m.CollectMetrics(ctx, host)
+}
+
 // CollectMetrics runs a single zero-agent read-only probe over SSH and appends
 // the sample to the host's fixed-size RingBuffer.
 func (m *Manager) CollectMetrics(ctx context.Context, host *store.SSHHost) (HostMetricsResponse, error) {
@@ -132,10 +146,16 @@ echo "PORT_END"
 	pt := parseProbeOutput(res.Stdout)
 	buf := m.metricBuffer(host.ID)
 	buf.Push(pt)
-	return HostMetricsResponse{
+	out := HostMetricsResponse{
 		Current: pt,
 		History: buf.Snapshot(),
-	}, nil
+	}
+	if host.ID != "" {
+		m.mu.Lock()
+		m.metricLast[host.ID] = cachedHostMetric{resp: out, at: time.Now()}
+		m.mu.Unlock()
+	}
+	return out, nil
 }
 
 var ssProcNameRx = regexp.MustCompile(`"([^"]+)"`)

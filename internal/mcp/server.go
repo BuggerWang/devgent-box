@@ -524,8 +524,16 @@ func effectiveAuditToolName(rawName string, args map[string]any) string {
 			return "docker_ps"
 		case "docker_logs", "logs":
 			return "docker_logs"
+		case "list_dir", "ls", "dir":
+			return "ssh_list_dir"
 		case "read_file", "read":
 			return "ssh_read_file"
+		case "download", "get":
+			return "ssh_download"
+		case "upload", "put":
+			return "ssh_upload"
+		case "write_file", "write":
+			return "ssh_write_file"
 		case "exec":
 			return "ssh_exec"
 		case "job_status":
@@ -813,9 +821,10 @@ func (s *Server) buildGlobalResourceCatalog(scopes policy.Scopes) map[string]any
 				continue
 			}
 			servers = append(servers, map[string]any{
-				"alias": h.Alias,
-				"host":  h.Host,
-				"note":  h.Note,
+				"alias":    h.Alias,
+				"host":     h.Host,
+				"writable": !h.ReadOnly,
+				"note":     h.Note,
 			})
 		}
 	}
@@ -1939,6 +1948,7 @@ func (s *Server) registerDefaultTools() {
 					}
 					allowed = append(allowed, map[string]any{
 						"alias":                h.Alias,
+						"writable":             !h.ReadOnly,
 						"allowed_roots":        h.AllowedRoots,
 						"allowed_roots_policy": rootsPolicy,
 						"note":                 h.Note,
@@ -1998,17 +2008,18 @@ func (s *Server) registerDefaultTools() {
 			if !c.Token.Scopes.AllowsSSH(h.Alias) {
 				return ToolResult{Target: h.Alias, Denied: true}, fmt.Errorf("token scope denies host %q", h.Alias)
 			}
-			if vErr := policy.ValidateSSHCommand(cmd, c.Token.Scopes.SSHReadOnly, h.CmdPolicyMode, h.CmdPatterns); vErr != nil {
+			effectiveReadOnly := h.ReadOnly && c.Token.Scopes.SSHReadOnly
+			if vErr := policy.ValidateSSHCommand(cmd, effectiveReadOnly, h.CmdPolicyMode, h.CmdPatterns); vErr != nil {
 				return ToolResult{Target: h.Alias, Denied: true, PrivacySummary: "blocked cmd: " + vErr.Error()}, vErr
 			}
 			if bg, _ := c.Args["background"].(bool); bg {
-				job, err := s.ssh.StartBackgroundJob(h, cmd, c.Token.Scopes.SSHReadOnly)
+				job, err := s.ssh.StartBackgroundJob(h, cmd, effectiveReadOnly)
 				if err != nil {
 					return ToolResult{Target: h.Alias}, err
 				}
 				return ToolResult{Data: job, Target: h.Alias, PrivacySummary: "started background " + job.ID}, nil
 			}
-			res, err := s.ssh.Exec(ctx, h, cmd, c.Token.Scopes.SSHReadOnly, 20)
+			res, err := s.ssh.Exec(ctx, h, cmd, effectiveReadOnly, 20)
 			if err != nil {
 				return ToolResult{Target: h.Alias}, err
 			}
@@ -2043,6 +2054,41 @@ func (s *Server) registerDefaultTools() {
 	})
 
 	s.register(ToolSpec{
+		Name:        "ssh_list_dir",
+		Description: "List files and subdirectories in a remote directory inside the SSH host's allowedRoots sandbox.",
+		InputSchema: objSchemaReq(map[string]any{
+			"cwd":  prop("string", "Optional project directory"),
+			"host": prop("string", "Optional SSH host alias"),
+			"path": prop("string", "Absolute remote directory path inside allowedRoots"),
+		}, "path"),
+		Annotations: readOnlyHints("List Remote Directory (SFTP)"),
+		Visible:     func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 },
+		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
+			alias := argStr(c.Args, "host")
+			dir := argStr(c.Args, "path")
+			h, _, rErr := s.resolveSSHTarget(c, alias)
+			if rErr != nil {
+				return ToolResult{Target: alias}, rErr
+			}
+			if !c.Token.Scopes.AllowsSSH(h.Alias) {
+				return ToolResult{Target: h.Alias, Denied: true}, fmt.Errorf("token scope denies host %q", h.Alias)
+			}
+			if _, pErr := policy.ValidateAllowedPath(dir, h.AllowedRoots); pErr != nil {
+				return ToolResult{Target: h.Alias + ":" + dir, Denied: true, PrivacySummary: pErr.Error()}, pErr
+			}
+			entries, err := s.ssh.SFTPList(ctx, h, dir)
+			if err != nil {
+				return ToolResult{Target: h.Alias + ":" + dir}, err
+			}
+			return ToolResult{
+				Data:           map[string]any{"host": h.Alias, "path": dir, "count": len(entries), "entries": entries},
+				Target:         h.Alias + ":" + dir,
+				PrivacySummary: fmt.Sprintf("listed %d entries", len(entries)),
+			}, nil
+		},
+	})
+
+	s.register(ToolSpec{
 		Name:        "ssh_read_file",
 		Description: "Read a remote file inside the SSH host's allowedRoots sandbox.",
 		InputSchema: objSchemaReq(map[string]any{
@@ -2050,7 +2096,8 @@ func (s *Server) registerDefaultTools() {
 			"host": prop("string", "Optional SSH host alias"),
 			"path": prop("string", "Absolute remote file path inside allowedRoots"),
 		}, "path"),
-		Visible: func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 },
+		Annotations: readOnlyHints("Read Remote File (SFTP)"),
+		Visible:     func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 },
 		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
 			alias := argStr(c.Args, "host")
 			rpath := argStr(c.Args, "path")
@@ -2061,7 +2108,7 @@ func (s *Server) registerDefaultTools() {
 			if !c.Token.Scopes.AllowsSSH(h.Alias) {
 				return ToolResult{Target: h.Alias, Denied: true}, fmt.Errorf("token scope denies host %q", h.Alias)
 			}
-			if _, pErr := policy.ValidateAllowedPath(rpath, h.AllowedRoots); pErr != nil {
+			if _, pErr := policy.ValidateSafeRemoteFile(rpath, h.AllowedRoots); pErr != nil {
 				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: pErr.Error()}, pErr
 			}
 			data, trunc, err := s.ssh.SFTPReadFile(ctx, h, rpath, 128*1024)
@@ -2072,6 +2119,137 @@ func (s *Server) registerDefaultTools() {
 				Data:           map[string]any{"path": rpath, "truncated": trunc, "content": string(data)},
 				Target:         h.Alias + ":" + rpath,
 				PrivacySummary: vault.DigestSummary(data),
+			}, nil
+		},
+	})
+
+	s.register(ToolSpec{
+		Name:        "ssh_download",
+		Description: "Download a remote file directly to a local path via SFTP (zero-token transfer, up to 512MB).",
+		InputSchema: objSchemaReq(map[string]any{
+			"cwd":        prop("string", "Optional project directory"),
+			"host":       prop("string", "Optional SSH host alias"),
+			"path":       prop("string", "Absolute remote file path inside allowedRoots"),
+			"local_path": prop("string", "Local destination file path or directory"),
+			"overwrite":  prop("boolean", "Overwrite existing local file (default true)"),
+		}, "path", "local_path"),
+		Annotations: readOnlyHints("Download Remote File (SFTP)"),
+		Visible:     func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 },
+		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
+			alias := argStr(c.Args, "host")
+			rpath := argStr(c.Args, "path")
+			lpath := argStr(c.Args, "local_path")
+			overwrite := argBool(c.Args, "overwrite", true)
+			h, _, rErr := s.resolveSSHTarget(c, alias)
+			if rErr != nil {
+				return ToolResult{Target: alias}, rErr
+			}
+			if !c.Token.Scopes.AllowsSSH(h.Alias) {
+				return ToolResult{Target: h.Alias, Denied: true}, fmt.Errorf("token scope denies host %q", h.Alias)
+			}
+			if _, pErr := policy.ValidateSafeRemoteFile(rpath, h.AllowedRoots); pErr != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: pErr.Error()}, pErr
+			}
+			if _, lErr := policy.ValidateSafeLocalPath(lpath); lErr != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: lErr.Error()}, lErr
+			}
+			res, err := s.ssh.SFTPDownload(ctx, h, rpath, lpath, overwrite)
+			if err != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath}, err
+			}
+			return ToolResult{
+				Data:           res,
+				Target:         h.Alias + ":" + res.RemotePath,
+				PrivacySummary: fmt.Sprintf("DOWNLOAD %d B -> %s (%dms)", res.Bytes, res.LocalPath, res.DurationMs),
+			}, nil
+		},
+	})
+
+	s.register(ToolSpec{
+		Name:        "ssh_upload",
+		Description: "Upload a local file directly to a remote path via SFTP (zero-token transfer, up to 512MB, requires writable host).",
+		InputSchema: objSchemaReq(map[string]any{
+			"cwd":        prop("string", "Optional project directory"),
+			"host":       prop("string", "Optional SSH host alias"),
+			"local_path": prop("string", "Local source file path"),
+			"path":       prop("string", "Remote destination file path or directory inside allowedRoots"),
+			"overwrite":  prop("boolean", "Overwrite existing remote file (default true)"),
+		}, "local_path", "path"),
+		Annotations: writeHints("Upload File to Remote Host (SFTP)", true),
+		Visible:     func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 },
+		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
+			alias := argStr(c.Args, "host")
+			lpath := argStr(c.Args, "local_path")
+			rpath := argStr(c.Args, "path")
+			overwrite := argBool(c.Args, "overwrite", true)
+			h, _, rErr := s.resolveSSHTarget(c, alias)
+			if rErr != nil {
+				return ToolResult{Target: alias}, rErr
+			}
+			if !c.Token.Scopes.AllowsSSH(h.Alias) {
+				return ToolResult{Target: h.Alias, Denied: true}, fmt.Errorf("token scope denies host %q", h.Alias)
+			}
+			if h.ReadOnly && c.Token.Scopes.SSHReadOnly {
+				err := fmt.Errorf("server %q is read-only; enable「允许 Agent 写入与运维」in Devgent Box Servers settings to permit file upload", h.Alias)
+				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: "blocked: server readonly"}, err
+			}
+			if _, lErr := policy.ValidateSafeLocalPath(lpath); lErr != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: lErr.Error()}, lErr
+			}
+			if _, pErr := policy.ValidateSafeRemoteFile(rpath, h.AllowedRoots); pErr != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: pErr.Error()}, pErr
+			}
+			res, err := s.ssh.SFTPUpload(ctx, h, lpath, rpath, overwrite)
+			if err != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath}, err
+			}
+			return ToolResult{
+				Data:           res,
+				Target:         h.Alias + ":" + res.RemotePath,
+				PrivacySummary: fmt.Sprintf("UPLOAD %d B -> %s (%dms)", res.Bytes, res.RemotePath, res.DurationMs),
+			}, nil
+		},
+	})
+
+	s.register(ToolSpec{
+		Name:        "ssh_write_file",
+		Description: "Write UTF-8 text content to a remote file inside allowedRoots (auto .bak backup, requires writable host).",
+		InputSchema: objSchemaReq(map[string]any{
+			"cwd":     prop("string", "Optional project directory"),
+			"host":    prop("string", "Optional SSH host alias"),
+			"path":    prop("string", "Absolute remote file path inside allowedRoots"),
+			"content": prop("string", "UTF-8 file content to write (max 2MB)"),
+			"backup":  prop("boolean", "Save .bak backup before overwriting (default true)"),
+		}, "path", "content"),
+		Annotations: writeHints("Write Remote File (SFTP)", true),
+		Visible:     func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 },
+		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
+			alias := argStr(c.Args, "host")
+			rpath := argStr(c.Args, "path")
+			content, _ := c.Args["content"].(string)
+			backup := argBool(c.Args, "backup", true)
+			h, _, rErr := s.resolveSSHTarget(c, alias)
+			if rErr != nil {
+				return ToolResult{Target: alias}, rErr
+			}
+			if !c.Token.Scopes.AllowsSSH(h.Alias) {
+				return ToolResult{Target: h.Alias, Denied: true}, fmt.Errorf("token scope denies host %q", h.Alias)
+			}
+			if h.ReadOnly && c.Token.Scopes.SSHReadOnly {
+				err := fmt.Errorf("server %q is read-only; enable「允许 Agent 写入与运维」in Devgent Box Servers settings to permit file write", h.Alias)
+				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: "blocked: server readonly"}, err
+			}
+			if _, pErr := policy.ValidateSafeRemoteFile(rpath, h.AllowedRoots); pErr != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath, Denied: true, PrivacySummary: pErr.Error()}, pErr
+			}
+			res, err := s.ssh.SFTPWriteFile(ctx, h, rpath, content, backup)
+			if err != nil {
+				return ToolResult{Target: h.Alias + ":" + rpath}, err
+			}
+			return ToolResult{
+				Data:           res,
+				Target:         h.Alias + ":" + res.RemotePath,
+				PrivacySummary: fmt.Sprintf("WRITE FILE %d B -> %s (%dms)", res.Bytes, res.RemotePath, res.DurationMs),
 			}, nil
 		},
 	})

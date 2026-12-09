@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -33,6 +33,7 @@ import {
 } from '../components/Primitives';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { DatabaseTargetPicker } from '../components/ResourcePickers';
+import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 
 const EMPTY_DB_FORM = {
   id: '',
@@ -52,14 +53,67 @@ const EMPTY_DB_FORM = {
   note: '',
 };
 
+interface DBViewCache {
+  metrics: any;
+  metricsAt: number;
+  activeDatabase: string;
+  activeSchema: string;
+  dbCatalogInfo: DatabaseListResult | null;
+  schemaInfo: SchemaListResult | null;
+  tables: { schema: string; name: string; rows: number }[];
+  tablesFromCache: boolean;
+  metaLoaded: boolean;
+  selectedTable: string;
+  columns: ColumnInfo[];
+  sqlInput: string;
+  queryRes: any;
+  explainText: string;
+  scanPattern: string;
+  scanRes: { cursor: number; keys: any[] } | null;
+}
+
+const dbViewCache = new Map<string, DBViewCache>();
+let lastActiveDbId = '';
+const DB_METRICS_STALE_MS = 12_000;
+const DB_LIVE_POLL_MS = 12_000;
+
+function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
+  let c = dbViewCache.get(cfg.id);
+  if (!c) {
+    const initDB = cfg.kind === 'postgres' ? cfg.db_name || 'postgres' : cfg.db_name || '';
+    const initSchema = cfg.default_schema || (cfg.kind === 'postgres' ? 'public' : cfg.kind === 'sqlite' ? 'main' : cfg.db_name || '');
+    c = {
+      metrics: null,
+      metricsAt: 0,
+      activeDatabase: initDB,
+      activeSchema: initSchema,
+      dbCatalogInfo: null,
+      schemaInfo: null,
+      tables: [],
+      tablesFromCache: false,
+      metaLoaded: false,
+      selectedTable: '',
+      columns: [],
+      sqlInput: 'SELECT 1 AS ok',
+      queryRes: null,
+      explainText: '',
+      scanPattern: '*',
+      scanRes: null,
+    };
+    dbViewCache.set(cfg.id, c);
+  }
+  return c;
+}
+
 export function DataPage({ workspaceId }: { workspaceId: string }) {
   const toast = useToast();
   const [dbs, setDbs] = useState<DatabaseConfig[]>([]);
-  const [dbSearch, setDbSearch] = useState('');
   const [hosts, setHosts] = useState<SSHHost[]>([]);
-  const [activeId, setActiveId] = useState<string>('');
+  const [activeId, setActiveId] = useState<string>(lastActiveDbId);
   const [sqlTab, setSqlTab] = useState<'monitor' | 'query' | 'note'>('query');
   const [redisTab, setRedisTab] = useState<'monitor' | 'scan' | 'note'>('monitor');
+  const activeIdRef = useRef(activeId);
+  const metricsInFlightRef = useRef(false);
 
   const [metrics, setMetrics] = useState<any>(null);
   const [metricErr, setMetricErr] = useState('');
@@ -110,12 +164,30 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [testMsg, setTestMsg] = useState('');
 
   const active = dbs.find((d) => d.id === activeId) ?? dbs[0];
+  activeIdRef.current = active?.id ?? '';
 
-  const visibleDbs = useMemo(() => {
-    const q = dbSearch.trim().toLowerCase();
-    if (!q) return dbs;
-    return dbs.filter((d) => d.alias.toLowerCase().includes(q) || d.kind.toLowerCase().includes(q) || d.host.toLowerCase().includes(q));
-  }, [dbs, dbSearch]);
+  const switcherItems = useMemo<AssetSwitcherItem[]>(
+    () =>
+      dbs.map((d) => {
+        const isRedis = d.kind === 'redis';
+        const shortKind = d.kind === 'postgres' ? 'PG' : d.kind.toUpperCase();
+        const tags: AssetSwitcherTag[] = [];
+        if (!isRedis && !d.readonly) tags.push({ label: '可写', tone: 'amber' });
+        if (d.tunnel_host_id) tags.push({ label: '跳板', tone: 'indigo' });
+        if (d.proxy_url) tags.push({ label: '代理', tone: 'amber' });
+        return {
+          id: d.id,
+          label: d.alias,
+          subtitle: d.kind === 'sqlite' ? d.db_name : `${d.host}:${d.port}${d.db_name ? `/${d.db_name}` : ''}`,
+          badge: shortKind,
+          dotClass: isRedis ? 'bg-rose-400' : 'bg-sky-400',
+          activeClass: isRedis ? 'border-rose-500/45 bg-rose-500/10' : 'border-sky-500/45 bg-sky-500/10',
+          tags,
+          note: d.note,
+        };
+      }),
+    [dbs]
+  );
 
   const filteredTables = useMemo(() => {
     const q = tableFilter.trim().toLowerCase();
@@ -127,8 +199,10 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     const [dList, hList] = await Promise.all([api.listDatabases(workspaceId), api.listServers(workspaceId)]);
     setDbs(dList);
     setHosts(hList);
-    if (dList.length > 0 && !dList.some((x) => x.id === activeId)) {
-      setActiveId(dList[0].id);
+    if (dList.length > 0 && !dList.some((x) => x.id === activeIdRef.current)) {
+      const nextId = dList.some((x) => x.id === lastActiveDbId) ? lastActiveDbId : dList[0].id;
+      setActiveId(nextId);
+      lastActiveDbId = nextId;
     }
   };
 
@@ -138,102 +212,192 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
   useEffect(() => {
     if (!active) return;
+    lastActiveDbId = active.id;
+    const cached = getOrCreateDBCache(active);
     setNoteDraft(active.note || '');
     setMaskedDraft((active.masked_columns || []).join(', '));
-    setMetrics(null);
+    setMetrics(cached.metrics);
     setMetricErr('');
-    setDbCatalogInfo(null);
-    setSchemaInfo(null);
-    const initDB = active.kind === 'postgres' ? active.db_name || 'postgres' : active.db_name || '';
-    const initSchema = active.default_schema || (active.kind === 'postgres' ? 'public' : active.kind === 'sqlite' ? 'main' : active.db_name || '');
-    setActiveDatabase(initDB);
-    setActiveSchema(initSchema);
-    setTables([]);
+    setDbCatalogInfo(cached.dbCatalogInfo);
+    setSchemaInfo(cached.schemaInfo);
+    setActiveDatabase(cached.activeDatabase);
+    setActiveSchema(cached.activeSchema);
+    setTables(cached.tables);
+    setTablesFromCache(cached.tablesFromCache);
     setTableFilter('');
-    setSelectedTable('');
-    setColumns([]);
-    setQueryRes(null);
-    setExplainText('');
+    setSelectedTable(cached.selectedTable);
+    setColumns(cached.columns);
+    setSqlInput(cached.sqlInput);
+    setQueryRes(cached.queryRes);
+    setExplainText(cached.explainText);
     setQueryErr('');
-    setScanRes(null);
-    api.getEphemeral(active.id).then(setEphStatus).catch(() => {});
-    fetchMetrics(active, initDB);
+    setScanPattern(cached.scanPattern);
+    setScanRes(cached.scanRes);
+
+    const targetId = active.id;
+    api
+      .getEphemeral(targetId)
+      .then((st) => {
+        if (activeIdRef.current === targetId) setEphStatus(st);
+      })
+      .catch(() => {});
+
+    const now = Date.now();
+    // Parallel SWR: load metrics + SQL metadata concurrently without blocking or wiping cached view
+    if (!cached.metrics || now - cached.metricsAt > DB_METRICS_STALE_MS) {
+      fetchMetrics(active, cached.activeDatabase, false, Boolean(cached.metrics), false);
+    }
+    if (active.kind !== 'redis' && !cached.metaLoaded) {
+      loadInitialSQLMeta(active, cached.activeDatabase, cached.activeSchema);
+    }
   }, [active?.id]);
+
+  // Gentle live polling while Monitor tab is open and visible
+  const isMonitorVisible = active ? (active.kind === 'redis' ? redisTab === 'monitor' : sqlTab === 'monitor') : false;
+  useEffect(() => {
+    if (!active || !isMonitorVisible) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden || metricsInFlightRef.current) return;
+      const c = getOrCreateDBCache(active);
+      fetchMetrics(active, c.activeDatabase, true, true, false);
+    }, DB_LIVE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [active?.id, isMonitorVisible]);
 
   const loadDBCatalogs = async (cfg: DatabaseConfig, search = '', refresh = false) => {
     if (cfg.kind !== 'postgres') return;
+    const targetId = cfg.id;
     setDbCatalogLoading(true);
     try {
-      const res = await api.dbCatalogs(cfg.id, search, 80, refresh);
-      setDbCatalogInfo(res);
+      const res = await api.dbCatalogs(targetId, search, 80, refresh);
+      if (search === '') {
+        getOrCreateDBCache(cfg).dbCatalogInfo = res;
+      }
+      if (activeIdRef.current === targetId) {
+        setDbCatalogInfo(res);
+      }
       if (refresh) {
         toast(`已同步 ${res.total_databases.toLocaleString()} 个数据库`);
       }
     } catch {
       // ignore if DB offline
     } finally {
-      setDbCatalogLoading(false);
+      if (activeIdRef.current === targetId) setDbCatalogLoading(false);
     }
   };
 
   const loadSchemas = async (cfg: DatabaseConfig, search = '', refresh = false, targetDB = activeDatabase) => {
     if (cfg.kind === 'redis') return;
+    const targetId = cfg.id;
     setSchemaLoading(true);
     try {
       const dbArg = cfg.kind === 'postgres' ? targetDB : '';
-      const res = await api.dbSchemas(cfg.id, search, 60, refresh, dbArg);
-      setSchemaInfo(res);
-      if (refresh && cfg.kind !== 'postgres') {
-        toast(`已同步 ${res.total_schemas.toLocaleString()} 个数据库`);
+      const res = await api.dbSchemas(targetId, search, 60, refresh, dbArg);
+      const c = getOrCreateDBCache(cfg);
+      if (search === '') {
+        c.schemaInfo = res;
       }
-      if (res.default_schema && (!activeSchema || (res.schemas.length > 0 && !res.schemas.includes(activeSchema)))) {
-        setActiveSchema(res.default_schema);
+      if (activeIdRef.current === targetId) {
+        setSchemaInfo(res);
+        if (refresh && cfg.kind !== 'postgres') {
+          toast(`已同步 ${res.total_schemas.toLocaleString()} 个数据库`);
+        }
+        if (res.default_schema && (!c.activeSchema || (res.schemas.length > 0 && !res.schemas.includes(c.activeSchema)))) {
+          c.activeSchema = res.default_schema;
+          setActiveSchema(res.default_schema);
+        }
       }
       return res;
     } catch {
       return null;
     } finally {
-      setSchemaLoading(false);
+      if (activeIdRef.current === targetId) setSchemaLoading(false);
     }
   };
 
   const loadTablesForSchema = async (cfg: DatabaseConfig, schema: string, refresh = false, targetDB = activeDatabase) => {
     if (cfg.kind === 'redis') return;
+    const targetId = cfg.id;
     try {
       const dbArg = cfg.kind === 'postgres' ? targetDB : '';
-      const res = await api.dbTables(cfg.id, schema, refresh, dbArg);
-      setTables(res.tables ?? []);
-      setTablesFromCache(res.from_cache);
+      const res = await api.dbTables(targetId, schema, refresh, dbArg);
+      const c = getOrCreateDBCache(cfg);
+      c.tables = res.tables ?? [];
+      c.tablesFromCache = res.from_cache;
+      c.metaLoaded = true;
       if (res.schema && !schema) {
-        setActiveSchema(res.schema);
+        c.activeSchema = res.schema;
+      }
+      if (activeIdRef.current === targetId) {
+        setTables(c.tables);
+        setTablesFromCache(res.from_cache);
+        if (res.schema && !schema) {
+          setActiveSchema(res.schema);
+        }
       }
     } catch {
-      setTables([]);
+      if (activeIdRef.current === targetId) setTables([]);
     }
   };
 
-  const fetchMetrics = async (cfg: DatabaseConfig, targetDB = activeDatabase) => {
-    setMetricErr('');
+  const loadInitialSQLMeta = async (cfg: DatabaseConfig, targetDB: string, preferredSchema: string) => {
+    if (cfg.kind === 'redis') return;
+    if (cfg.kind === 'postgres') {
+      loadDBCatalogs(cfg, '', false);
+    }
+    const sRes = await loadSchemas(cfg, '', false, targetDB);
+    const effSchema =
+      preferredSchema ||
+      sRes?.default_schema ||
+      cfg.default_schema ||
+      (cfg.kind === 'postgres' ? 'public' : cfg.kind === 'sqlite' ? 'main' : cfg.db_name || '');
+    const c = getOrCreateDBCache(cfg);
+    c.activeSchema = effSchema;
+    if (activeIdRef.current === cfg.id) setActiveSchema(effSchema);
+    await loadTablesForSchema(cfg, effSchema, false, targetDB);
+  };
+
+  const fetchMetrics = async (
+    cfg: DatabaseConfig,
+    targetDB = activeDatabase,
+    refresh = false,
+    silent = false,
+    alsoReloadMeta = true
+  ) => {
+    const targetId = cfg.id;
+    if (!silent) setMetricErr('');
+    metricsInFlightRef.current = true;
     try {
       const dbArg = cfg.kind === 'postgres' ? targetDB : '';
-      const m = await api.dbMetrics(cfg.id, dbArg);
-      setMetrics(m);
-      if (cfg.kind !== 'redis') {
-        if (cfg.kind === 'postgres') {
-          loadDBCatalogs(cfg, '', false);
-        }
-        const sRes = await loadSchemas(cfg, '', false, targetDB);
-        const effSchema = sRes?.default_schema || cfg.default_schema || (cfg.kind === 'postgres' ? 'public' : cfg.kind === 'sqlite' ? 'main' : cfg.db_name || '');
-        setActiveSchema(effSchema);
-        loadTablesForSchema(cfg, effSchema, false, targetDB);
+      const m = await api.dbMetrics(targetId, dbArg, refresh);
+      const c = getOrCreateDBCache(cfg);
+      c.metrics = m;
+      c.metricsAt = Date.now();
+      if (activeIdRef.current === targetId) {
+        setMetrics(m);
+        setMetricErr('');
+      }
+      if (alsoReloadMeta && cfg.kind !== 'redis') {
+        loadInitialSQLMeta(cfg, targetDB, c.activeSchema);
       }
     } catch (e: any) {
-      setMetricErr(e.message);
+      if (activeIdRef.current === targetId && !silent) {
+        setMetricErr(e.message);
+      }
+    } finally {
+      metricsInFlightRef.current = false;
     }
   };
 
   const handleSelectDatabase = async (nextDB: string) => {
     if (!active) return;
+    const c = getOrCreateDBCache(active);
+    c.activeDatabase = nextDB;
+    c.selectedTable = '';
+    c.columns = [];
+    c.tables = [];
+    c.queryRes = null;
+    c.explainText = '';
     setActiveDatabase(nextDB);
     setSelectedTable('');
     setColumns([]);
@@ -243,12 +407,19 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     setQueryErr('');
     const sRes = await loadSchemas(active, '', false, nextDB);
     const nextSchema = sRes?.default_schema || 'public';
-    setActiveSchema(nextSchema);
+    c.activeSchema = nextSchema;
+    if (activeIdRef.current === active.id) setActiveSchema(nextSchema);
     await loadTablesForSchema(active, nextSchema, false, nextDB);
   };
 
   const handleSelectSchema = (nextSchema: string) => {
     if (!active) return;
+    const c = getOrCreateDBCache(active);
+    c.activeSchema = nextSchema;
+    c.selectedTable = '';
+    c.columns = [];
+    c.queryRes = null;
+    c.explainText = '';
     setActiveSchema(nextSchema);
     setSelectedTable('');
     setColumns([]);
@@ -260,52 +431,79 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
   const inspectTable = async (tableName: string) => {
     if (!active) return;
+    const targetId = active.id;
+    const nextSQL = `SELECT * FROM ${tableName} LIMIT 50`;
+    const c = getOrCreateDBCache(active);
+    c.selectedTable = tableName;
+    c.sqlInput = nextSQL;
     setSelectedTable(tableName);
     setColsExpanded(true);
-    setSqlInput(`SELECT * FROM ${tableName} LIMIT 50`);
+    setSqlInput(nextSQL);
     try {
       const dbArg = active.kind === 'postgres' ? activeDatabase : '';
-      setColumns(await api.dbDescribeTable(active.id, tableName, activeSchema, dbArg));
+      const cols = await api.dbDescribeTable(targetId, tableName, activeSchema, dbArg);
+      c.columns = cols;
+      if (activeIdRef.current === targetId) setColumns(cols);
     } catch (e: any) {
-      toast(e.message, 'err');
+      if (activeIdRef.current === targetId) toast(e.message, 'err');
     }
   };
 
   const runSQL = async () => {
     if (!active) return;
+    const targetId = active.id;
+    const c = getOrCreateDBCache(active);
+    c.sqlInput = sqlInput;
     setQueryErr('');
     setExplainText('');
     try {
       const dbArg = active.kind === 'postgres' ? activeDatabase : '';
-      setQueryRes(await api.dbQuery(active.id, sqlInput, activeSchema, dbArg));
-      setSqlPage(1);
-      setSqlRowFilter('');
+      const res = await api.dbQuery(targetId, sqlInput, activeSchema, dbArg);
+      c.queryRes = res;
+      c.explainText = '';
+      if (activeIdRef.current === targetId) {
+        setQueryRes(res);
+        setSqlPage(1);
+        setSqlRowFilter('');
+      }
     } catch (e: any) {
-      setQueryErr(e.message);
+      if (activeIdRef.current === targetId) setQueryErr(e.message);
     }
   };
 
   const runExplain = async () => {
     if (!active) return;
+    const targetId = active.id;
+    const c = getOrCreateDBCache(active);
+    c.sqlInput = sqlInput;
     setQueryErr('');
     setQueryRes(null);
     try {
       const dbArg = active.kind === 'postgres' ? activeDatabase : '';
-      const res = await api.dbExplain(active.id, sqlInput, activeSchema, dbArg);
-      setExplainText(res.plan);
+      const res = await api.dbExplain(targetId, sqlInput, activeSchema, dbArg);
+      c.explainText = res.plan;
+      c.queryRes = null;
+      if (activeIdRef.current === targetId) setExplainText(res.plan);
     } catch (e: any) {
-      setQueryErr(e.message);
+      if (activeIdRef.current === targetId) setQueryErr(e.message);
     }
   };
 
   const runScan = async (cursor = 0) => {
     if (!active) return;
+    const targetId = active.id;
+    const c = getOrCreateDBCache(active);
+    c.scanPattern = scanPattern;
     setMetricErr('');
     try {
-      setScanRes(await api.redisScan(active.id, scanPattern || '*', cursor));
-      setScanPage((p) => (cursor === 0 ? 1 : p + 1));
+      const res = await api.redisScan(targetId, scanPattern || '*', cursor);
+      c.scanRes = res;
+      if (activeIdRef.current === targetId) {
+        setScanRes(res);
+        setScanPage((p) => (cursor === 0 ? 1 : p + 1));
+      }
     } catch (e: any) {
-      setMetricErr(e.message);
+      if (activeIdRef.current === targetId) setMetricErr(e.message);
     }
   };
 
@@ -412,58 +610,16 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         </div>
       ) : (
         <>
-          {/* Compact Full-Width Top Data Source Strip (Unified Workbench Pattern) */}
-          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-3">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2 overflow-x-auto pb-0.5 flex-1 min-w-0">
-                {visibleDbs.map((d) => {
-                  const isRedis = d.kind === 'redis';
-                  const selected = active?.id === d.id;
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => setActiveId(d.id)}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer ${
-                        selected
-                          ? isRedis
-                            ? 'border-rose-500/45 bg-rose-500/10 text-[var(--text-main)]'
-                            : 'border-sky-500/45 bg-sky-500/10 text-[var(--text-main)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 text-[var(--text-sub)] hover:border-[var(--border-bright)]'
-                      }`}
-                    >
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${isRedis ? 'bg-rose-400' : 'bg-sky-400'}`} />
-                      <span className="text-[13.5px] font-semibold font-mono-num">{d.alias}</span>
-                      <span className="text-[11px] font-mono-num uppercase px-1.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-                        {d.kind}
-                      </span>
-                      {d.tunnel_host_id && <span className="text-[10.5px] font-mono-num px-1.5 rounded bg-indigo-500/15 text-indigo-400">跳板</span>}
-                      {d.proxy_url && <span className="text-[10.5px] font-mono-num px-1.5 rounded bg-amber-500/15 text-amber-400">代理</span>}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {dbs.length > 5 && (
-                  <div className="relative w-44">
-                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      value={dbSearch}
-                      onChange={(e) => setDbSearch(e.target.value)}
-                      placeholder="筛选数据源..."
-                      className="field-input py-1.5 pl-8 text-[12.5px] font-mono-num"
-                    />
-                  </div>
-                )}
-                <button
-                  onClick={openCreate}
-                  className="btn-press px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] text-[13px] font-medium text-[var(--accent-cyan)] hover:bg-sky-500/8 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" /> 添加
-                </button>
-              </div>
-            </div>
+          {/* Compact Full-Width Top Data Source Strip */}
+          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-2.5">
+            <AssetSwitcherBar
+              items={switcherItems}
+              activeId={active?.id ?? ''}
+              onSelect={setActiveId}
+              onAdd={openCreate}
+              addLabel="添加"
+              searchPlaceholder="搜索库名、类型、地址或备注..."
+            />
 
             {active && (
               <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between flex-wrap gap-3">
@@ -520,7 +676,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     {ephStatus.active ? `临时凭据 ${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时凭据'}
                   </button>
                   <button
-                    onClick={() => fetchMetrics(active)}
+                    onClick={() => fetchMetrics(active, activeDatabase, true, false, false)}
                     className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-[var(--accent-cyan)] flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> 采集

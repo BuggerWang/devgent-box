@@ -695,8 +695,14 @@ func (s *Server) handleDatabaseMetrics(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "database not found")
 		return
 	}
+	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
 	if cfg.Kind == "redis" {
-		res, err := s.db.GetRedisMetrics(r.Context(), cfg)
+		var res dbconn.RedisMetricsResponse
+		if refresh {
+			res, err = s.db.GetRedisMetrics(r.Context(), cfg)
+		} else {
+			res, err = s.db.GetRedisMetricsCached(r.Context(), cfg, 12*time.Second)
+		}
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, err.Error())
 			return
@@ -711,7 +717,12 @@ func (s *Server) handleDatabaseMetrics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := s.db.GetDBMetrics(r.Context(), cfg)
+	var res dbconn.DBMetricsResponse
+	if refresh {
+		res, err = s.db.GetDBMetrics(r.Context(), cfg)
+	} else {
+		res, err = s.db.GetDBMetricsCached(r.Context(), cfg, 12*time.Second)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -821,7 +832,7 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
-	var in store.SSHHost
+	in := store.SSHHost{ReadOnly: true}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
@@ -844,7 +855,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
-	var in store.SSHHost
+	in := store.SSHHost{ReadOnly: true}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
@@ -935,7 +946,13 @@ func (s *Server) handleServerMetrics(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "server not found")
 		return
 	}
-	res, err := s.ssh.CollectMetrics(r.Context(), h)
+	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
+	var res sshconn.HostMetricsResponse
+	if refresh {
+		res, err = s.ssh.CollectMetrics(r.Context(), h)
+	} else {
+		res, err = s.ssh.CollectMetricsCached(r.Context(), h, 12*time.Second)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return

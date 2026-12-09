@@ -105,3 +105,25 @@ func TestRedactSecrets(t *testing.T) {
 		t.Fatalf("secrets leaked in redacted output: %q", redacted)
 	}
 }
+
+func TestValidateSafeLocalPath(t *testing.T) {
+	if _, err := ValidateSafeLocalPath("/tmp/app-release.tar.gz"); err != nil {
+		t.Fatalf("expected /tmp/app-release.tar.gz allowed, got %v", err)
+	}
+	blocked := []string{
+		"",
+		"~/.ssh/id_rsa",
+		"~/.ssh/config",
+		"~/.devgent-box/master.key",
+		"~/.devgent-box/hub.db",
+		"/tmp/project/.env",
+		"/tmp/project/.env.production",
+		"/tmp/certs/server.pem",
+		"/etc/shadow",
+	}
+	for _, p := range blocked {
+		if _, err := ValidateSafeLocalPath(p); err == nil {
+			t.Fatalf("expected local path %q to be blocked, but was allowed", p)
+		}
+	}
+}

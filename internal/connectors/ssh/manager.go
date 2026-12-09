@@ -104,17 +104,23 @@ type BackgroundJob struct {
 	FinishedAt string `json:"finished_at,omitempty"`
 }
 
+type cachedHostMetric struct {
+	resp HostMetricsResponse
+	at   time.Time
+}
+
 type Manager struct {
-	store     *store.Store
-	ephemeral *vault.EphemeralStore
-	mu        sync.RWMutex
-	jobs      map[string]*BackgroundJob
-	jobOrder  []string
-	history   map[string]*telemetry.RingBuffer[HostMetricPoint]
-	poolMu    sync.Mutex
-	pool      map[string]*pooledSSHClient
-	sems      map[string]chan struct{}
-	stopCh    chan struct{}
+	store      *store.Store
+	ephemeral  *vault.EphemeralStore
+	mu         sync.RWMutex
+	jobs       map[string]*BackgroundJob
+	jobOrder   []string
+	history    map[string]*telemetry.RingBuffer[HostMetricPoint]
+	metricLast map[string]cachedHostMetric
+	poolMu     sync.Mutex
+	pool       map[string]*pooledSSHClient
+	sems       map[string]chan struct{}
+	stopCh     chan struct{}
 }
 
 func NewManager(st *store.Store, eph *vault.EphemeralStore) *Manager {
@@ -122,13 +128,14 @@ func NewManager(st *store.Store, eph *vault.EphemeralStore) *Manager {
 		eph = vault.NewEphemeralStore()
 	}
 	m := &Manager{
-		store:     st,
-		ephemeral: eph,
-		jobs:      make(map[string]*BackgroundJob),
-		history:   make(map[string]*telemetry.RingBuffer[HostMetricPoint]),
-		pool:      make(map[string]*pooledSSHClient),
-		sems:      make(map[string]chan struct{}),
-		stopCh:    make(chan struct{}),
+		store:      st,
+		ephemeral:  eph,
+		jobs:       make(map[string]*BackgroundJob),
+		history:    make(map[string]*telemetry.RingBuffer[HostMetricPoint]),
+		metricLast: make(map[string]cachedHostMetric),
+		pool:       make(map[string]*pooledSSHClient),
+		sems:       make(map[string]chan struct{}),
+		stopCh:     make(chan struct{}),
 	}
 	go m.reapIdleLoop()
 	return m
@@ -180,6 +187,9 @@ func (m *Manager) InvalidateHost(hostID string) {
 		delete(m.pool, hostID)
 	}
 	m.poolMu.Unlock()
+	m.mu.Lock()
+	delete(m.metricLast, hostID)
+	m.mu.Unlock()
 }
 
 func (m *Manager) acquireSlot(ctx context.Context, hostKey string) (func(), error) {

@@ -740,3 +740,143 @@ func TestCompactJSONTabularAndObjectFolding(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHOpsFileToolsAndWriteToggle(t *testing.T) {
+	dir := t.TempDir()
+	v, err := vault.Open(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(dir, "hub.db"), v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ws, err := st.CreateWorkspace(store.Workspace{Name: "ops-app", Path: dir, VCSKind: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, nil, nil, nil)
+
+	host, err := st.CreateSSHHost(store.SSHHost{
+		WorkspaceID:  "global",
+		Alias:        "staging-1",
+		Host:         "10.0.0.8",
+		Port:         22,
+		Username:     "deploy",
+		ReadOnly:     true,
+		AllowedRoots: []string{"/srv", "/var/log"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !host.ReadOnly {
+		t.Fatal("expected created SSHHost to preserve ReadOnly=true")
+	}
+
+	scopes := policy.Scopes{SSHAliases: []string{"*"}, SSHReadOnly: true, DockerRead: true}
+
+	// 1. Compact mode with read-only host: ops advertises readOnlyHint=true and hides upload/write_file
+	_, _ = st.SaveMCPExposureSettings(store.MCPExposureSettings{Mode: "compact"})
+	visRO := srv.listVisibleToolsFor(scopes, "")
+	for _, it := range visRO {
+		if it["name"] == "ops" {
+			ann := it["annotations"].(*ToolAnnotations)
+			if !ann.ReadOnlyHint || ann.DestructiveHint {
+				t.Fatalf("expected ops readOnlyHint=true when all SSH hosts are read-only, got %#v", ann)
+			}
+			desc, _ := it["description"].(string)
+			if strings.Contains(desc, "upload") || strings.Contains(desc, "write_file") {
+				t.Fatalf("expected ops description to hide upload/write_file when read-only, got %q", desc)
+			}
+		}
+	}
+
+	// 2. Adaptive mode prunes ssh_upload / ssh_write_file when all hosts are read-only
+	_, _ = st.SaveMCPExposureSettings(store.MCPExposureSettings{Mode: "adaptive"})
+	sumRO := srv.ExposureSummary(scopes, "")
+	for _, name := range sumRO.ExposedTools {
+		if name == "ssh_upload" || name == "ssh_write_file" {
+			t.Fatalf("adaptive mode should prune %q when all SSH hosts are read-only", name)
+		}
+	}
+
+	// 3. Read-only host rejects ssh_upload & ssh_write_file via MCP
+	ctx := context.Background()
+	upDenied := srv.InvokePlayground(ctx, ws.ID, "ops", map[string]any{
+		"action":     "upload",
+		"host":       "staging-1",
+		"local_path": "/tmp/app.jar",
+		"path":       "/srv/app.jar",
+	})
+	if upDenied.OK || !strings.Contains(upDenied.Error, "read-only") {
+		t.Fatalf("expected read-only denial for ops(upload), got ok=%v err=%q", upDenied.OK, upDenied.Error)
+	}
+	wrDenied := srv.InvokePlayground(ctx, ws.ID, "ssh_write_file", map[string]any{
+		"host":    "staging-1",
+		"path":    "/srv/app.yml",
+		"content": "port: 8080\n",
+	})
+	if wrDenied.OK || !strings.Contains(wrDenied.Error, "read-only") {
+		t.Fatalf("expected read-only denial for ssh_write_file, got ok=%v err=%q", wrDenied.OK, wrDenied.Error)
+	}
+
+	// 4. Enable ReadOnly=false on host -> adaptive exposes ssh_upload/ssh_write_file, compact ops switches to writeHints
+	host.ReadOnly = false
+	if _, err := st.UpdateSSHHost(host); err != nil {
+		t.Fatal(err)
+	}
+	sumRW := srv.ExposureSummary(scopes, "")
+	hasUpload, hasWrite := false, false
+	for _, name := range sumRW.ExposedTools {
+		if name == "ssh_upload" {
+			hasUpload = true
+		}
+		if name == "ssh_write_file" {
+			hasWrite = true
+		}
+	}
+	if !hasUpload || !hasWrite {
+		t.Fatalf("expected adaptive mode to expose ssh_upload & ssh_write_file after enabling write, got %v", sumRW.ExposedTools)
+	}
+
+	_, _ = st.SaveMCPExposureSettings(store.MCPExposureSettings{Mode: "compact"})
+	visRW := srv.listVisibleToolsFor(scopes, "")
+	for _, it := range visRW {
+		if it["name"] == "ops" {
+			ann := it["annotations"].(*ToolAnnotations)
+			if ann.ReadOnlyHint || !ann.DestructiveHint {
+				t.Fatalf("expected ops destructiveHint=true when writable SSH host exists, got %#v", ann)
+			}
+		}
+	}
+
+	// 5. Even on a writable host, sensitive files & sandbox escapes are blocked before dialing SSH
+	badLocal := srv.InvokePlayground(ctx, ws.ID, "ops", map[string]any{
+		"action":     "upload",
+		"host":       "staging-1",
+		"local_path": "~/.ssh/id_rsa",
+		"path":       "/srv/id_rsa",
+	})
+	if badLocal.OK || !strings.Contains(badLocal.Error, "blocked") {
+		t.Fatalf("expected sensitive local upload blocked, got ok=%v err=%q", badLocal.OK, badLocal.Error)
+	}
+	badRemote := srv.InvokePlayground(ctx, ws.ID, "ops", map[string]any{
+		"action":  "write_file",
+		"host":    "staging-1",
+		"path":    "/etc/nginx/nginx.conf",
+		"content": "worker_processes 1;",
+	})
+	if badRemote.OK || !strings.Contains(badRemote.Error, "allowedRoots") {
+		t.Fatalf("expected out-of-sandbox remote write blocked, got ok=%v err=%q", badRemote.OK, badRemote.Error)
+	}
+	badDownload := srv.InvokePlayground(ctx, ws.ID, "ops", map[string]any{
+		"action":     "download",
+		"host":       "staging-1",
+		"path":       "/srv/.env",
+		"local_path": "/tmp/leaked.env",
+	})
+	if badDownload.OK || !strings.Contains(badDownload.Error, "zero-plaintext") {
+		t.Fatalf("expected sensitive remote download blocked, got ok=%v err=%q", badDownload.OK, badDownload.Error)
+	}
+}

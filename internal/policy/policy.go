@@ -3,7 +3,9 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -416,6 +418,54 @@ func ValidateSafeRemoteFile(remotePath string, allowedRoots []string) (string, e
 		return "", fmt.Errorf("access to sensitive credential file %q is blocked by zero-plaintext policy", clean)
 	}
 	return clean, nil
+}
+
+// ValidateSafeLocalPath resolves a local file path for SFTP upload/download while blocking
+// sensitive local credential directories (~/.ssh, ~/.devgent-box, ~/.aws, ~/.gnupg, ~/.kube)
+// and credential filenames (.env, id_rsa, *.pem, master.key, etc.).
+func ValidateSafeLocalPath(localPath string) (string, error) {
+	raw := strings.TrimSpace(localPath)
+	if raw == "" {
+		return "", errors.New("local path is empty")
+	}
+	if strings.HasPrefix(raw, "~/") || raw == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if raw == "~" {
+				raw = home
+			} else {
+				raw = filepath.Join(home, raw[2:])
+			}
+		}
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid local path %q: %w", localPath, err)
+	}
+	checkPath := abs
+	if real, rErr := filepath.EvalSymlinks(abs); rErr == nil && real != "" {
+		checkPath = real
+	} else if parentReal, pErr := filepath.EvalSymlinks(filepath.Dir(abs)); pErr == nil && parentReal != "" {
+		checkPath = filepath.Join(parentReal, filepath.Base(abs))
+	}
+
+	slash := filepath.ToSlash(checkPath)
+	if IsSensitiveFilePath(slash) {
+		return "", fmt.Errorf("local sensitive credential file %q is blocked by zero-plaintext policy", localPath)
+	}
+
+	lowSlash := strings.ToLower(slash)
+	blockedLocalSegments := []string{
+		"/.ssh/", "/.devgent-box/", "/.loreline-hub/", "/.gnupg/", "/.aws/", "/.kube/",
+	}
+	for _, seg := range blockedLocalSegments {
+		if strings.Contains(lowSlash, seg) || strings.HasSuffix(lowSlash, strings.TrimSuffix(seg, "/")) {
+			return "", fmt.Errorf("local credential directory in %q is blocked by security policy", localPath)
+		}
+	}
+	if lowSlash == "/etc/shadow" || lowSlash == "/etc/gshadow" || lowSlash == "/etc/sudoers" || strings.HasPrefix(lowSlash, "/etc/sudoers.d/") {
+		return "", fmt.Errorf("system credential path %q is blocked by security policy", localPath)
+	}
+	return abs, nil
 }
 
 var defaultSensitiveColumnTokens = []string{

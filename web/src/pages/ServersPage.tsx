@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUp,
@@ -32,6 +32,7 @@ import {
 } from '../lib/api';
 import {
   AetherSelect,
+  AetherSwitch,
   CenterModal,
   ChoicePills,
   CollapsibleSection,
@@ -48,6 +49,7 @@ import {
 import { WebTerminal } from '../components/WebTerminal';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { RemoteDirPicker } from '../components/ResourcePickers';
+import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 
 const EMPTY_SSH_FORM = {
   id: '',
@@ -63,6 +65,7 @@ const EMPTY_SSH_FORM = {
   proxy_url: '',
   web_url: '',
   fingerprint: '',
+  read_only: true,
   allowed_roots: '/var/log, /srv',
   note: '',
 };
@@ -74,12 +77,52 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+interface ServerViewCache {
+  metrics: { current: HostMetricPoint; history: HostMetricPoint[] } | null;
+  metricsAt: number;
+  containers: DockerContainer[];
+  containersAt: number;
+  logContainer: string;
+  dockerLog: string;
+  sftpPath: string;
+  sftpEntries: RemoteFileEntry[];
+  sftpLoaded: boolean;
+  filePreview: { path: string; content: string; truncated?: boolean } | null;
+}
+
+const serverViewCache = new Map<string, ServerViewCache>();
+let lastActiveServerId = '';
+const SERVER_METRICS_STALE_MS = 12_000;
+const SERVER_DOCKER_STALE_MS = 20_000;
+const SERVER_LIVE_POLL_MS = 10_000;
+
+function getOrCreateServerCache(hostId: string, defaultRoot: string): ServerViewCache {
+  let c = serverViewCache.get(hostId);
+  if (!c) {
+    c = {
+      metrics: null,
+      metricsAt: 0,
+      containers: [],
+      containersAt: 0,
+      logContainer: '',
+      dockerLog: '',
+      sftpPath: defaultRoot || '/',
+      sftpEntries: [],
+      sftpLoaded: false,
+      filePreview: null,
+    };
+    serverViewCache.set(hostId, c);
+  }
+  return c;
+}
+
 export function ServersPage({ workspaceId }: { workspaceId: string }) {
   const toast = useToast();
   const [hosts, setHosts] = useState<SSHHost[]>([]);
-  const [hostSearch, setHostSearch] = useState('');
-  const [activeId, setActiveId] = useState('');
+  const [activeId, setActiveId] = useState(lastActiveServerId);
   const [tab, setTab] = useState<'monitor' | 'docker' | 'pty' | 'sftp' | 'memo'>('monitor');
+  const activeIdRef = useRef(activeId);
+  const probingRef = useRef(false);
 
   // Detailed Probe state
   const [metrics, setMetrics] = useState<{ current: HostMetricPoint; history: HostMetricPoint[] } | null>(null);
@@ -124,18 +167,36 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
   const [testMsg, setTestMsg] = useState('');
 
   const active = hosts.find((h) => h.id === activeId) ?? hosts[0];
+  activeIdRef.current = active?.id ?? '';
 
-  const visibleHosts = useMemo(() => {
-    const q = hostSearch.trim().toLowerCase();
-    if (!q) return hosts;
-    return hosts.filter((h) => h.alias.toLowerCase().includes(q) || h.host.toLowerCase().includes(q));
-  }, [hosts, hostSearch]);
+  const switcherItems = useMemo<AssetSwitcherItem[]>(
+    () =>
+      hosts.map((h) => {
+        const selected = active?.id === h.id;
+        const tags: AssetSwitcherTag[] = [];
+        if (h.read_only === false) tags.push({ label: '可写', tone: 'amber' });
+        if (h.jump_host_id) tags.push({ label: '跳板', tone: 'indigo' });
+        if (h.proxy_url) tags.push({ label: '代理', tone: 'amber' });
+        return {
+          id: h.id,
+          label: h.alias,
+          subtitle: `${h.username}@${h.host}${h.port && h.port !== 22 ? `:${h.port}` : ''}`,
+          dotClass: selected ? 'bg-emerald-400' : 'bg-zinc-400/70',
+          activeClass: 'border-emerald-500/45 bg-emerald-500/10',
+          tags,
+          note: h.note,
+        };
+      }),
+    [hosts, active?.id]
+  );
 
   const reload = async () => {
     const list = await api.listServers(workspaceId);
     setHosts(list);
-    if (list.length > 0 && !list.some((x) => x.id === activeId)) {
-      setActiveId(list[0].id);
+    if (list.length > 0 && !list.some((x) => x.id === activeIdRef.current)) {
+      const nextId = list.some((x) => x.id === lastActiveServerId) ? lastActiveServerId : list[0].id;
+      setActiveId(nextId);
+      lastActiveServerId = nextId;
     }
   };
 
@@ -145,69 +206,132 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
   useEffect(() => {
     if (!active) return;
+    lastActiveServerId = active.id;
+    const defaultRoot = active.allowed_roots?.[0] || '/';
+    const cached = getOrCreateServerCache(active.id, defaultRoot);
     setNoteDraft(active.note || '');
     setRootsDraft((active.allowed_roots || []).join(', '));
-    setMetrics(null);
-    setContainers([]);
-    setLogContainer('');
-    setDockerLog('');
-    setFilePreview(null);
+    setMetrics(cached.metrics);
+    setContainers(cached.containers);
+    setLogContainer(cached.logContainer);
+    setDockerLog(cached.dockerLog);
+    setSftpPath(cached.sftpPath || defaultRoot);
+    setSftpEntries(cached.sftpEntries);
+    setFilePreview(cached.filePreview);
     setErrMsg('');
-    api.getEphemeral(active.id).then(setEphStatus).catch(() => {});
+    const targetId = active.id;
+    api
+      .getEphemeral(targetId)
+      .then((st) => {
+        if (activeIdRef.current === targetId) setEphStatus(st);
+      })
+      .catch(() => {});
   }, [active?.id]);
 
   useEffect(() => {
     if (!active) return;
-    if (tab === 'monitor' && !metrics) fetchMetrics(active);
-    if (tab === 'docker' && containers.length === 0) fetchDocker(active);
-    if (tab === 'sftp' && sftpEntries.length === 0) fetchSFTP(active, active.allowed_roots?.[0] || '/');
+    const cached = getOrCreateServerCache(active.id, active.allowed_roots?.[0] || '/');
+    const now = Date.now();
+    if (tab === 'monitor' && (!cached.metrics || now - cached.metricsAt > SERVER_METRICS_STALE_MS)) {
+      fetchMetrics(active, false, Boolean(cached.metrics));
+    }
+    if (tab === 'docker' && (cached.containersAt === 0 || now - cached.containersAt > SERVER_DOCKER_STALE_MS)) {
+      fetchDocker(active);
+    }
+    if (tab === 'sftp' && !cached.sftpLoaded) {
+      fetchSFTP(active, cached.sftpPath || active.allowed_roots?.[0] || '/');
+    }
   }, [active?.id, tab]);
 
-  const fetchMetrics = async (h: SSHHost) => {
-    setErrMsg('');
+  // Gentle live trend sampling for the active host while Monitor tab is visible
+  useEffect(() => {
+    if (!active || tab !== 'monitor') return;
+    const timer = window.setInterval(() => {
+      if (document.hidden || probingRef.current) return;
+      fetchMetrics(active, true, true);
+    }, SERVER_LIVE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [active?.id, tab]);
+
+  const fetchMetrics = async (h: SSHHost, refresh = false, silent = false) => {
+    const targetId = h.id;
+    if (!silent) setErrMsg('');
+    probingRef.current = true;
     setProbing(true);
     try {
-      setMetrics(await api.serverMetrics(h.id));
+      const data = await api.serverMetrics(targetId, refresh);
+      const c = getOrCreateServerCache(targetId, h.allowed_roots?.[0] || '/');
+      c.metrics = data;
+      c.metricsAt = Date.now();
+      if (activeIdRef.current === targetId) {
+        setMetrics(data);
+        setErrMsg('');
+      }
     } catch (e: any) {
-      setErrMsg(e.message);
+      if (activeIdRef.current === targetId && !silent) {
+        setErrMsg(e.message);
+      }
     } finally {
-      setProbing(false);
+      probingRef.current = false;
+      if (activeIdRef.current === targetId) {
+        setProbing(false);
+      }
     }
   };
 
   const fetchDocker = async (h: SSHHost) => {
+    const targetId = h.id;
     setErrMsg('');
     try {
-      const list = await api.serverDocker(h.id);
-      setContainers(list);
-      if (list.length > 0 && !logContainer) {
-        loadDockerLog(list[0].names, Number(dockerTail));
+      const list = await api.serverDocker(targetId);
+      const c = getOrCreateServerCache(targetId, h.allowed_roots?.[0] || '/');
+      c.containers = list;
+      c.containersAt = Date.now();
+      if (activeIdRef.current === targetId) {
+        setContainers(list);
+        if (list.length > 0 && !c.logContainer) {
+          loadDockerLog(list[0].names, Number(dockerTail), h);
+        }
       }
     } catch (e: any) {
-      setErrMsg(e.message);
+      if (activeIdRef.current === targetId) setErrMsg(e.message);
     }
   };
 
-  const loadDockerLog = async (name: string, tailNum = Number(dockerTail)) => {
-    if (!active) return;
-    setLogContainer(name);
-    setDockerLog('加载日志中...');
+  const loadDockerLog = async (name: string, tailNum = Number(dockerTail), hostOverride?: SSHHost) => {
+    const target = hostOverride ?? active;
+    if (!target) return;
+    const targetId = target.id;
+    const c = getOrCreateServerCache(targetId, target.allowed_roots?.[0] || '/');
+    c.logContainer = name;
+    if (activeIdRef.current === targetId) {
+      setLogContainer(name);
+      setDockerLog('加载日志中...');
+    }
     try {
-      const res = await api.serverDockerLogs(active.id, name, tailNum);
-      setDockerLog(res.logs || '(empty)');
+      const res = await api.serverDockerLogs(targetId, name, tailNum);
+      c.dockerLog = res.logs || '(empty)';
+      if (activeIdRef.current === targetId) setDockerLog(c.dockerLog);
     } catch (e: any) {
-      setDockerLog(e.message);
+      if (activeIdRef.current === targetId) setDockerLog(e.message);
     }
   };
 
   const fetchSFTP = async (h: SSHHost, dir: string) => {
+    const targetId = h.id;
     setErrMsg('');
     try {
-      const res = await api.serverSFTP(h.id, dir);
-      setSftpPath(res.path);
-      setSftpEntries(res.entries);
+      const res = await api.serverSFTP(targetId, dir);
+      const c = getOrCreateServerCache(targetId, h.allowed_roots?.[0] || '/');
+      c.sftpPath = res.path;
+      c.sftpEntries = res.entries;
+      c.sftpLoaded = true;
+      if (activeIdRef.current === targetId) {
+        setSftpPath(res.path);
+        setSftpEntries(res.entries);
+      }
     } catch (e: any) {
-      setErrMsg(e.message);
+      if (activeIdRef.current === targetId) setErrMsg(e.message);
     }
   };
 
@@ -220,11 +344,14 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
   const previewRemoteFile = async (p: string) => {
     if (!active) return;
+    const targetId = active.id;
     try {
-      const res = await api.serverSFTPRead(active.id, p);
-      setFilePreview({ path: res.path, content: res.content, truncated: res.truncated });
+      const res = await api.serverSFTPRead(targetId, p);
+      const fp = { path: res.path, content: res.content, truncated: res.truncated };
+      getOrCreateServerCache(targetId, active.allowed_roots?.[0] || '/').filePreview = fp;
+      if (activeIdRef.current === targetId) setFilePreview(fp);
     } catch (e: any) {
-      setErrMsg(e.message);
+      if (activeIdRef.current === targetId) setErrMsg(e.message);
     }
   };
 
@@ -250,6 +377,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
       proxy_url: h.proxy_url || '',
       web_url: h.web_url || '',
       fingerprint: h.fingerprint || '',
+      read_only: h.read_only ?? true,
       allowed_roots: (h.allowed_roots || []).join(', '),
       note: h.note || '',
     });
@@ -381,55 +509,16 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
         </div>
       ) : (
         <>
-          {/* Compact Full-Width Top Resource Strip (Replaces bulky 1/3 left column) */}
-          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-3">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2 overflow-x-auto pb-0.5 flex-1 min-w-0">
-                {visibleHosts.map((h) => {
-                  const selected = active?.id === h.id;
-                  return (
-                    <button
-                      key={h.id}
-                      type="button"
-                      onClick={() => setActiveId(h.id)}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer ${
-                        selected
-                          ? 'border-emerald-500/45 bg-emerald-500/10 text-[var(--text-main)] shadow-xs'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 text-[var(--text-sub)] hover:border-[var(--border-bright)]'
-                      }`}
-                    >
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${selected ? 'bg-emerald-400' : 'bg-zinc-400/70'}`} />
-                      <span className="text-[13.5px] font-semibold font-mono-num">{h.alias}</span>
-                      <span className="text-[12px] font-mono-num text-[var(--text-muted)] hidden sm:inline">
-                        {h.username}@{h.host}
-                      </span>
-                      {h.jump_host_id && <span className="text-[10.5px] font-mono-num px-1.5 rounded bg-indigo-500/15 text-indigo-400">跳板</span>}
-                      {h.proxy_url && <span className="text-[10.5px] font-mono-num px-1.5 rounded bg-amber-500/15 text-amber-400">代理</span>}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {hosts.length > 5 && (
-                  <div className="relative w-44">
-                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      value={hostSearch}
-                      onChange={(e) => setHostSearch(e.target.value)}
-                      placeholder="筛选主机..."
-                      className="field-input py-1.5 pl-8 text-[12.5px] font-mono-num"
-                    />
-                  </div>
-                )}
-                <button
-                  onClick={openCreate}
-                  className="btn-press px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] text-[13px] font-medium text-[var(--accent-cyan)] hover:bg-sky-500/8 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" /> 添加
-                </button>
-              </div>
-            </div>
+          {/* Compact Full-Width Top Resource Strip */}
+          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-2.5">
+            <AssetSwitcherBar
+              items={switcherItems}
+              activeId={active?.id ?? ''}
+              onSelect={setActiveId}
+              onAdd={openCreate}
+              addLabel="添加"
+              searchPlaceholder="搜索主机别名、IP、用户或备注..."
+            />
 
             {active && (
               <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between flex-wrap gap-3">
@@ -446,6 +535,20 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                 />
 
                 <div className="flex items-center gap-2 flex-wrap">
+                  <span className="hidden md:inline text-[12px] font-mono-num text-[var(--text-muted)] mr-1">
+                    {active.username}@{active.host}{active.port && active.port !== 22 ? `:${active.port}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openEdit(active)}
+                    className={`px-2.5 py-1.5 rounded-xl border text-[12px] font-medium cursor-pointer transition ${
+                      active.read_only === false
+                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
+                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+                    }`}
+                  >
+                    {active.read_only === false ? '可写运维' : '只读'}
+                  </button>
                   {active.web_url && (
                     <a
                       href={active.web_url}
@@ -469,7 +572,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                   </button>
                   {tab === 'monitor' && (
                     <button
-                      onClick={() => fetchMetrics(active)}
+                      onClick={() => fetchMetrics(active, true)}
                       disabled={probing}
                       className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-emerald-400 flex items-center gap-1.5 cursor-pointer"
                     >
@@ -1190,6 +1293,14 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
               </div>
             )}
           </FormSection>
+
+          <div className="px-4 py-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 flex items-center justify-between gap-4">
+            <div className="text-[13px] font-medium text-[var(--text-main)]">允许 Agent 写入与运维</div>
+            <AetherSwitch
+              checked={!form.read_only}
+              onChange={(allowWrite) => setForm({ ...form, read_only: !allowWrite })}
+            />
+          </div>
 
           <CollapsibleSection
             title="跳板机、代理与文件沙箱"

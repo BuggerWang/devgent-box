@@ -71,6 +71,7 @@ type SSHHost struct {
 	ProxyURL      string   `json:"proxy_url"`
 	WebURL        string   `json:"web_url"`
 	Fingerprint   string   `json:"fingerprint"`
+	ReadOnly      bool     `json:"read_only"`
 	AllowedRoots  []string `json:"allowed_roots"`
 	CmdPolicyMode string   `json:"cmd_policy_mode"` // denylist | allowlist
 	CmdPatterns   []string `json:"cmd_patterns"`
@@ -218,6 +219,7 @@ CREATE TABLE IF NOT EXISTS ssh_hosts (
 	key_path TEXT NOT NULL DEFAULT '',
 	jump_host_id TEXT NOT NULL DEFAULT '',
 	fingerprint TEXT NOT NULL DEFAULT '',
+	read_only INTEGER NOT NULL DEFAULT 1,
 	allowed_roots_json TEXT NOT NULL DEFAULT '[]',
 	cmd_policy_mode TEXT NOT NULL DEFAULT 'denylist',
 	cmd_patterns_json TEXT NOT NULL DEFAULT '[]',
@@ -452,6 +454,7 @@ CREATE INDEX IF NOT EXISTS idx_plans_ws ON project_plans(workspace_id, status, u
 		`ALTER TABLE ssh_hosts ADD COLUMN passphrase_enc TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE ssh_hosts ADD COLUMN proxy_url TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE ssh_hosts ADD COLUMN web_url TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE ssh_hosts ADD COLUMN read_only INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE audit_logs ADD COLUMN client_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE audit_logs ADD COLUMN client_version TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE audit_logs ADD COLUMN response_bytes INTEGER NOT NULL DEFAULT 0`,
@@ -484,6 +487,13 @@ CREATE INDEX IF NOT EXISTS idx_plans_ws ON project_plans(workspace_id, status, u
 
 func nowISO() string {
 	return time.Now().UTC().Format(time.RFC3339)
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func newID(prefix string) string {
@@ -907,7 +917,7 @@ func (s *Store) ClearDBMetadataCache(dbID string) error {
 // --- Global Shared SSH Hosts Pool ---
 
 func (s *Store) ListAllSSHHosts() ([]SSHHost, error) {
-	rows, err := s.db.Query(`SELECT id, workspace_id, alias, host, port, username, auth_type, secret_enc, passphrase_enc, key_path, jump_host_id, proxy_url, web_url, fingerprint, allowed_roots_json, cmd_policy_mode, cmd_patterns_json, note, created_at FROM ssh_hosts ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, workspace_id, alias, host, port, username, auth_type, secret_enc, passphrase_enc, key_path, jump_host_id, proxy_url, web_url, fingerprint, read_only, allowed_roots_json, cmd_policy_mode, cmd_patterns_json, note, created_at FROM ssh_hosts ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -915,10 +925,12 @@ func (s *Store) ListAllSSHHosts() ([]SSHHost, error) {
 	out := make([]SSHHost, 0)
 	for rows.Next() {
 		var h SSHHost
+		var roInt int
 		var secEnc, passEnc, rootsJSON, patJSON string
-		if err := rows.Scan(&h.ID, &h.WorkspaceID, &h.Alias, &h.Host, &h.Port, &h.Username, &h.AuthType, &secEnc, &passEnc, &h.KeyPath, &h.JumpHostID, &h.ProxyURL, &h.WebURL, &h.Fingerprint, &rootsJSON, &h.CmdPolicyMode, &patJSON, &h.Note, &h.CreatedAt); err != nil {
+		if err := rows.Scan(&h.ID, &h.WorkspaceID, &h.Alias, &h.Host, &h.Port, &h.Username, &h.AuthType, &secEnc, &passEnc, &h.KeyPath, &h.JumpHostID, &h.ProxyURL, &h.WebURL, &h.Fingerprint, &roInt, &rootsJSON, &h.CmdPolicyMode, &patJSON, &h.Note, &h.CreatedAt); err != nil {
 			return nil, err
 		}
+		h.ReadOnly = roInt != 0
 		h.HasSecret = secEnc != ""
 		h.HasPassphrase = passEnc != ""
 		_ = json.Unmarshal([]byte(rootsJSON), &h.AllowedRoots)
@@ -941,15 +953,17 @@ func (s *Store) ListSSHHosts(_ string) ([]SSHHost, error) {
 
 func (s *Store) GetSSHHostWithSecret(id string) (*SSHHost, error) {
 	var h SSHHost
+	var roInt int
 	var secEnc, passEnc, rootsJSON, patJSON string
-	err := s.db.QueryRow(`SELECT id, workspace_id, alias, host, port, username, auth_type, secret_enc, passphrase_enc, key_path, jump_host_id, proxy_url, web_url, fingerprint, allowed_roots_json, cmd_policy_mode, cmd_patterns_json, note, created_at FROM ssh_hosts WHERE id = ?`, id).
-		Scan(&h.ID, &h.WorkspaceID, &h.Alias, &h.Host, &h.Port, &h.Username, &h.AuthType, &secEnc, &passEnc, &h.KeyPath, &h.JumpHostID, &h.ProxyURL, &h.WebURL, &h.Fingerprint, &rootsJSON, &h.CmdPolicyMode, &patJSON, &h.Note, &h.CreatedAt)
+	err := s.db.QueryRow(`SELECT id, workspace_id, alias, host, port, username, auth_type, secret_enc, passphrase_enc, key_path, jump_host_id, proxy_url, web_url, fingerprint, read_only, allowed_roots_json, cmd_policy_mode, cmd_patterns_json, note, created_at FROM ssh_hosts WHERE id = ?`, id).
+		Scan(&h.ID, &h.WorkspaceID, &h.Alias, &h.Host, &h.Port, &h.Username, &h.AuthType, &secEnc, &passEnc, &h.KeyPath, &h.JumpHostID, &h.ProxyURL, &h.WebURL, &h.Fingerprint, &roInt, &rootsJSON, &h.CmdPolicyMode, &patJSON, &h.Note, &h.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	h.ReadOnly = roInt != 0
 	h.HasSecret = secEnc != ""
 	h.HasPassphrase = passEnc != ""
 	if secEnc != "" {
@@ -1013,8 +1027,8 @@ func (s *Store) CreateSSHHost(h SSHHost) (SSHHost, error) {
 	rootsB, _ := json.Marshal(h.AllowedRoots)
 	patB, _ := json.Marshal(h.CmdPatterns)
 	h.CreatedAt = nowISO()
-	_, err = s.db.Exec(`INSERT INTO ssh_hosts(id, workspace_id, alias, host, port, username, auth_type, secret_enc, passphrase_enc, key_path, jump_host_id, proxy_url, web_url, fingerprint, allowed_roots_json, cmd_policy_mode, cmd_patterns_json, note, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		h.ID, h.WorkspaceID, h.Alias, h.Host, h.Port, h.Username, h.AuthType, secEnc, passEnc, h.KeyPath, h.JumpHostID, h.ProxyURL, h.WebURL, h.Fingerprint, string(rootsB), h.CmdPolicyMode, string(patB), h.Note, h.CreatedAt)
+	_, err = s.db.Exec(`INSERT INTO ssh_hosts(id, workspace_id, alias, host, port, username, auth_type, secret_enc, passphrase_enc, key_path, jump_host_id, proxy_url, web_url, fingerprint, read_only, allowed_roots_json, cmd_policy_mode, cmd_patterns_json, note, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		h.ID, h.WorkspaceID, h.Alias, h.Host, h.Port, h.Username, h.AuthType, secEnc, passEnc, h.KeyPath, h.JumpHostID, h.ProxyURL, h.WebURL, h.Fingerprint, boolToInt(h.ReadOnly), string(rootsB), h.CmdPolicyMode, string(patB), h.Note, h.CreatedAt)
 	h.HasSecret = secEnc != ""
 	h.HasPassphrase = passEnc != ""
 	h.Secret = ""
@@ -1062,12 +1076,12 @@ func (s *Store) UpdateSSHHost(h SSHHost) (SSHHost, error) {
 			passphrase_enc = CASE WHEN ? != '' THEN ? ELSE passphrase_enc END,
 			key_path = ?, jump_host_id = ?, proxy_url = ?, web_url = ?,
 			fingerprint = COALESCE(NULLIF(?, ''), fingerprint),
-			allowed_roots_json = ?, cmd_policy_mode = ?, cmd_patterns_json = ?, note = ?
+			read_only = ?, allowed_roots_json = ?, cmd_policy_mode = ?, cmd_patterns_json = ?, note = ?
 		WHERE id = ?`,
 		h.Alias, h.Host, h.Port, h.Username, h.AuthType,
 		secEnc, secEnc, passEnc, passEnc,
 		h.KeyPath, h.JumpHostID, h.ProxyURL, h.WebURL,
-		h.Fingerprint, string(rootsB), h.CmdPolicyMode, string(patB), h.Note, h.ID)
+		h.Fingerprint, boolToInt(h.ReadOnly), string(rootsB), h.CmdPolicyMode, string(patB), h.Note, h.ID)
 	h.Secret = ""
 	h.Passphrase = ""
 	return h, err

@@ -21,6 +21,7 @@ import {
   type SearchTestResult,
   type SSHHost,
 } from '../lib/api';
+import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import {
   AetherSelect,
   AetherSwitch,
@@ -312,71 +313,71 @@ export function SearchPage() {
     return Array.from(keys).slice(0, 12);
   }, [queryResult]);
 
+  const switcherItems = useMemo<AssetSwitcherItem[]>(
+    () =>
+      engines.map((eng) => {
+        const isSolr = eng.kind === 'solr';
+        const tags: AssetSwitcherTag[] = [];
+        if (eng.tunnel_host_id) tags.push({ label: '跳板', tone: 'indigo' });
+        if (eng.proxy_url) tags.push({ label: '代理', tone: 'amber' });
+        return {
+          id: eng.id,
+          label: eng.alias,
+          subtitle: eng.endpoint,
+          badge: isSolr ? 'SOLR' : 'ES',
+          dotClass: isSolr ? 'bg-amber-400' : 'bg-violet-400',
+          activeClass: 'border-violet-500/45 bg-violet-500/12',
+          tags,
+          note: eng.note,
+        };
+      }),
+    [engines]
+  );
+
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
       {/* Compact Top Cluster Switcher Strip */}
-      <GlassCard className="px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap shrink-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          {engines.map((eng) => {
-            const active = selected?.id === eng.id;
-            return (
-              <button
-                key={eng.id}
-                type="button"
-                onClick={() => setSelectedId(eng.id)}
-                className={`px-3 py-1.5 rounded-xl border text-[13px] flex items-center gap-2 transition cursor-pointer ${
-                  active
-                    ? 'border-violet-500/45 bg-violet-500/12 text-[var(--text-main)] font-medium'
-                    : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)]'
-                }`}
-              >
-                <span className={`w-2 h-2 rounded-full ${eng.kind === 'solr' ? 'bg-amber-400' : 'bg-violet-400'}`} />
-                <span>{eng.alias}</span>
-                <span className="text-[10.5px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-                  {eng.kind === 'solr' ? 'SOLR' : 'ES'}
+      <GlassCard className="px-4 py-2.5 shrink-0">
+        <AssetSwitcherBar
+          items={switcherItems}
+          activeId={selected?.id ?? ''}
+          onSelect={setSelectedId}
+          onAdd={openCreate}
+          addLabel="新增"
+          searchPlaceholder="搜索检索集群名称、地址或备注..."
+          rightExtra={
+            selected ? (
+              <div className="flex items-center gap-1.5 pl-1.5 border-l border-[var(--border-subtle)]">
+                <span className="text-[12px] font-mono-num text-[var(--text-muted)] hidden xl:inline truncate max-w-[200px] mr-0.5">
+                  {selected.endpoint}
                 </span>
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={openCreate}
-            className="px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] hover:border-violet-400 text-[13px] text-[var(--text-sub)] hover:text-violet-400 flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> 新增 ES / Solr
-          </button>
-        </div>
-
-        {selected && (
-          <div className="flex items-center gap-2">
-            <span className="text-[12px] font-mono-num text-[var(--text-muted)] hidden md:inline truncate max-w-[260px]">
-              {selected.endpoint}
-            </span>
-            <button
-              type="button"
-              onClick={() => loadIndices(selected)}
-              className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
-              title="刷新索引列表"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingIndices ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => openEdit(selected)}
-              className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
-              title="编辑集群配置"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-            </button>
-            <ConfirmAction
-              onConfirm={async () => {
-                await api.deleteSearchEngine(selected.id);
-                toast('已删除检索集群');
-                await loadEngines();
-              }}
-            />
-          </div>
-        )}
+                <button
+                  type="button"
+                  onClick={() => loadIndices(selected)}
+                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
+                  title="刷新索引列表"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingIndices ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openEdit(selected)}
+                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
+                  title="编辑集群配置"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                <ConfirmAction
+                  onConfirm={async () => {
+                    await api.deleteSearchEngine(selected.id);
+                    toast('已删除检索集群');
+                    await loadEngines();
+                  }}
+                />
+              </div>
+            ) : undefined
+          }
+        />
       </GlassCard>
 
       {!selected ? (

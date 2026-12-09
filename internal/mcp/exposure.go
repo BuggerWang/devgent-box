@@ -17,6 +17,7 @@ type assetAvailability struct {
 	HasRedis          bool
 	HasSearch         bool
 	HasSSH            bool
+	HasWritableSSH    bool
 	HasServices       bool
 	HasEnv            bool
 	HasCustomTools    bool
@@ -59,6 +60,12 @@ func (s *Server) detectAssets() assetAvailability {
 	}
 	if hosts, err := s.store.ListSSHHosts(""); err == nil && len(hosts) > 0 {
 		a.HasSSH = true
+		for _, h := range hosts {
+			if !h.ReadOnly {
+				a.HasWritableSSH = true
+				break
+			}
+		}
 	}
 	a.HasServices = s.store.CountProjectServices() > 0
 	a.HasEnv = s.store.CountEnvVars() > 0
@@ -101,8 +108,10 @@ func toolDomain(name string) string {
 		return "redis"
 	case "search_list_indices", "search_mapping", "search_query":
 		return "search"
-	case "ssh_hosts", "ssh_metrics", "ssh_exec", "ssh_job_status", "ssh_read_file", "docker_ps", "docker_logs":
+	case "ssh_hosts", "ssh_metrics", "ssh_exec", "ssh_job_status", "ssh_list_dir", "ssh_read_file", "ssh_download", "docker_ps", "docker_logs":
 		return "ops"
+	case "ssh_upload", "ssh_write_file":
+		return "ops_write"
 	case "project_service_logs":
 		return "services"
 	case "env_schema":
@@ -132,7 +141,7 @@ func matchesKit(domain, kit string) bool {
 	case "data":
 		return domain == "sql" || domain == "sql_write" || domain == "redis" || domain == "search"
 	case "ops":
-		return domain == "ops" || domain == "services" || domain == "env"
+		return domain == "ops" || domain == "ops_write" || domain == "services" || domain == "env"
 	default:
 		return true
 	}
@@ -150,6 +159,8 @@ func assetAllowsDomain(domain string, a assetAvailability) bool {
 		return a.HasSearch
 	case "ops":
 		return a.HasSSH
+	case "ops_write":
+		return a.HasWritableSSH
 	case "services":
 		return a.HasServices
 	case "env":
@@ -166,7 +177,7 @@ func annotationsForSpec(spec ToolSpec) *ToolAnnotations {
 		return spec.Annotations
 	}
 	switch spec.Name {
-	case "db_execute", "ssh_exec":
+	case "db_execute", "ssh_exec", "ssh_upload", "ssh_write_file":
 		return writeHints(spec.Name, true)
 	case "project_plan", "project_handoff", "project_save_analysis", "db_switch":
 		return writeHints(spec.Name, false)
@@ -336,8 +347,13 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 					entry["description"] = "Unified database & Redis read-only tool (server-side 5s timeout, auto LIMIT). action: schema | switch | describe | query | explain | redis_scan."
 					entry["annotations"] = readOnlyHints("Database & Redis (Read-Only)")
 				}
-				if name == "ops" && !scopes.SSHReadOnly {
-					entry["annotations"] = writeHints("Server, Docker & Service Ops", true)
+				if name == "ops" {
+					if assets.HasWritableSSH || !scopes.SSHReadOnly {
+						entry["annotations"] = writeHints("Server, Docker & File Ops", true)
+					} else {
+						entry["description"] = "Unified server, Docker & SFTP read-only diagnostics. action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | exec | job_status | service_logs."
+						entry["annotations"] = readOnlyHints("Server, Docker & Service Diagnostics")
+					}
 				}
 				out = append(out, entry)
 			}

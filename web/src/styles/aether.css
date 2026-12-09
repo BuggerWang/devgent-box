@@ -469,6 +469,14 @@ code {
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-muted) 34%, transparent); border-radius: 99px; }
 ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-muted) 56%, transparent); }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Theme-adaptive Diff surface tokens (crisp in both Dark & Light themes) */
 :root {
   --diff-add-bg: rgba(16, 185, 129, 0.13);

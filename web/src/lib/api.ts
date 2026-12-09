@@ -613,6 +613,7 @@ export interface SSHHost {
   proxy_url: string;
   web_url: string;
   fingerprint: string;
+  read_only: boolean;
   allowed_roots: string[];
   cmd_policy_mode: string;
   cmd_patterns: string[];
@@ -952,8 +953,13 @@ export const api = {
     req<DatabaseConfig>(`/api/databases/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   testUnsavedDatabase: (body: Partial<DatabaseConfig>) =>
     req<{ ok: boolean; latency_ms: number; version?: string; error?: string }>('/api/databases/test', { method: 'POST', body: JSON.stringify(body) }),
-  dbMetrics: (id: string, database = '') =>
-    req<any>(`/api/databases/${id}/metrics${database ? `?database=${encodeURIComponent(database)}` : ''}`),
+  dbMetrics: (id: string, database = '', refresh = false) => {
+    const qs = new URLSearchParams();
+    if (database) qs.set('database', database);
+    if (refresh) qs.set('refresh', '1');
+    const q = qs.toString();
+    return req<any>(`/api/databases/${id}/metrics${q ? `?${q}` : ''}`);
+  },
   dbCatalogs: (id: string, search = '', limit = 80, refresh = false) =>
     req<DatabaseListResult>(
       `/api/databases/${id}/databases?search=${encodeURIComponent(search)}&limit=${limit}${refresh ? '&refresh=1' : ''}`
@@ -1005,7 +1011,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  serverMetrics: (id: string) => req<{ current: HostMetricPoint; history: HostMetricPoint[] }>(`/api/servers/${id}/metrics`),
+  serverMetrics: (id: string, refresh = false) =>
+    req<{ current: HostMetricPoint; history: HostMetricPoint[] }>(
+      `/api/servers/${id}/metrics${refresh ? '?refresh=1' : ''}`
+    ),
   serverDocker: (id: string) => req<DockerContainer[]>(`/api/servers/${id}/docker`),
   serverDockerLogs: (id: string, container: string, tail = 100) =>
     req<{ logs: string }>(`/api/servers/${id}/docker/${encodeURIComponent(container)}/logs?tail=${tail}`),
