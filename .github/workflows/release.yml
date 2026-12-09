@@ -20,7 +20,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 11
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -58,7 +58,7 @@ jobs:
           for entry in "${TARGETS[@]}"; do
             read -r os arch name <<< "${entry}"
             echo "Building ${name} (${os}/${arch})..."
-            LDFLAGS="-s -w -X main.version=${VERSION}"
+            LDFLAGS="-s -w -X main.appVersion=${VERSION#v}"
             if [ "${os}" = "windows" ]; then
               LDFLAGS="-H=windowsgui ${LDFLAGS}"
             fi
