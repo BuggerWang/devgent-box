@@ -200,7 +200,7 @@ make build
 - **纯本地回环运行 · 零遥测**：默认仅监听 `127.0.0.1:7420`，无云端中转、零上报、不安装系统根证书。
 - **Argon2id + AES-256-GCM 密库**：数据库密码、SSH 私钥、API 请求头与 `.env` 密钥全部加密落盘，绝不回传给模型。
 - **多层纵深护栏**：
-  - **SQL**：默认只读、服务端强超时（`statement_timeout`）、自动 `LIMIT`、敏感列脱敏，开启写入后强制单语句校验（拦截 `DROP DATABASE`、`TRUNCATE`、无 `WHERE` 的 `UPDATE`/`DELETE`）并通过 MCP 原生 `annotations` 触发客户端写前确认。
+  - **SQL**：默认只读、服务端强超时（`statement_timeout`）、自动 `LIMIT`、敏感列脱敏；开启写入后支持单条 SQL 与 `statements[]` 原子批量事务，逐条强制安全校验（拦截 `DROP DATABASE`、`TRUNCATE`、无 `WHERE` 的 `UPDATE`/`DELETE`）并通过 MCP 原生 `annotations` 触发客户端写前确认。
   - **SSH**：默认只读命令白名单（拦截 `;`、`&&`、`||`、`>`、`$(...)`）、SFTP 符号链逃逸校验与敏感凭据黑名单（`.env`、`id_rsa`、`.pem`、`/etc/shadow`）。
   - **可观测审计与 SQLite 分层压缩**：记录脱敏入参（≤1 KB）与返回头预览（≤2 KB）方便排错，支持自动滚动压缩与一键清理历史载荷并 `VACUUM` + `wal_checkpoint(TRUNCATE)` 回收磁盘，永久保留统计元数据与热力图。
 
@@ -231,6 +231,14 @@ web/                      内嵌 React 19 + TypeScript + Tailwind CSS v4 控制�
 ```
 
 </details>
+
+---
+
+## 持续迭代与反馈
+
+Devgent Box 目前仍处于活跃迭代阶段，核心能力已可在日常研发中稳定使用，同时也在持续打磨跨平台体验、更多客户端适配与细节优化。
+
+在使用过程中遇到任何问题、Bug，或有新连接器、新客户端适配与交互改进想法，非常欢迎直接提 [GitHub Issue](https://github.com/BuggerWang/devgent-box/issues) 或提交 Pull Request，每一条反馈都会认真查看并推进。如果这个项目对你的日常开发有帮助，也欢迎点个 Star 支持一下。
 
 ---
 

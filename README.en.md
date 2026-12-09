@@ -200,7 +200,7 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
 - **Loopback-Only & Zero Telemetry**: Listens strictly on `127.0.0.1:7420` by default — no cloud relay, no analytics, no system root CA.
 - **Argon2id + AES-256-GCM Vault**: Database passwords, SSH keys, API headers, and `.env` secrets are encrypted at rest and never exposed to LLMs.
 - **Defense-in-Depth Guardrails**:
-  - **SQL**: Default read-only, server-side `statement_timeout`, auto `LIMIT`, sensitive column masking, and single-statement write validation (blocking `DROP DATABASE`, `TRUNCATE`, and `UPDATE`/`DELETE` without `WHERE`) paired with native MCP `annotations` (`destructiveHint: true`).
+  - **SQL**: Default read-only, server-side `statement_timeout`, auto `LIMIT`, sensitive column masking; when writes are enabled, supports both single statements and atomic `statements[]` transactions with per-statement validation (blocking `DROP DATABASE`, `TRUNCATE`, and `UPDATE`/`DELETE` without `WHERE`) paired with native MCP `annotations` (`destructiveHint: true`).
   - **SSH**: Allowlisted read-only diagnostics by default (`;`, `&&`, `||`, `>`, `$(...)` blocked), SFTP symlink escape checks, and credential file blocklist (`.env`, `id_rsa`, `.pem`, `/etc/shadow`).
   - **Audit Observability & Tiered SQLite Compaction**: Stores redacted argument previews (`≤1 KB`) and response head previews (`≤2 KB`) for debugging, with rolling compaction and one-click `VACUUM` + `wal_checkpoint(TRUNCATE)` that preserves 100% of historical metadata and heatmaps.
 
@@ -231,6 +231,14 @@ web/                      Embedded React 19 + TypeScript + Tailwind CSS v4 conso
 ```
 
 </details>
+
+---
+
+## Status & Feedback
+
+Devgent Box is under active development. The core workflow is ready for daily use, while we continue refining cross-platform ergonomics, client integrations, and edge-case stability.
+
+If you run into bugs, have ideas for new connectors or agent clients, or spot rough edges in the UX, please open a [GitHub Issue](https://github.com/BuggerWang/devgent-box/issues) or submit a Pull Request — every piece of feedback helps shape the roadmap. If you find Devgent Box useful, consider giving it a Star.
 
 ---
 
