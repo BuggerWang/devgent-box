@@ -4,81 +4,81 @@
 
 <h1>Devgent Box</h1>
 
-<p><strong>The local tool infrastructure for AI coding agents.</strong><br/>
-Unify CodeGraph, databases, search, SSH/Docker, and project memory behind one encrypted MCP gateway — built for minimal token overhead.</p>
+<p><strong>面向 AI 编程助手的本地研发工具底座。</strong><br/>
+将代码图谱、数据库、全文检索、SSH/Docker 与项目记忆收拢为一个本地加密 MCP 网关——统一工程上下文，极致省 Token。</p>
 
 <p>
-  <!-- After switching the repo to Public, swap the Release badge to dynamic:
+  <!-- 仓库切为 Public 后可替换为动态 Release / Stars 徽章：
   <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=10b981" alt="Release" /></a>
   <a href="https://github.com/BuggerWang/devgent-box/stargazers"><img src="https://img.shields.io/github/stars/BuggerWang/devgent-box?style=flat-square&logo=github&labelColor=1e232a&color=f59e0b" alt="Stars" /></a>
   -->
   <a href="../../releases"><img src="https://img.shields.io/badge/Release-v0.1.0-10b981?style=flat-square&logo=github&logoColor=white&labelColor=1e232a" alt="Release v0.1.0" /></a>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2563eb?style=flat-square&labelColor=1e232a" alt="macOS · Linux · Windows" /></a>
+  <a href="#快速开始"><img src="https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2563eb?style=flat-square&labelColor=1e232a" alt="macOS · Linux · Windows" /></a>
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6366f1?style=flat-square&labelColor=1e232a" alt="MCP Streamable HTTP" />
-  <img src="https://img.shields.io/badge/Go%20%2B%20React-Single%20Binary-0284c7?style=flat-square&logo=go&logoColor=white&labelColor=1e232a" alt="Go + React Single Binary" />
+  <img src="https://img.shields.io/badge/Go%20%2B%20React-%E5%8D%95%E6%96%87%E4%BB%B6-0284c7?style=flat-square&logo=go&logoColor=white&labelColor=1e232a" alt="Go + React 单文件" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square&labelColor=1e232a" alt="MIT License" /></a>
 </p>
 
 <table>
   <tbody>
     <tr>
-      <td align="center"><a href="#quick-start"><strong>Quick Start</strong></a></td>
-      <td align="center"><a href="#benchmarks"><strong>Benchmarks</strong></a></td>
-      <td align="center"><a href="#feature-gallery"><strong>Gallery</strong></a></td>
-      <td align="center"><a href="#security--privacy"><strong>Security</strong></a></td>
-      <td align="center"><a href="./README.zh-CN.md"><strong>简体中文</strong></a></td>
+      <td align="center"><a href="#快速开始"><strong>快速开始</strong></a></td>
+      <td align="center"><a href="#实测基准"><strong>实测基准</strong></a></td>
+      <td align="center"><a href="#核心界面"><strong>核心界面</strong></a></td>
+      <td align="center"><a href="#安全与隐私"><strong>安全与隐私</strong></a></td>
+      <td align="center"><a href="./README.en.md"><strong>English</strong></a></td>
     </tr>
   </tbody>
 </table>
 
 <br />
 
-<img src="./docs/assets/demo.gif" alt="Devgent Box Live Console Tour — Token Heatmap, SQL Console, CodeGraph & Multi-Agent Control Plane" width="100%" />
+<img src="./docs/assets/demo.gif" alt="Devgent Box 控制台实景演示 — Token 热力图、数据库脱敏、代码图谱与多客户端总控台" width="100%" />
 
 </div>
 
 ---
 
-## Why Devgent Box?
+## 为什么做 Devgent Box？
 
-Modern AI coding workflows quickly devolve into MCP sprawl: four separate Postgres servers, two SSH servers, a search server, and ad-hoc scripts — burning tens of thousands of tokens on duplicate tool schemas, scattering plaintext passwords across editor configs, and losing all project state every time you switch agents.
+当你同时用 **Claude Code、Cursor、Antigravity、Codex、Windsurf、Pi** 写代码时，传统散装 MCP 很快就会失控：连 4 个数据库开 4 份 `postgres-mcp`，再加上 SSH、ES、内网脚本——每轮对话白烧数万 Schema Token，密码明文散落在各个编辑器配置里，换一个 Agent 就丢掉全部项目上下文与计划进度。
 
-**Devgent Box consolidates your entire local engineering stack into one encrypted MCP control plane** — no root CA certificate, no HTTPS MITM proxy, no IDE patches, and zero runtime dependencies.
+**Devgent Box 把你常用的本地研发基建收拢成一层标准加密 MCP 控制平面**——不装系统根证书、不做流量劫持、不改 IDE 二进制，零运行时依赖，下载即用。
 
 ```text
 Claude Code ┐
-Cursor      │                                       ┌──► Tree-sitter CodeGraph + FTS5 + Git/SVN
-Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──┼──► PostgreSQL / MySQL / SQLite / Redis (Read/Write Toggle)
-Codex       │     • Domain Aggregation + Folding    ├──► Elasticsearch / Apache Solr
-Pi / Others ┘     • AES-256-GCM Local Vault         ├──► SSH Metrics / Docker Logs / Sandboxed SFTP
-                  • 12-Week Token Heatmap & Audit   └──► Custom HTTP/CLI Tools & Upstream MCP Pool
+Cursor      │                                       ┌──► Tree-sitter 多语言代码图谱 + FTS5 + Git/SVN
+Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──┼──► PostgreSQL / MySQL / SQLite / Redis（可控读写开关）
+Codex       │     • 领域聚合裁剪 + 智能折叠切片       ├──► Elasticsearch / Apache Solr 全文检索
+Pi / 其他   ┘     • AES-256-GCM 本地密库             ├──► SSH 指标 / Docker 日志 / 沙箱 SFTP
+                  • 12 周 Token 热力图与审计账本     └──► 声明式 HTTP/CLI 工具（如禅道/Jira）& 上游 MCP 池
 ```
 
 ---
 
-## Quick Start
+## 快速开始
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-### Prebuilt Binary (Recommended)
+### 直接下载单文件二进制（推荐）
 
-Zero runtime dependencies (no Go, Node.js, or Python needed). Grab the latest binary for **Linux, macOS, or Windows** from [Releases](../../releases/latest):
+无需安装 Go、Node.js 或 Python，从 [Releases](../../releases/latest) 下载对应 **Linux / macOS / Windows** 产物即可运行：
 
 ```bash
 chmod +x devgent-box-*
 ./devgent-box-* serve
 ```
 
-Open **`http://127.0.0.1:7420`** → **Access** → click **Link** on your coding agents.
+浏览器打开 **`http://127.0.0.1:7420`** → **接入** → 点击对应客户端的 **一键接入**。
 
 </td>
 <td width="50%" valign="top">
 
-### Build from Source
+### 从源码编译
 
-Requires Go 1.24+ and pnpm 9+:
+需要 Go 1.24+ 与 pnpm 9+：
 
 ```bash
 git clone https://github.com/BuggerWang/devgent-box.git
@@ -87,7 +87,7 @@ make build
 ./bin/devgent-box serve
 ```
 
-Cross-compile all platforms: `./scripts/build-release.sh`
+四平台一键跨编译：`./scripts/build-release.sh`
 
 </td>
 </tr>
@@ -95,70 +95,70 @@ Cross-compile all platforms: `./scripts/build-release.sh`
 
 ---
 
-## What It Connects
+## 支持的生态矩阵
 
-| Layer | Supported Ecosystem |
+| 层次 | 已内置覆盖 |
 | :--- | :--- |
-| **Coding Agents** | Claude Code · Cursor · Antigravity · Codex · Windsurf · Pi · Gemini CLI · VS Code · Custom JSON/TOML clients |
-| **Code & Memory** | Pure-Go Tree-sitter CodeGraph (Go / TS / JS / Python / Java / Rust / Vue) · Git/SVN Diffs · Plans · Handoffs · Cross-IDE Rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules`, `.windsurfrules`) |
-| **Data & Search** | PostgreSQL · MySQL · SQLite · Redis · Elasticsearch · OpenSearch · Apache Solr |
-| **Ops & Extensions** | SSH Jump Chains · Docker Logs · Web PTY · Sandboxed SFTP · Declarative HTTP/CLI Tools · Pooled Upstream MCPs |
+| **AI 编程客户端** | Claude Code · Cursor · Antigravity · Codex · Windsurf · Pi · Gemini CLI · VS Code · 自定义 JSON/TOML 客户端 |
+| **代码与项目记忆** | 纯 Go Tree-sitter 代码图谱（Go / TS / JS / Python / Java / Rust / Vue）· Git/SVN 分栏 Diff · 执行计划 · 跨 Agent 交接 · 跨 IDE 规则同步（`AGENTS.md`、`CLAUDE.md`、`.cursor/rules`、`.windsurfrules`） |
+| **数据与检索引擎** | PostgreSQL · MySQL · SQLite · Redis · Elasticsearch · OpenSearch · Apache Solr |
+| **运维与扩展网关** | SSH 多级跳板 · Docker 日志 · Web PTY 终端 · 沙箱 SFTP · 声明式 HTTP/CLI 工具 · 上游 MCP 进程/会话复用池 |
 
 ---
 
-## Benchmarks
+## 实测基准
 
-Measured head-to-head against standalone MCP servers on the same PostgreSQL database and a 2,530-file Python/TypeScript repository:
+在同一 PostgreSQL 数据库与 2,530 文件真实 Python/TypeScript 仓库上，与独立专用 MCP 横向对照实测：
 
-| Workload | Standalone MCPs / Shell | **Devgent Box** | Reduction |
+| 测试场景 | 传统散装 MCP / 命令行 | **Devgent Box** | 实测收益 |
 | :--- | :--- | :--- | :---: |
-| **Resident Tool Schemas** | 4× `postgres-mcp` (`25,608 tok`) + `ssh` (`2,920 tok`) + others | **11 domain tools (`2,846 tok`)** in `compact` mode | **~89% fewer schema tokens** |
-| **300-Row SQL Query** | `postgres-mcp`: `201.5 KB` raw row JSON | Columnar `69.2 KB` → **auto-folded `1.2 KB` preview** + `result_slice(columns=...)` | **~90%–99% smaller payload** |
-| **Symbol Search (`ChatRecord`)** | `grep -rn`: 637 lines / `81.6 KB` | `code_search` (Tree-sitter + FTS5): 8 ranked hits / **`1.15 KB`** | **~70× smaller** |
-| **Repo & Asset Onboarding** | 5–8 shell calls + manual credential lookup | Single `project_context(cwd)` (**`1.5 KB`**) | **1 call vs 6+ calls** |
+| **工具 Schema 常驻成本** | 4× `postgres-mcp`（`25,608 tok`）+ `ssh`（`2,920 tok`）等 | `compact` 领域聚合模式仅 **11 工具 / `2,846 tok`** | **常驻 Schema 省 ~89%** |
+| **300 行 SQL 查询** | `postgres-mcp` 吐出 `201.5 KB` 行对象 | 列式 `69.2 KB` → **自动折叠 `1.2 KB` 采样** + `result_slice` 列投影 | **载荷省 ~90%–99%** |
+| **全库符号定位（`ChatRecord`）** | `grep -rn` 返回 637 行 / `81.6 KB` | `code_search`（Tree-sitter + FTS5）返回 8 条排序结果 / **`1.15 KB`** | **压缩 ~70 倍** |
+| **项目上下文摸底** | 5–8 次终端命令 + 人工补充配置 | 单次 `project_context(cwd)`（**`1.5 KB`**）全部拿齐 | **1 次抵 6+ 次调用** |
 
 ---
 
-## Feature Gallery
+## 核心界面
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <strong>1. Multi-Agent Access &amp; 4 Exposure Modes</strong><br/>
-      <sub>Auto-detect 11+ clients, switch between <code>compact</code> / <code>adaptive</code> / <code>router</code> / <code>full</code>, and push dynamic bilingual <code>SKILL.md</code>.</sub><br/><br/>
-      <img src="./docs/assets/agent-access.webp" alt="Agent Access & Exposure Modes" width="100%" />
+      <strong>1. 多客户端一键接入与 4 种暴露模式</strong><br/>
+      <sub>自动检测 11+ 客户端，自由切换 <code>compact</code> / <code>adaptive</code> / <code>router</code> / <code>full</code>，并自动推送中英双语动态 <code>SKILL.md</code>。</sub><br/><br/>
+      <img src="./docs/assets/agent-access.webp" alt="Agent 接入与暴露模式" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>2. Client Asset Inventory &amp; One-Click Adoption</strong><br/>
-      <sub>Toggle installed MCPs &amp; Skills per client, or adopt third-party MCPs directly into the encrypted gateway pool.</sub><br/><br/>
-      <img src="./docs/assets/client-inventory.webp" alt="Client Asset Inventory & Adoption" width="100%" />
+      <strong>2. 客户端资产总控台与第三方 MCP 一键收纳</strong><br/>
+      <sub>统一开关各客户端已装 MCP 与 Skills，或一键将第三方 MCP 加密迁入网关复用池与热力图审计。</sub><br/><br/>
+      <img src="./docs/assets/client-inventory.webp" alt="客户端资产总控台" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>3. Database Console, Masking &amp; Write Toggle</strong><br/>
-      <sub>L1/L2 schema cache, live SQL queries, automatic column masking, per-DB write switches, and row/column folding.</sub><br/><br/>
-      <img src="./docs/assets/databases.webp" alt="Database Console with Masking" width="100%" />
+      <strong>3. 数据库控制台、敏感列脱敏与可控写入</strong><br/>
+      <sub>L1/L2 表结构缓存、实时 SQL 查询、自动敏感列脱敏、按库写入开关与表格行列折叠切片。</sub><br/><br/>
+      <img src="./docs/assets/databases.webp" alt="数据库控制台与自动脱敏" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>4. Tree-sitter CodeGraph &amp; Impact Radius</strong><br/>
-      <sub>Isolated WAL <code>codegraph.db</code> with module topology, PageRank hubs, AST symbols, and caller blast-radius lookup.</sub><br/><br/>
-      <img src="./docs/assets/codegraph.webp" alt="Tree-sitter CodeGraph" width="100%" />
+      <strong>4. Tree-sitter 代码图谱与影响面分析</strong><br/>
+      <sub>独立 WAL 库 <code>codegraph.db</code>，提供模块拓扑、PageRank 枢纽排序、AST 符号结构与调用链影响面。</sub><br/><br/>
+      <img src="./docs/assets/codegraph.webp" alt="Tree-sitter 代码图谱" width="100%" />
     </td>
   </tr>
 </table>
 
 <details>
-<summary><strong>More Screenshots</strong> (12-Week Heatmap Dark/Light · Config Modals · Cross-IDE Rules Sync · Custom Tools)</summary>
+<summary><strong>展开更多高清界面</strong>（12 周深浅自适应热力图 · 居中配置弹窗 · 跨 IDE 规则同步 · 自定义工具）</summary>
 
 <br />
 
 <div align="center">
-  <p><strong>12-Week Token Heatmap &amp; Tool Observability (Auto Dark / Light)</strong></p>
+  <p><strong>12 周 Token 热力图与工具观测（随 GitHub 深/浅色主题自动切换）</strong></p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.webp" />
     <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.webp" />
-    <img src="./docs/assets/hero-dark.webp" alt="12-Week Token Heatmap & Tool Observability" width="96%" />
+    <img src="./docs/assets/hero-dark.webp" alt="12 周 Token 热力图与工具观测" width="96%" />
   </picture>
 </div>
 
@@ -167,26 +167,26 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
 <table>
   <tr>
     <td width="50%" valign="top">
-      <strong>Centered DB Config Modal</strong><br/>
-      <sub>Connection string parser, per-DB write toggle &amp; progressive disclosure.</sub><br/><br/>
-      <img src="./docs/assets/db-config-modal.webp" alt="Database Config Modal" width="100%" />
+      <strong>居中数据库配置弹窗</strong><br/>
+      <sub>支持粘贴连接串自动解析、可控写入开关与高级选项渐进式折叠。</sub><br/><br/>
+      <img src="./docs/assets/db-config-modal.webp" alt="数据库配置弹窗" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>SSH Server &amp; Sandbox Modal</strong><br/>
-      <sub>One-click <code>~/.ssh/config</code> import, jump hosts &amp; <code>allowedRoots</code>.</sub><br/><br/>
-      <img src="./docs/assets/servers.webp" alt="SSH Server Config Modal" width="100%" />
+      <strong>SSH 服务器与沙箱弹窗</strong><br/>
+      <sub>一键导入 <code>~/.ssh/config</code>、多级跳板机与 <code>allowedRoots</code> 路径沙箱。</sub><br/><br/>
+      <img src="./docs/assets/servers.webp" alt="SSH 服务器配置弹窗" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Cross-IDE Rules Sync</strong><br/>
-      <sub>Marker-scoped sync to <code>AGENTS.md</code>, <code>CLAUDE.md</code>, Cursor &amp; Windsurf.</sub><br/><br/>
-      <img src="./docs/assets/rules-sync.webp" alt="Cross-IDE Rules Sync" width="100%" />
+      <strong>跨 IDE 项目规则单一事实源同步</strong><br/>
+      <sub>通过标记块局部同步 <code>AGENTS.md</code>、<code>CLAUDE.md</code>、Cursor 与 Windsurf，绝不覆盖手写规则。</sub><br/><br/>
+      <img src="./docs/assets/rules-sync.webp" alt="跨 IDE 规则同步" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>Custom HTTP/CLI Tools &amp; Playground</strong><br/>
-      <sub>Wrap internal APIs or scripts (Jira, ZenTao) with Vault-encrypted secrets.</sub><br/><br/>
-      <img src="./docs/assets/extensions.webp" alt="Custom Tools & Playground" width="100%" />
+      <strong>声明式自定义工具与演练场</strong><br/>
+      <sub>30 秒封装内网 HTTP/CLI（如禅道、Jira），凭据加密存于密库永不暴露给模型。</sub><br/><br/>
+      <img src="./docs/assets/extensions.webp" alt="自定义工具与演练场" width="100%" />
     </td>
   </tr>
 </table>
@@ -195,45 +195,45 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
 
 ---
 
-## Security & Privacy
+## 安全与隐私
 
-- **Loopback-Only & Zero Telemetry**: Listens strictly on `127.0.0.1:7420` by default — no cloud relay, no analytics, no system root CA.
-- **Argon2id + AES-256-GCM Vault**: Database passwords, SSH keys, API headers, and `.env` secrets are encrypted at rest and never exposed to LLMs.
-- **Defense-in-Depth Guardrails**:
-  - **SQL**: Default read-only, server-side `statement_timeout`, auto `LIMIT`, sensitive column masking, and single-statement write validation (blocking `DROP DATABASE`, `TRUNCATE`, and `UPDATE`/`DELETE` without `WHERE`) paired with native MCP `annotations` (`destructiveHint: true`).
-  - **SSH**: Allowlisted read-only diagnostics by default (`;`, `&&`, `||`, `>`, `$(...)` blocked), SFTP symlink escape checks, and credential file blocklist (`.env`, `id_rsa`, `.pem`, `/etc/shadow`).
-  - **Audit Observability & Tiered SQLite Compaction**: Stores redacted argument previews (`≤1 KB`) and response head previews (`≤2 KB`) for debugging, with rolling compaction and one-click `VACUUM` + `wal_checkpoint(TRUNCATE)` that preserves 100% of historical metadata and heatmaps.
+- **纯本地回环运行 · 零遥测**：默认仅监听 `127.0.0.1:7420`，无云端中转、零上报、不安装系统根证书。
+- **Argon2id + AES-256-GCM 密库**：数据库密码、SSH 私钥、API 请求头与 `.env` 密钥全部加密落盘，绝不回传给模型。
+- **多层纵深护栏**：
+  - **SQL**：默认只读、服务端强超时（`statement_timeout`）、自动 `LIMIT`、敏感列脱敏，开启写入后强制单语句校验（拦截 `DROP DATABASE`、`TRUNCATE`、无 `WHERE` 的 `UPDATE`/`DELETE`）并通过 MCP 原生 `annotations` 触发客户端写前确认。
+  - **SSH**：默认只读命令白名单（拦截 `;`、`&&`、`||`、`>`、`$(...)`）、SFTP 符号链逃逸校验与敏感凭据黑名单（`.env`、`id_rsa`、`.pem`、`/etc/shadow`）。
+  - **可观测审计与 SQLite 分层压缩**：记录脱敏入参（≤1 KB）与返回头预览（≤2 KB）方便排错，支持自动滚动压缩与一键清理历史载荷并 `VACUUM` + `wal_checkpoint(TRUNCATE)` 回收磁盘，永久保留统计元数据与热力图。
 
 ---
 
-## Architecture
+## 项目架构
 
 <details>
-<summary><strong>Inspect repository layout</strong> (Pure-Go zero-CGO backend + embedded React 19 console)</summary>
+<summary><strong>展开目录结构</strong>（纯 Go 零 CGO 后端 + 内嵌 React 19 控制台）</summary>
 
 ```text
-cmd/devgent-box/          Single-binary CLI entrypoint (serve / run / doctor / version)
+cmd/devgent-box/          单文件 CLI 入口（serve / run / doctor / version）
 internal/
-  vault/                  Argon2id + AES-256-GCM local credential vault
-  store/                  Pure-Go SQLite (WAL mode) & tiered audit compaction
-  policy/                 Static SQL / Redis / SSH / path safety guardrails & token scopes
-  agentlink/              11+ local client detector, config patcher, Skill sync & asset inventory
-  engine/codegraph/       Pure-Go Tree-sitter AST + FTS5 + PageRank (isolated codegraph.db)
-  engine/scm/             Git & SVN history, structured diffs, co-change & revert analysis
-  engine/envvault/        .env parser, diff, AI-safe schema & in-memory runner
-  connectors/db/          PG / MySQL / SQLite / Redis drivers + SSH tunnel + L1/L2 cache
-  connectors/search/      Elasticsearch & Apache Solr read-only connectors
-  connectors/ssh/         SSH jump-chain dialer, live metrics, Docker & sandboxed SFTP
-  connectors/ext/         Declarative HTTP/CLI tool runner & pooled Stdio/HTTP upstream MCP client
-  mcp/                    Streamable HTTP MCP server, domain aggregators, folding & prompts
-  api/                    REST API, SSE event stream, WebSocket PTY & embedded SPA
-web/                      Embedded React 19 + TypeScript + Tailwind CSS v4 console
+  vault/                  Argon2id + AES-256-GCM 本地凭据密库
+  store/                  纯 Go SQLite（WAL 模式）与分层审计压缩
+  policy/                 SQL / Redis / SSH / 路径安全护栏与令牌 Scope
+  agentlink/              11+ 本机客户端检测、配置注入、Skill 同步与资产总控台
+  engine/codegraph/       纯 Go Tree-sitter 多语言 AST + FTS5 + PageRank（独立 codegraph.db）
+  engine/scm/             Git & SVN 演进、结构化 Diff、共变与回滚雷达
+  engine/envvault/        .env 解析、环境对比、脱敏 Schema 与内存注入运行器
+  connectors/db/          PG / MySQL / SQLite / Redis 驱动 + SSH 隧道 + L1/L2 缓存
+  connectors/search/      Elasticsearch & Apache Solr 只读连接器
+  connectors/ssh/         SSH 多级跳板、实时监控指标、Docker 与沙箱 SFTP
+  connectors/ext/         声明式 HTTP/CLI 工具执行器 & 上游 MCP 持久化连接池
+  mcp/                    Streamable HTTP MCP 网关、领域聚合、折叠切片与 Prompts
+  api/                    REST API、SSE 实时流、WebSocket PTY 与内嵌 SPA
+web/                      内嵌 React 19 + TypeScript + Tailwind CSS v4 控制台
 ```
 
 </details>
 
 ---
 
-## License
+## 开源协议
 
-MIT License — see [LICENSE](./LICENSE).
+MIT License — 详见 [LICENSE](./LICENSE)。
