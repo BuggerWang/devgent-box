@@ -492,6 +492,67 @@ func TestDBWriteToggleAndSQLiteExecute(t *testing.T) {
 	if len(qr.Rows) != 1 || qr.Rows[0][1] != "updated-via-domain" {
 		t.Fatalf("unexpected query result after write: %#v", qr.Rows)
 	}
+
+	// 3. Atomic multi-statement transaction: commit all-or-nothing
+	txOK := srv.InvokePlayground(ctx, ws.ID, "db", map[string]any{
+		"action": "execute",
+		"alias":  "local-sqlite",
+		"statements": []any{
+			"INSERT INTO items (name) VALUES ('tx-step-1')",
+			"INSERT INTO items (name) VALUES ('tx-step-2')",
+			"UPDATE items SET name = 'tx-step-2-updated' WHERE name = 'tx-step-2'",
+		},
+	})
+	if !txOK.OK {
+		t.Fatalf("atomic batch transaction failed: %s", txOK.Error)
+	}
+	txRes := txOK.Data.(dbconn.ExecResult)
+	if !txRes.Committed || txRes.RowsAffected != 3 || len(txRes.Statements) != 3 {
+		t.Fatalf("unexpected batch exec result: %+v", txRes)
+	}
+
+	// 4. Atomic multi-statement rollback: step 2 violates NOT NULL -> step 1 must roll back
+	txFail := srv.InvokePlayground(ctx, ws.ID, "db_execute", map[string]any{
+		"alias": "local-sqlite",
+		"statements": []string{
+			"INSERT INTO items (name) VALUES ('must-be-rolled-back')",
+			"INSERT INTO items (name) VALUES (NULL)",
+		},
+	})
+	if txFail.OK || !strings.Contains(txFail.Error, "rolled back") {
+		t.Fatalf("expected rollback error on failing batch tx, got ok=%v err=%q", txFail.OK, txFail.Error)
+	}
+	checkRollback := srv.InvokePlayground(ctx, ws.ID, "db", map[string]any{
+		"action": "query",
+		"alias":  "local-sqlite",
+		"sql":    "SELECT name FROM items WHERE name = 'must-be-rolled-back'",
+	})
+	if !checkRollback.OK {
+		t.Fatalf("rollback check query failed: %s", checkRollback.Error)
+	}
+	if len(checkRollback.Data.(dbconn.QueryResult).Rows) != 0 {
+		t.Fatalf("expected rolled-back row to be absent, got %#v", checkRollback.Data.(dbconn.QueryResult).Rows)
+	}
+
+	// 5. Policy guardrail blocks entire batch before execution if any statement is unsafe
+	txUnsafe := srv.InvokePlayground(ctx, ws.ID, "db_execute", map[string]any{
+		"alias": "local-sqlite",
+		"statements": []string{
+			"INSERT INTO items (name) VALUES ('should-never-run')",
+			"DELETE FROM items",
+		},
+	})
+	if txUnsafe.OK || !strings.Contains(txUnsafe.Error, "WHERE") {
+		t.Fatalf("expected unsafe batch to be blocked by WHERE guardrail, got ok=%v err=%q", txUnsafe.OK, txUnsafe.Error)
+	}
+	checkUnsafe := srv.InvokePlayground(ctx, ws.ID, "db", map[string]any{
+		"action": "query",
+		"alias":  "local-sqlite",
+		"sql":    "SELECT name FROM items WHERE name = 'should-never-run'",
+	})
+	if len(checkUnsafe.Data.(dbconn.QueryResult).Rows) != 0 {
+		t.Fatalf("expected step 1 not to run when step 2 fails policy, got %#v", checkUnsafe.Data.(dbconn.QueryResult).Rows)
+	}
 }
 
 func TestCompactModeAnnotationsAndPrompts(t *testing.T) {

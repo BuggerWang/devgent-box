@@ -35,14 +35,16 @@ import (
 const appVersion = "0.1.0"
 
 func main() {
+	hasConsole := attachParentConsole()
+
 	if len(os.Args) < 2 {
-		runServe(nil)
+		runServe(nil, hasConsole)
 		return
 	}
 
 	switch os.Args[1] {
 	case "serve":
-		runServe(os.Args[2:])
+		runServe(os.Args[2:], hasConsole)
 	case "run":
 		runWithEnv(os.Args[2:])
 	case "link":
@@ -66,7 +68,7 @@ func printUsage() {
 	fmt.Println(`Devgent Box — Local AI Agent Tool Warehouse & MCP Gateway
 
 Usage:
-  devgent-box serve [--addr 127.0.0.1:7420] [--data-dir ~/.devgent-box] [--repo .]
+  devgent-box serve [--addr 127.0.0.1:7420] [--data-dir ~/.devgent-box] [--repo .] [--no-tray] [--no-open] [--open]
   devgent-box link <antigravity|pi|grok-build|codex|claude-code|cursor|gemini-cli|...> [--unlink] [--addr 127.0.0.1:7420] [--no-skill]
   devgent-box status
   devgent-box run --env <env> [--workspace <name>] -- <command...>
@@ -104,25 +106,82 @@ func isLoopbackListenAddr(addr string) bool {
 	return false
 }
 
-func runServe(args []string) {
+func formatUIURL(addr string) string {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return "http://" + strings.TrimSpace(addr)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+func redirectLogsToFile(dataDir string) func() {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return func() {}
+	}
+	logPath := filepath.Join(dataDir, "devgent-box.log")
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if st, err := os.Stat(logPath); err == nil && st.Size() > 2*1024*1024 {
+		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	f, err := os.OpenFile(logPath, flags, 0o600)
+	if err != nil {
+		return func() {}
+	}
+	os.Stdout = f
+	os.Stderr = f
+	return func() { _ = f.Close() }
+}
+
+func runServe(args []string, hasConsole bool) {
 	cfg := config.Default()
-	var allowNonLocal bool
+	var allowNonLocal, noTray, noOpen, forceOpen bool
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	fs.StringVar(&cfg.Addr, "addr", cfg.Addr, "HTTP listen address")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Data directory for vault & SQLite")
 	fs.StringVar(&cfg.DefaultRepo, "repo", cfg.DefaultRepo, "Default repository path on first launch")
 	fs.BoolVar(&allowNonLocal, "allow-non-local", false, "Allow binding to non-loopback addresses (use with caution)")
+	fs.BoolVar(&noTray, "no-tray", false, "Disable system tray on Windows and run as a headless CLI server")
+	fs.BoolVar(&noOpen, "no-open", false, "Do not automatically open the Web console on startup")
+	fs.BoolVar(&forceOpen, "open", false, "Automatically open the Web console in browser on startup")
 	_ = fs.Parse(args)
 
-	if !isLoopbackListenAddr(cfg.Addr) && !allowNonLocal {
-		fmt.Fprintf(os.Stderr, "Refusing to bind unauthenticated local gateway to non-loopback address %q.\nUse 127.0.0.1:7420 or pass --allow-non-local explicitly if you understand the risk.\n", cfg.Addr)
+	useTray := defaultTrayMode() && !noTray
+	uiURL := formatUIURL(cfg.Addr)
+
+	if useTray {
+		releaseInstance, acquired := acquireSingleInstance(cfg.Addr)
+		if !acquired {
+			if !noOpen {
+				openConsoleURL(uiURL, true)
+			}
+			return
+		}
+		defer releaseInstance()
+	}
+
+	if useTray && !hasConsole {
+		closeLog := redirectLogsToFile(cfg.DataDir)
+		defer closeLog()
+	}
+
+	fatal := func(title, msg string) {
+		fmt.Fprintln(os.Stderr, msg)
+		if useTray && !hasConsole {
+			showFatalAlert(title, msg)
+		}
 		os.Exit(1)
+	}
+
+	if !isLoopbackListenAddr(cfg.Addr) && !allowNonLocal {
+		fatal("Devgent Box", fmt.Sprintf("Refusing to bind unauthenticated local gateway to non-loopback address %q.\nUse 127.0.0.1:7420 or pass --allow-non-local explicitly if you understand the risk.", cfg.Addr))
 	}
 
 	v, st, err := openRuntime(cfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "init failed: %v\n", err)
-		os.Exit(1)
+		fatal("Devgent Box 启动失败", fmt.Sprintf("init failed: %v", err))
 	}
 	defer st.Close()
 
@@ -171,8 +230,7 @@ func runServe(args []string) {
 	defer runnerMgr.StopAll()
 	cgEngine, cgDB, err := codegraph.OpenStandalone(filepath.Join(cfg.DataDir, "codegraph.db"))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "init codegraph engine failed: %v\n", err)
-		os.Exit(1)
+		fatal("Devgent Box 启动失败", fmt.Sprintf("init codegraph engine failed: %v", err))
 	}
 	defer cgDB.Close()
 	envSvc := envvault.New(st)
@@ -195,18 +253,57 @@ func runServe(args []string) {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		fatal("Devgent Box 端口占用", fmt.Sprintf("listen %s failed: %v", cfg.Addr, err))
+	}
+
+	shutdownServer := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(ctx)
+	}
+
 	go func() {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		<-sigCh
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(ctx)
+		shutdownServer()
 	}()
 
-	fmt.Printf("Devgent Box v%s listening on http://%s\n", appVersion, cfg.Addr)
-	fmt.Printf("MCP Streamable HTTP endpoint: http://%s/mcp\n", cfg.Addr)
-	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	fmt.Printf("Devgent Box v%s listening on %s\n", appVersion, uiURL)
+	fmt.Printf("MCP Streamable HTTP endpoint: %s/mcp\n", uiURL)
+
+	serverErrCh := make(chan error, 1)
+	go func() {
+		err := httpSrv.Serve(ln)
+		if err != nil && err != http.ErrServerClosed {
+			serverErrCh <- err
+			return
+		}
+		serverErrCh <- nil
+	}()
+
+	autoOpen := (useTray || forceOpen) && !noOpen
+	if useTray {
+		if err := runTrayLoop(trayOptions{
+			Addr:        cfg.Addr,
+			UIURL:       uiURL,
+			DataDir:     cfg.DataDir,
+			Version:     appVersion,
+			AutoOpen:    autoOpen,
+			OnQuit:      shutdownServer,
+			ServerErrCh: serverErrCh,
+		}); err != nil {
+			fatal("Devgent Box 运行异常", fmt.Sprintf("server error: %v", err))
+		}
+		return
+	}
+
+	if autoOpen {
+		openConsoleURL(uiURL, false)
+	}
+	if err := <-serverErrCh; err != nil {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 		os.Exit(1)
 	}

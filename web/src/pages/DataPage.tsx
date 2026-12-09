@@ -1093,7 +1093,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
       <CenterModal
         open={drawerOpen}
         title={form.id ? `编辑数据源 · ${form.alias}` : '添加数据源'}
-        subtitle="支持粘贴连接串自动填充，凭据加密存储在本地密库"
+        subtitle={undefined}
         size="lg"
         onClose={() => setDrawerOpen(false)}
         footer={
@@ -1226,12 +1226,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
           {form.kind !== 'redis' && (
             <div className="px-4 py-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-[var(--text-main)]">允许 Agent 写入数据</div>
-                <div className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
-                  开启后开放 db_execute（内置无 WHERE 与 DROP/TRUNCATE 护栏，客户端执行前确认）
-                </div>
-              </div>
+              <div className="text-[13px] font-medium text-[var(--text-main)]">允许 Agent 写入数据</div>
               <AetherSwitch
                 checked={!form.readonly}
                 onChange={(allowWrite) => setForm({ ...form, readonly: !allowWrite })}

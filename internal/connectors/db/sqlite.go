@@ -117,7 +117,7 @@ func (sqliteDriver) QueryReadOnly(ctx context.Context, cfg *store.DatabaseConfig
 	return scanSQLRows(rows, cfg.MaxRows, start, safeSQL)
 }
 
-func (sqliteDriver) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _, safeSQL string) (ExecResult, error) {
+func (sqliteDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _ string, safeSQLs []string) (ExecResult, error) {
 	start := time.Now()
 	path := cfg.DBName
 	if path == "" {
@@ -129,17 +129,68 @@ func (sqliteDriver) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig,
 	}
 	defer db.Close()
 
-	res, err := db.ExecContext(ctx, safeSQL)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return ExecResult{}, err
+		return ExecResult{}, fmt.Errorf("begin write tx: %w", err)
 	}
-	affected, _ := res.RowsAffected()
-	lastID, _ := res.LastInsertId()
-	return ExecResult{
-		RowsAffected: affected,
-		LastInsertID: lastID,
+	defer tx.Rollback()
+
+	var totalAffected int64
+	steps := make([]StatementExecResult, 0, len(safeSQLs))
+	for i, safeSQL := range safeSQLs {
+		step := StatementExecResult{Index: i + 1, ExecutedSQL: safeSQL}
+		if strings.Contains(strings.ToUpper(safeSQL), "RETURNING") {
+			rows, err := tx.QueryContext(ctx, safeSQL)
+			if err != nil {
+				if len(safeSQLs) > 1 {
+					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+				}
+				return ExecResult{}, err
+			}
+			qr, sErr := scanSQLRows(rows, 50, start, safeSQL)
+			rows.Close()
+			if sErr != nil {
+				if len(safeSQLs) > 1 {
+					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), sErr)
+				}
+				return ExecResult{}, sErr
+			}
+			step.Columns = qr.Columns
+			step.Rows = qr.Rows
+			step.RowsAffected = int64(qr.RowCount)
+		} else {
+			res, err := tx.ExecContext(ctx, safeSQL)
+			if err != nil {
+				if len(safeSQLs) > 1 {
+					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+				}
+				return ExecResult{}, err
+			}
+			affected, _ := res.RowsAffected()
+			lastID, _ := res.LastInsertId()
+			step.RowsAffected = affected
+			step.LastInsertID = lastID
+		}
+		totalAffected += step.RowsAffected
+		steps = append(steps, step)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return ExecResult{}, fmt.Errorf("commit write tx: %w", err)
+	}
+	out := ExecResult{
+		RowsAffected: totalAffected,
+		Committed:    true,
 		DurationMs:   time.Since(start).Milliseconds(),
-	}, nil
+	}
+	if len(steps) == 1 {
+		out.LastInsertID = steps[0].LastInsertID
+		out.Columns = steps[0].Columns
+		out.Rows = steps[0].Rows
+	} else {
+		out.Statements = steps
+	}
+	return out, nil
 }
 
 func (sqliteDriver) Explain(ctx context.Context, cfg *store.DatabaseConfig, _ TunnelDialer, _, safeSQL string) (string, error) {

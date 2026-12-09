@@ -1391,12 +1391,7 @@ export function CodePage({
           {/* Unified Cross-IDE Project Rules Sync (AGENTS.md / CLAUDE.md / Cursor / Windsurf) */}
           <GlassCard className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-[14.5px] font-semibold">跨 IDE 规则单一事实源同步</div>
-                <div className="text-[12px] text-[var(--text-muted)] mt-0.5">
-                  仅通过 <code className="font-code">&lt;!-- devgent-box:start/end --&gt;</code> 局部写入本项目绑定库、自定义工具与编码规范，绝不覆盖手写内容
-                </div>
-              </div>
+              <div className="text-[14.5px] font-semibold">跨 IDE 规则单一事实源同步</div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"

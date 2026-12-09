@@ -1735,21 +1735,26 @@ func (s *Server) registerDefaultTools() {
 
 	s.register(ToolSpec{
 		Name:        "db_execute",
-		Description: "Execute a write SQL statement (INSERT/UPDATE/DELETE/ALTER) on a database with write enabled. Confirm intent with the user before calling.",
-		InputSchema: objSchemaReq(map[string]any{
-			"cwd":      prop("string", "Optional project directory"),
-			"alias":    prop("string", "Optional database alias (omit for project default)"),
-			"database": prop("string", "Optional target database name"),
-			"schema":   prop("string", "Optional schema name"),
-			"sql":      prop("string", "Single write SQL statement (UPDATE/DELETE must include WHERE)"),
-		}, "sql"),
+		Description: "Execute write SQL (single sql or atomic statements[] tx) on a writable DB. Confirm with user first.",
+		InputSchema: objSchema(map[string]any{
+			"cwd":        prop("string", "Optional project directory"),
+			"alias":      prop("string", "Optional database alias (omit for project default)"),
+			"database":   prop("string", "Optional target database name"),
+			"schema":     prop("string", "Optional schema name"),
+			"sql":        prop("string", "Single write SQL statement (UPDATE/DELETE must include WHERE)"),
+			"statements": strArrayProp("Atomic tx SQL list (all-or-nothing, alternative to sql)"),
+		}),
 		Annotations: writeHints("Execute Database Write SQL", true),
 		Visible:     func(sc policy.Scopes) bool { return len(sc.DBAliases) > 0 },
 		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
 			alias := argStr(c.Args, "alias")
 			database := argStr(c.Args, "database")
 			rawSQL := argStr(c.Args, "sql")
+			statements := argStrSlice(c.Args, "statements")
 			schema := argStr(c.Args, "schema")
+			if len(statements) == 0 && rawSQL != "" {
+				statements = []string{rawSQL}
+			}
 			cfg, resolvedSchema, rErr := s.resolveSQLTarget(c, alias, database, schema)
 			if rErr != nil {
 				if cfg != nil {
@@ -1769,10 +1774,19 @@ func (s *Server) registerDefaultTools() {
 			if sErr != nil {
 				return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked schema: " + sErr.Error()}, sErr
 			}
-			if _, vErr := policy.ValidateWriteSQL(rawSQL); vErr != nil {
-				return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked write SQL: " + vErr.Error()}, vErr
+			if len(statements) == 0 {
+				err := fmt.Errorf("either sql or statements[] is required")
+				return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked write SQL: empty"}, err
 			}
-			res, err := s.db.ExecuteWrite(ctx, cfg, effSchema, rawSQL)
+			for i, stSQL := range statements {
+				if _, vErr := policy.ValidateWriteSQL(stSQL); vErr != nil {
+					if len(statements) > 1 {
+						vErr = fmt.Errorf("statement #%d blocked: %w", i+1, vErr)
+					}
+					return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked write SQL: " + vErr.Error()}, vErr
+				}
+			}
+			res, err := s.db.ExecuteWriteBatch(ctx, cfg, effSchema, statements)
 			if err != nil {
 				errMsg := err.Error()
 				if strings.Contains(strings.ToLower(errMsg), "does not exist") || strings.Contains(strings.ToLower(errMsg), "doesn't exist") {
@@ -1781,6 +1795,9 @@ func (s *Server) registerDefaultTools() {
 				return ToolResult{Target: target}, err
 			}
 			summary := fmt.Sprintf("WRITE · %d rows affected · %dms", res.RowsAffected, res.DurationMs)
+			if len(statements) > 1 {
+				summary = fmt.Sprintf("WRITE TX (%d stmts) · %d rows affected · %dms", len(statements), res.RowsAffected, res.DurationMs)
+			}
 			return ToolResult{Data: res, Target: target, PrivacySummary: summary}, nil
 		},
 	})
@@ -2178,6 +2195,14 @@ func prop(t, desc string) map[string]any {
 	return map[string]any{"type": t, "description": desc}
 }
 
+func strArrayProp(desc string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"items":       map[string]any{"type": "string"},
+		"description": desc,
+	}
+}
+
 func objSchema(props map[string]any) map[string]any {
 	if props == nil {
 		props = map[string]any{}
@@ -2192,6 +2217,34 @@ func objSchemaReq(props map[string]any, req ...string) map[string]any {
 func argStr(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return strings.TrimSpace(v)
+}
+
+func argStrSlice(m map[string]any, key string) []string {
+	raw, ok := m[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch arr := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(arr))
+		for _, s := range arr {
+			if t := strings.TrimSpace(s); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s, ok := item.(string); ok {
+				if t := strings.TrimSpace(s); t != "" {
+					out = append(out, t)
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func argInt(m map[string]any, key string, def int) int {

@@ -96,15 +96,26 @@ type QueryResult struct {
 	ExecutedSQL string   `json:"executed_sql"`
 }
 
-type ExecResult struct {
-	Database     string   `json:"database,omitempty"`
-	Schema       string   `json:"schema,omitempty"`
+type StatementExecResult struct {
+	Index        int      `json:"index"`
 	RowsAffected int64    `json:"rows_affected"`
 	LastInsertID int64    `json:"last_insert_id,omitempty"`
 	Columns      []string `json:"columns,omitempty"`
 	Rows         [][]any  `json:"rows,omitempty"`
-	DurationMs   int64    `json:"duration_ms"`
 	ExecutedSQL  string   `json:"executed_sql"`
+}
+
+type ExecResult struct {
+	Database     string                `json:"database,omitempty"`
+	Schema       string                `json:"schema,omitempty"`
+	RowsAffected int64                 `json:"rows_affected"`
+	LastInsertID int64                 `json:"last_insert_id,omitempty"`
+	Columns      []string              `json:"columns,omitempty"`
+	Rows         [][]any               `json:"rows,omitempty"`
+	Statements   []StatementExecResult `json:"statements,omitempty"`
+	Committed    bool                  `json:"committed,omitempty"`
+	DurationMs   int64                 `json:"duration_ms"`
+	ExecutedSQL  string                `json:"executed_sql,omitempty"`
 }
 
 type DBMetricPoint struct {
@@ -167,7 +178,7 @@ type SQLDriver interface {
 	ListTables(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema string) ([]TableInfo, error)
 	DescribeTable(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema, table string) ([]ColumnInfo, error)
 	QueryReadOnly(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema, safeSQL string) (QueryResult, error)
-	ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema, safeSQL string) (ExecResult, error)
+	ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema string, safeSQLs []string) (ExecResult, error)
 	Explain(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema, safeSQL string) (string, error)
 	Metrics(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer) (DBMetricPoint, []SlowQuery, error)
 }
@@ -677,6 +688,14 @@ func (m *Manager) QueryReadOnly(ctx context.Context, cfg *store.DatabaseConfig, 
 // ExecuteWrite runs a single guardrail-checked write SQL statement (INSERT/UPDATE/DELETE/DDL)
 // ONLY when the target database explicitly has ReadOnly == false (user enabled write toggle).
 func (m *Manager) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, schema, rawSQL string) (ExecResult, error) {
+	return m.ExecuteWriteBatch(ctx, cfg, schema, []string{rawSQL})
+}
+
+const maxAtomicBatchStatements = 50
+
+// ExecuteWriteBatch runs one or more guardrail-checked write SQL statements inside a single
+// ACID transaction (all-or-nothing rollback on any failure) ONLY when ReadOnly == false.
+func (m *Manager) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseConfig, schema string, rawSQLs []string) (ExecResult, error) {
 	eff := m.effectiveConfig(cfg)
 	if eff.ReadOnly {
 		return ExecResult{}, fmt.Errorf("database %q is read-only; enable「允许写入」in Devgent Box Data settings to execute write SQL", eff.Alias)
@@ -689,10 +708,24 @@ func (m *Manager) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, s
 	if err != nil {
 		return ExecResult{}, err
 	}
-	safeSQL, err := policy.ValidateWriteSQL(rawSQL)
-	if err != nil {
-		return ExecResult{}, err
+	if len(rawSQLs) == 0 {
+		return ExecResult{}, fmt.Errorf("SQL statement list is empty")
 	}
+	if len(rawSQLs) > maxAtomicBatchStatements {
+		return ExecResult{}, fmt.Errorf("too many statements in one transaction (%d > max %d)", len(rawSQLs), maxAtomicBatchStatements)
+	}
+	safeSQLs := make([]string, 0, len(rawSQLs))
+	for i, raw := range rawSQLs {
+		cleaned, vErr := policy.ValidateWriteSQL(raw)
+		if vErr != nil {
+			if len(rawSQLs) == 1 {
+				return ExecResult{}, vErr
+			}
+			return ExecResult{}, fmt.Errorf("statement #%d blocked: %w", i+1, vErr)
+		}
+		safeSQLs = append(safeSQLs, cleaned)
+	}
+
 	timeout := time.Duration(eff.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -706,13 +739,15 @@ func (m *Manager) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, s
 	}
 	defer releaseSlot()
 
-	res, err := drv.ExecuteWrite(qctx, eff, m.dialer, targetSchema, safeSQL)
+	res, err := drv.ExecuteWriteBatch(qctx, eff, m.dialer, targetSchema, safeSQLs)
 	if err != nil {
 		return ExecResult{}, err
 	}
 	res.Database = DefaultDatabaseFor(eff)
 	res.Schema = targetSchema
-	res.ExecutedSQL = safeSQL
+	if len(safeSQLs) == 1 {
+		res.ExecutedSQL = safeSQLs[0]
+	}
 	return res, nil
 }
 

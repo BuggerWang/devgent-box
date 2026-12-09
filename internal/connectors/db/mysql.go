@@ -173,7 +173,7 @@ func (d mysqlDriver) QueryReadOnly(ctx context.Context, cfg *store.DatabaseConfi
 	return scanSQLRows(rows, cfg.MaxRows, start, safeSQL)
 }
 
-func (d mysqlDriver) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema, safeSQL string) (ExecResult, error) {
+func (d mysqlDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema string, safeSQLs []string) (ExecResult, error) {
 	start := time.Now()
 	db, release, err := d.pools.getMySQL(cfg, dialer, schema)
 	if err != nil {
@@ -187,20 +187,41 @@ func (d mysqlDriver) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig
 	}
 	defer tx.Rollback()
 
-	res, err := tx.ExecContext(ctx, safeSQL)
-	if err != nil {
-		return ExecResult{}, err
+	var totalAffected int64
+	steps := make([]StatementExecResult, 0, len(safeSQLs))
+	for i, safeSQL := range safeSQLs {
+		res, err := tx.ExecContext(ctx, safeSQL)
+		if err != nil {
+			if len(safeSQLs) > 1 {
+				return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+			}
+			return ExecResult{}, err
+		}
+		affected, _ := res.RowsAffected()
+		lastID, _ := res.LastInsertId()
+		totalAffected += affected
+		steps = append(steps, StatementExecResult{
+			Index:        i + 1,
+			RowsAffected: affected,
+			LastInsertID: lastID,
+			ExecutedSQL:  safeSQL,
+		})
 	}
-	affected, _ := res.RowsAffected()
-	lastID, _ := res.LastInsertId()
+
 	if err := tx.Commit(); err != nil {
 		return ExecResult{}, fmt.Errorf("commit write tx: %w", err)
 	}
-	return ExecResult{
-		RowsAffected: affected,
-		LastInsertID: lastID,
+	out := ExecResult{
+		RowsAffected: totalAffected,
+		Committed:    true,
 		DurationMs:   time.Since(start).Milliseconds(),
-	}, nil
+	}
+	if len(steps) == 1 {
+		out.LastInsertID = steps[0].LastInsertID
+	} else {
+		out.Statements = steps
+	}
+	return out, nil
 }
 
 func (d mysqlDriver) Explain(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema, safeSQL string) (string, error) {

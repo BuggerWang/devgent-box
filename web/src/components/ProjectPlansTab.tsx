@@ -308,9 +308,6 @@ export function ProjectPlansTab({
             <div className="text-[14px] font-medium text-[var(--text-main)]">
               {plans.length === 0 ? '还没有开发实施规划' : '当前筛选条件下暂无规划'}
             </div>
-            <div className="text-[12.5px] text-[var(--text-muted)] max-w-md mx-auto">
-              把需求拆解成目标文件、步骤清单与验收标准；接入的 AI Agent 会自动通过 project_context 读取并逐步勾选进度。
-            </div>
             <div className="flex items-center justify-center gap-2 pt-1">
               <SecondaryButton onClick={() => setShowAIModal(true)}>
                 <Sparkles className="w-3.5 h-3.5" /> AI 结合图谱生成
@@ -491,7 +488,6 @@ export function ProjectPlansTab({
       <CenterModal
         open={showEditModal}
         title={form.id ? '编辑开发规划' : '新建开发规划'}
-        subtitle="供团队与 AI Agent 共享的结构化实施文档"
         onClose={() => setShowEditModal(false)}
         footer={
           <div className="flex justify-end gap-2">
@@ -635,7 +631,6 @@ export function ProjectPlansTab({
       <CenterModal
         open={showAIModal}
         title="AI 结合代码图谱生成实施规划"
-        subtitle="自动附带模块拓扑与核心文件上下文，生成结构化规划"
         onClose={() => setShowAIModal(false)}
         footer={
           <div className="flex justify-end gap-2">
@@ -647,20 +642,15 @@ export function ProjectPlansTab({
           </div>
         }
       >
-        <div className="space-y-3">
-          <div>
-            <label className="block text-[12.5px] text-[var(--text-sub)] mb-1.5">描述你要开发的功能或改造目标</label>
-            <textarea
-              rows={5}
-              value={aiRequirement}
-              onChange={(e) => setAiRequirement(e.target.value)}
-              placeholder="例如：为数据库查询增加只读慢查询超时保护（超过 5 秒自动取消），并在审计日志中记录慢查询标记..."
-              className="field-input w-full text-[13px] leading-relaxed"
-            />
-          </div>
-          <div className="text-[12px] text-[var(--text-muted)]">
-            将自动注入当前项目的 CodeGraph 模块拓扑与核心枢纽文件，直接产出包含目标文件、步骤清单与验收标准的规划文档。
-          </div>
+        <div>
+          <label className="block text-[12.5px] text-[var(--text-sub)] mb-1.5">描述你要开发的功能或改造目标</label>
+          <textarea
+            rows={5}
+            value={aiRequirement}
+            onChange={(e) => setAiRequirement(e.target.value)}
+            placeholder="例如：为数据库查询增加只读慢查询超时保护（超过 5 秒自动取消），并在审计日志中记录慢查询标记..."
+            className="field-input w-full text-[13px] leading-relaxed"
+          />
         </div>
       </CenterModal>
     </div>

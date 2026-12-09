@@ -728,7 +728,7 @@ export function SearchPage() {
       <CenterModal
         open={showDrawer}
         title={form.id ? `编辑检索集群 · ${form.alias}` : '新增检索集群'}
-        subtitle="支持 Elasticsearch / OpenSearch / Apache Solr，凭据加密存本地密库"
+        subtitle={undefined}
         size="lg"
         onClose={() => setShowDrawer(false)}
         footer={

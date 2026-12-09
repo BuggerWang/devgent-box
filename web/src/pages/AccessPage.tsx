@@ -389,16 +389,7 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
-            <span>
-              {exposure.mode === 'router'
-                ? '仅暴露 project_context / code_search / hub_search_tools / hub_call_tool / result_slice，其余按需检索调用。'
-                : exposure.mode === 'compact'
-                ? '将同域工具聚合为 db / search / ops / repo 等 ~10 个高直觉领域根，自定义工具（如禅道）永远直出，省 Token 且免二次跳转。'
-                : exposure.mode === 'adaptive'
-                ? '自动隐藏未配置资产与只读库写工具，适合 Antigravity / Claude Code 等原生 Lazy 客户端。'
-                : '向 Agent 全量暴露所有 Token 授权内的内置及直出扩展工具。'}
-            </span>
+          <div className="flex justify-end pt-1 text-[12px]">
             <button
               type="button"
               onClick={() => setShowExposedTools((v) => !v)}
@@ -871,15 +862,11 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
               <div className="text-[11.5px] text-[var(--text-muted)]">隐私摘要</div>
               <div className="break-all leading-relaxed">{selectedAudit.privacy_summary || '—'}</div>
             </div>
-            {selectedAudit.args_preview || selectedAudit.response_preview ? (
+            {(selectedAudit.args_preview || selectedAudit.response_preview) && (
               <>
-                <PayloadPreviewBlock title="入参预览（已脱敏 · ≤1KB）" content={selectedAudit.args_preview} maxHeight="max-h-40" />
-                <PayloadPreviewBlock title="返回结果预览（头部截断 · ≤2KB）" content={selectedAudit.response_preview} maxHeight="max-h-60" />
+                <PayloadPreviewBlock title="入参预览" content={selectedAudit.args_preview} maxHeight="max-h-40" />
+                <PayloadPreviewBlock title="返回结果预览" content={selectedAudit.response_preview} maxHeight="max-h-60" />
               </>
-            ) : (
-              <div className="p-3 rounded-xl border border-dashed border-[var(--border-subtle)] text-[12px] text-[var(--text-muted)]">
-                该条历史记录未包含入参/出参预览（旧版本写入或已被分层清理）；新发起的 MCP 调用会自动记录脱敏入参与返回头预览。
-              </div>
             )}
           </div>
         )}
@@ -888,7 +875,6 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
       <CenterModal
         open={drawerOpen}
         title="签发 Scoped Token"
-        subtitle="为外部 Agent 颁发最小权限访问令牌"
         size="md"
         onClose={() => setDrawerOpen(false)}
         footer={
@@ -1050,10 +1036,7 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
         size="xl"
         onClose={() => setInvOpen(false)}
         footer={
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-[12px] text-[var(--text-muted)]">
-              收纳进网关后，第三方 MCP 自动享受进程复用、Token 热力图审计与 Schema 裁剪
-            </div>
+          <div className="flex justify-end">
             <SecondaryButton onClick={() => setInvOpen(false)}>关闭</SecondaryButton>
           </div>
         }

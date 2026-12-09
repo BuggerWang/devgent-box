@@ -987,7 +987,7 @@ export function PayloadTreemap({
           backgroundImage: 'repeating-linear-gradient(-45deg, transparent, transparent 10px, rgba(148,163,184,0.05) 10px, rgba(148,163,184,0.05) 20px)',
         }}
       >
-        尚无工具响应载荷样本 · Agent 发起调用后自动绘制上下文分布
+        暂无样本
       </div>
     );
   }

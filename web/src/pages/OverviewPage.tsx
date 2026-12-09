@@ -759,15 +759,11 @@ export function OverviewPage({
               <div className="text-[11.5px] text-[var(--text-muted)]">脱敏摘要</div>
               <div className="text-[var(--text-main)] break-all leading-relaxed">{selectedAudit.privacy_summary || '—'}</div>
             </div>
-            {selectedAudit.args_preview || selectedAudit.response_preview ? (
+            {(selectedAudit.args_preview || selectedAudit.response_preview) && (
               <>
-                <PayloadPreviewBlock title="入参预览（已脱敏 · ≤1KB）" content={selectedAudit.args_preview} maxHeight="max-h-40" />
-                <PayloadPreviewBlock title="返回结果预览（头部截断 · ≤2KB）" content={selectedAudit.response_preview} maxHeight="max-h-60" />
+                <PayloadPreviewBlock title="入参预览" content={selectedAudit.args_preview} maxHeight="max-h-40" />
+                <PayloadPreviewBlock title="返回结果预览" content={selectedAudit.response_preview} maxHeight="max-h-60" />
               </>
-            ) : (
-              <div className="p-3 rounded-xl border border-dashed border-[var(--border-subtle)] text-[12px] text-[var(--text-muted)]">
-                该条历史记录未包含入参/出参预览（旧版本写入或已被分层清理）；新发起的 MCP 调用会自动记录脱敏入参与返回头预览。
-              </div>
             )}
           </div>
         )}

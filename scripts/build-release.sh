@@ -23,7 +23,11 @@ rm -f "${OUT_DIR}"/loreline-hub-*
 for entry in "${TARGETS[@]}"; do
   read -r os arch name <<< "${entry}"
   echo "==> Compiling ${name} (${os}/${arch})..."
-  (cd "${ROOT_DIR}" && CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="-s -w" -o "${OUT_DIR}/${name}" ./cmd/devgent-box)
+  ldflags="-s -w"
+  if [[ "${os}" == "windows" ]]; then
+    ldflags="-H=windowsgui -s -w"
+  fi
+  (cd "${ROOT_DIR}" && CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="${ldflags}" -o "${OUT_DIR}/${name}" ./cmd/devgent-box)
 done
 
 # Also atomically refresh local bin/devgent-box (works even while an old instance is running on Linux)

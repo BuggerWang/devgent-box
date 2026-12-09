@@ -1070,7 +1070,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
       <CenterModal
         open={drawerOpen}
         title={form.id ? `编辑服务器 · ${form.alias}` : '添加 SSH 服务器'}
-        subtitle="支持日志排查、Docker 诊断与数据库跳板隧道，私钥与密码均加密存储"
+        subtitle={undefined}
         size="lg"
         onClose={() => setDrawerOpen(false)}
         footer={

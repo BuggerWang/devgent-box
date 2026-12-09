@@ -1,4 +1,4 @@
-.PHONY: dev-api dev-web build-web build clean test
+.PHONY: dev-api dev-web build-web build build-go build-win clean test
 
 APP_NAME := devgent-box
 BIN_DIR := bin
@@ -12,6 +12,9 @@ build: build-web
 
 build-go:
 	CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BIN_DIR)/$(APP_NAME) ./cmd/devgent-box
+
+build-win:
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui -s -w" -o $(BIN_DIR)/$(APP_NAME).exe ./cmd/devgent-box
 
 test:
 	CGO_ENABLED=0 go test ./...

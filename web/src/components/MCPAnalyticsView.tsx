@@ -505,12 +505,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
 
         {/* Live Hover Readout Strip */}
         <div className="min-h-[22px] text-[12px] font-mono-num text-[var(--text-sub)] flex items-center justify-between gap-2">
-          <span>
-            {hoverInfo ||
-              (heatView === 'calendar'
-                ? '悬停查看当日消耗，点击有数据日期直接钻取调用明细'
-                : '悬停查看单元格消耗，点击色块直接钻取对应审计记录')}
-          </span>
+          <span>{hoverInfo || ''}</span>
         </div>
 
         {/* HEATMAP VIEW 1: Tool × Time Matrix */}

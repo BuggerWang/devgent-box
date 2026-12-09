@@ -79,7 +79,7 @@ export function FolderPickerModal({
     <CenterModal
       open={open}
       title="选择本地项目文件夹"
-      subtitle="直接浏览本机目录，Git / SVN 仓库会自动置顶标记"
+      subtitle={undefined}
       size="lg"
       onClose={onClose}
       footer={

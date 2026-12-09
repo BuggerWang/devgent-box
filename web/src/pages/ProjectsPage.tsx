@@ -1520,9 +1520,6 @@ export function ProjectsPage({
                 <GlassCard className="p-12 text-center space-y-2">
                   <ClipboardList className="w-7 h-7 mx-auto text-[var(--text-muted)] opacity-50" />
                   <div className="text-[14px] text-[var(--text-muted)]">暂无现场便签</div>
-                  <div className="text-[12.5px] text-[var(--text-muted)]">
-                    Agent 调用 project_handoff 或在此记录排错结论，切分支/换 Agent 时自动注入上下文
-                  </div>
                 </GlassCard>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1825,19 +1822,10 @@ export function ProjectsPage({
             </div>
           )}
 
-          {!editingBinding && selectedResourceIds.length > 1 && (
-            <div className="px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 text-[12.5px] text-[var(--text-sub)]">
-              将批量关联 {selectedResourceIds.length} 项资产，关联后可单独点击卡片星标或编辑专属参数。
-            </div>
-          )}
-
           {(editingBinding || selectedResourceIds.length === 1) && (
             <>
               <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40">
-                <div>
-                  <div className="text-[13px] font-medium">设为默认目标</div>
-                  <div className="text-[11.5px] text-[var(--text-muted)]">Agent 未指定别名时优先命中</div>
-                </div>
+                <div className="text-[13px] font-medium">设为默认目标</div>
                 <AetherSwitch checked={bindIsDefault} onChange={setBindIsDefault} />
               </div>
 
@@ -2008,10 +1996,7 @@ export function ProjectsPage({
             />
           </div>
           <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40">
-            <div>
-              <div className="text-[13px] font-medium">常驻注入 project_context</div>
-              <div className="text-[11.5px] text-[var(--text-muted)]">开启后 Agent 首次进入项目即可直接看到此条目</div>
-            </div>
+            <div className="text-[13px] font-medium">常驻注入 project_context</div>
             <AetherSwitch checked={rbForm.pinned} onChange={(v) => setRbForm({ ...rbForm, pinned: v })} />
           </div>
         </div>

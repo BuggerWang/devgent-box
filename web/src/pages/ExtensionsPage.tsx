@@ -549,9 +549,6 @@ export function ExtensionsPage({
             <GlassCard className="p-12 text-center space-y-3">
               <Blocks className="w-8 h-8 mx-auto text-[var(--text-muted)] opacity-50" />
               <div className="text-[15px] font-semibold">尚未接入外部 MCP Server</div>
-              <div className="text-[13px] text-[var(--text-muted)]">
-                支持挂接任意 stdio（npx / uvx / 本地程序）或远程 HTTP MCP，统一密库注入凭据与按需省 Token
-              </div>
               <div className="pt-1">
                 <PrimaryButton onClick={openCreateMCP}>
                   <Plus className="w-4 h-4" /> 添加外部 MCP
@@ -626,7 +623,7 @@ export function ExtensionsPage({
                   <div className="pt-3 border-t border-[var(--border-subtle)]/70 space-y-2">
                     <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                       <span>
-                        已缓存工具：{activeCount}/{m.cached_tools?.length ?? 0} 启用（点击工具名可单独开关，减少无效 Token）
+                        已缓存工具：{activeCount}/{m.cached_tools?.length ?? 0}
                       </span>
                       {m.last_synced_at && (
                         <span className="font-mono-num">
@@ -702,9 +699,6 @@ export function ExtensionsPage({
             <GlassCard className="p-12 text-center space-y-3">
               <Wrench className="w-8 h-8 mx-auto text-[var(--text-muted)] opacity-50" />
               <div className="text-[15px] font-semibold">尚未创建自定义工具</div>
-              <div className="text-[13px] text-[var(--text-muted)]">
-                将内网 HTTP 接口、工单系统或本地脚本封装为标准 MCP 工具，鉴权凭据加密存密库、响应自动脱敏
-              </div>
             </GlassCard>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1063,7 +1057,7 @@ export function ExtensionsPage({
                     style={{ background: 'var(--terminal-bg)', color: '#cbd5e1' }}
                   >
                     {!pgResult
-                      ? '填写参数后点击「运行」（或 ⌘Enter），实时观测实际返回、脱敏与 Token 消耗'
+                      ? '等待执行...'
                       : pgResult.ok
                       ? JSON.stringify(pgResult.data, null, 2)
                       : `Error: ${pgResult.error}${
@@ -1081,7 +1075,6 @@ export function ExtensionsPage({
       <CenterModal
         open={mcpDrawerOpen}
         title={mcpForm.id ? `编辑外部 MCP · ${mcpForm.alias}` : '添加外部 MCP Server'}
-        subtitle="支持进程池与 HTTP 长会话复用，凭据与环境变量加密存储"
         size="lg"
         onClose={() => setMcpDrawerOpen(false)}
         footer={
@@ -1226,7 +1219,6 @@ export function ExtensionsPage({
       <CenterModal
         open={toolDrawerOpen}
         title={toolForm.id ? `编辑自定义工具 · ${toolForm.name}` : '新建自定义工具'}
-        subtitle="声明式封装内网 HTTP 接口或本地脚本，自动直出给所有已接入 Agent"
         size="xl"
         onClose={() => setToolDrawerOpen(false)}
         footer={
@@ -1286,7 +1278,7 @@ export function ExtensionsPage({
                     />
                   </FormField>
                 </div>
-                <FormField label="给 Agent 看的触发描述" hint="含中英文关键词可提高自动触发率" required>
+                <FormField label="给 Agent 看的触发描述" required>
                   <input
                     value={toolForm.description}
                     onChange={(e) => setToolForm({ ...toolForm, description: e.target.value })}
@@ -1359,7 +1351,7 @@ export function ExtensionsPage({
           {toolModalTab === 'params' && (
             <FormSection
               title="输入参数定义"
-              hint="将自动生成标准 JSON Schema 暴露给 Agent"
+              hint={undefined}
               action={
                 <button
                   type="button"
@@ -1469,7 +1461,7 @@ export function ExtensionsPage({
 
           {toolModalTab === 'security' && (
             <div className="space-y-4">
-              <FormSection title="密库凭据" hint="加密落盘，运行期仅注入进程/请求，绝不回传给 Agent">
+              <FormSection title="密库凭据">
                 {toolForm.kind === 'http' ? (
                   <FormField
                     label="加密请求头"

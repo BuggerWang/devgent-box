@@ -228,7 +228,7 @@ func (d postgresDriver) QueryReadOnly(ctx context.Context, cfg *store.DatabaseCo
 	}, rows.Err()
 }
 
-func (d postgresDriver) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema, safeSQL string) (ExecResult, error) {
+func (d postgresDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseConfig, dialer TunnelDialer, schema string, safeSQLs []string) (ExecResult, error) {
 	start := time.Now()
 	pool, release, err := d.pools.getPG(ctx, cfg, dialer)
 	if err != nil {
@@ -253,54 +253,83 @@ func (d postgresDriver) ExecuteWrite(ctx context.Context, cfg *store.DatabaseCon
 		}
 	}
 
-	var out ExecResult
-	if strings.Contains(strings.ToUpper(safeSQL), "RETURNING") {
-		rows, err := tx.Query(ctx, safeSQL)
-		if err != nil {
-			return ExecResult{}, err
-		}
-		fds := rows.FieldDescriptions()
-		cols := make([]string, len(fds))
-		for i, fd := range fds {
-			cols[i] = fd.Name
-		}
-		resRows := make([][]any, 0)
-		for rows.Next() {
-			vals, err := rows.Values()
+	var totalAffected int64
+	steps := make([]StatementExecResult, 0, len(safeSQLs))
+	for i, safeSQL := range safeSQLs {
+		step := StatementExecResult{Index: i + 1, ExecutedSQL: safeSQL}
+		if strings.Contains(strings.ToUpper(safeSQL), "RETURNING") {
+			rows, err := tx.Query(ctx, safeSQL)
 			if err != nil {
-				rows.Close()
+				if len(safeSQLs) > 1 {
+					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+				}
 				return ExecResult{}, err
 			}
-			norm := make([]any, len(vals))
-			for i, v := range vals {
-				norm[i] = normalizeValue(v)
+			fds := rows.FieldDescriptions()
+			cols := make([]string, len(fds))
+			for j, fd := range fds {
+				cols[j] = fd.Name
 			}
-			resRows = append(resRows, norm)
-			if len(resRows) >= 50 {
-				break
+			resRows := make([][]any, 0)
+			for rows.Next() {
+				vals, err := rows.Values()
+				if err != nil {
+					rows.Close()
+					if len(safeSQLs) > 1 {
+						return ExecResult{}, fmt.Errorf("statement #%d scan failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+					}
+					return ExecResult{}, err
+				}
+				norm := make([]any, len(vals))
+				for j, v := range vals {
+					norm[j] = normalizeValue(v)
+				}
+				resRows = append(resRows, norm)
+				if len(resRows) >= 50 {
+					break
+				}
 			}
+			tag := rows.CommandTag()
+			rErr := rows.Err()
+			rows.Close()
+			if rErr != nil {
+				if len(safeSQLs) > 1 {
+					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), rErr)
+				}
+				return ExecResult{}, rErr
+			}
+			step.Columns = cols
+			step.Rows = resRows
+			step.RowsAffected = tag.RowsAffected()
+		} else {
+			tag, err := tx.Exec(ctx, safeSQL)
+			if err != nil {
+				if len(safeSQLs) > 1 {
+					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+				}
+				return ExecResult{}, err
+			}
+			step.RowsAffected = tag.RowsAffected()
 		}
-		tag := rows.CommandTag()
-		rErr := rows.Err()
-		rows.Close()
-		if rErr != nil {
-			return ExecResult{}, rErr
-		}
-		out.Columns = cols
-		out.Rows = resRows
-		out.RowsAffected = tag.RowsAffected()
-	} else {
-		tag, err := tx.Exec(ctx, safeSQL)
-		if err != nil {
-			return ExecResult{}, err
-		}
-		out.RowsAffected = tag.RowsAffected()
+		totalAffected += step.RowsAffected
+		steps = append(steps, step)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return ExecResult{}, fmt.Errorf("commit write tx: %w", err)
 	}
-	out.DurationMs = time.Since(start).Milliseconds()
+
+	out := ExecResult{
+		RowsAffected: totalAffected,
+		Committed:    true,
+		DurationMs:   time.Since(start).Milliseconds(),
+	}
+	if len(steps) == 1 {
+		out.Columns = steps[0].Columns
+		out.Rows = steps[0].Rows
+	} else {
+		out.Statements = steps
+	}
 	return out, nil
 }
 
