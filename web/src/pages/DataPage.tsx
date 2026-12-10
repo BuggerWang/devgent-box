@@ -34,6 +34,7 @@ import {
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { DatabaseTargetPicker } from '../components/ResourcePickers';
 import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import { RedisBrowser } from '../components/RedisBrowser';
 
 const EMPTY_DB_FORM = {
   id: '',
@@ -46,6 +47,8 @@ const EMPTY_DB_FORM = {
   allowed_schemas: '',
   username: '',
   password: '',
+  clear_password: false,
+  has_secret: false,
   tunnel_host_id: '',
   proxy_url: '',
   readonly: true,
@@ -68,8 +71,6 @@ interface DBViewCache {
   sqlInput: string;
   queryRes: any;
   explainText: string;
-  scanPattern: string;
-  scanRes: { cursor: number; keys: any[] } | null;
 }
 
 const dbViewCache = new Map<string, DBViewCache>();
@@ -97,8 +98,6 @@ function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
       sqlInput: 'SELECT 1 AS ok',
       queryRes: null,
       explainText: '',
-      scanPattern: '*',
-      scanRes: null,
     };
     dbViewCache.set(cfg.id, c);
   }
@@ -136,10 +135,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [sqlRowFilter, setSqlRowFilter] = useState('');
   const [explainText, setExplainText] = useState('');
   const [queryErr, setQueryErr] = useState('');
-
-  const [scanPattern, setScanPattern] = useState('*');
-  const [scanRes, setScanRes] = useState<{ cursor: number; keys: any[] } | null>(null);
-  const [scanPage, setScanPage] = useState(1);
 
   const [detailModal, setDetailModal] = useState<{
     title: string;
@@ -231,8 +226,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     setQueryRes(cached.queryRes);
     setExplainText(cached.explainText);
     setQueryErr('');
-    setScanPattern(cached.scanPattern);
-    setScanRes(cached.scanRes);
 
     const targetId = active.id;
     api
@@ -489,24 +482,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     }
   };
 
-  const runScan = async (cursor = 0) => {
-    if (!active) return;
-    const targetId = active.id;
-    const c = getOrCreateDBCache(active);
-    c.scanPattern = scanPattern;
-    setMetricErr('');
-    try {
-      const res = await api.redisScan(targetId, scanPattern || '*', cursor);
-      c.scanRes = res;
-      if (activeIdRef.current === targetId) {
-        setScanRes(res);
-        setScanPage((p) => (cursor === 0 ? 1 : p + 1));
-      }
-    } catch (e: any) {
-      if (activeIdRef.current === targetId) setMetricErr(e.message);
-    }
-  };
-
   const copyResultJSON = async () => {
     if (!queryRes) return;
     const rows = queryRes.rows.map((r: any[]) => Object.fromEntries(queryRes.columns.map((c: string, i: number) => [c, r[i]])));
@@ -532,6 +507,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
       allowed_schemas: (d.allowed_schemas || []).join(', '),
       username: d.username,
       password: '',
+      clear_password: false,
+      has_secret: Boolean(d.has_secret),
       tunnel_host_id: d.tunnel_host_id || '',
       proxy_url: d.proxy_url || '',
       readonly: d.readonly,
@@ -569,6 +546,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     try {
       if (form.id) {
         await api.updateDatabase(form.id, payload);
+        dbViewCache.delete(form.id);
         toast('配置已更新');
       } else {
         const created = await api.createDatabase(workspaceId, payload);
@@ -703,7 +681,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
           {active && (
             active.kind === 'redis' ? (
-              <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
+              <div className={`flex-1 min-h-0 flex flex-col ${redisTab === 'scan' ? 'overflow-hidden' : 'overflow-y-auto pr-1 space-y-4'}`}>
                 {redisTab === 'monitor' && (
                   <div className="space-y-4">
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -720,60 +698,11 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                 )}
 
                 {redisTab === 'scan' && (
-                  <GlassCard className="p-5 space-y-4">
-                    <div className="flex gap-2.5">
-                      <input
-                        value={scanPattern}
-                        onChange={(e) => setScanPattern(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && runScan(0)}
-                        placeholder="输入 Key 匹配前缀，例如 session:* 或 order:*"
-                        className="field-input font-mono-num"
-                      />
-                      <button onClick={() => runScan(0)} className="btn-press px-5 py-2 rounded-xl border border-[var(--border-bright)] bg-rose-500/15 text-[14px] font-medium text-rose-400 shrink-0 cursor-pointer">
-                        SCAN
-                      </button>
-                      {scanRes && scanPage > 1 && (
-                        <button onClick={() => runScan(0)} className="btn-press px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[13px] font-mono-num text-[var(--text-sub)] shrink-0 cursor-pointer">
-                          回到第 1 页
-                        </button>
-                      )}
-                      {scanRes && scanRes.cursor > 0 && (
-                        <button onClick={() => runScan(scanRes.cursor)} className="btn-press px-4 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[13px] font-mono-num text-[var(--text-sub)] shrink-0 cursor-pointer">
-                          第 {scanPage} 页 · 下一页 →
-                        </button>
-                      )}
-                    </div>
-                    {scanRes ? (
-                      <div className="divide-y divide-[var(--border-subtle)] font-mono-num text-[13.5px] max-h-[540px] overflow-y-auto">
-                        {scanRes.keys.map((k, idx) => (
-                          <div
-                            key={k.key}
-                            onClick={() =>
-                              setDetailModal({
-                                title: `Redis Key 详情 · ${k.key}`,
-                                subtitle: active?.alias,
-                                records: scanRes.keys,
-                                index: idx,
-                              })
-                            }
-                            title="点击查看完整 Key 与 Value 详情"
-                            className="py-3 px-2.5 flex items-center justify-between gap-4 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
-                          >
-                            <div className="min-w-0">
-                              <div className="truncate font-semibold">{k.key}</div>
-                              {k.value && <div className="text-[12.5px] text-[var(--text-muted)] truncate mt-0.5">{k.value}</div>}
-                            </div>
-                            <div className="flex items-center gap-3 shrink-0 text-[12px]">
-                              <span className="px-2 py-0.5 rounded bg-sky-500/12 text-[var(--accent-cyan)]">{k.type}</span>
-                              <span className="text-amber-400">TTL {k.ttl_sec}s</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="py-12 text-center text-[13.5px] text-[var(--text-muted)]">输入前缀后点击 SCAN</div>
-                    )}
-                  </GlassCard>
+                  <RedisBrowser
+                    dbId={active.id}
+                    defaultDBIndex={Number(active.db_name) || 0}
+                    dbKeyCounts={metrics?.current?.db_key_counts}
+                  />
                 )}
 
                 {redisTab === 'note' && (
@@ -1370,10 +1299,55 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     )}
                   </FormField>
                   <FormField label="用户名">
-                    <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="postgres" className="field-input font-mono-num" />
+                    <input
+                      name="dgb-db-user"
+                      autoComplete="off"
+                      value={form.username}
+                      onChange={(e) => setForm({ ...form, username: e.target.value })}
+                      placeholder={form.kind === 'redis' ? '无鉴权留空' : form.kind === 'mysql' ? 'root' : 'postgres'}
+                      className="field-input font-mono-num"
+                    />
                   </FormField>
-                  <FormField label="密码" hint={form.id ? '留空不变' : undefined}>
-                    <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="••••••••" className="field-input font-mono-num" />
+                  <FormField
+                    label="密码"
+                    hint={
+                      form.id && form.has_secret
+                        ? form.clear_password
+                          ? '将清空'
+                          : '留空不变'
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        name="dgb-db-pass"
+                        type="password"
+                        autoComplete="new-password"
+                        value={form.password}
+                        onChange={(e) => setForm({ ...form, password: e.target.value, clear_password: false })}
+                        placeholder={
+                          form.clear_password
+                            ? '保存时将清空密码'
+                            : form.kind === 'redis'
+                            ? '无密码留空'
+                            : '••••••••'
+                        }
+                        className="field-input font-mono-num flex-1 min-w-0"
+                      />
+                      {form.id && form.has_secret && !form.password && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, clear_password: !form.clear_password })}
+                          className={`shrink-0 px-2.5 py-2 rounded-xl border text-[11.5px] font-medium cursor-pointer transition ${
+                            form.clear_password
+                              ? 'border-amber-500/45 bg-amber-500/12 text-amber-400'
+                              : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-rose-500/40 hover:text-rose-400'
+                          }`}
+                        >
+                          {form.clear_password ? '取消' : '清空'}
+                        </button>
+                      )}
+                    </div>
                   </FormField>
                 </div>
               </>
@@ -1496,7 +1470,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         <div className="space-y-4">
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">堡垒机 / 数据库短期令牌</label>
-            <input type="password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} placeholder="粘贴临时密码或 Token" className="field-input font-mono-num" />
+            <input name="dgb-db-eph" type="password" autoComplete="new-password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} placeholder="粘贴临时密码或 Token" className="field-input font-mono-num" />
           </div>
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">自动过期时间</label>

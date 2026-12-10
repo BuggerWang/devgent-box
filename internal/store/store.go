@@ -43,6 +43,7 @@ type DatabaseConfig struct {
 	AllowedSchemas []string `json:"allowed_schemas"`
 	Username       string   `json:"username"`
 	Password       string   `json:"password,omitempty"` // write-only on API; never returned plaintext
+	ClearPassword  bool     `json:"clear_password,omitempty"`
 	HasSecret      bool     `json:"has_secret"`
 	TunnelHostID   string   `json:"tunnel_host_id"`
 	ProxyURL       string   `json:"proxy_url"`
@@ -855,16 +856,21 @@ func (s *Store) UpdateDatabase(d DatabaseConfig) (DatabaseConfig, error) {
 			return d, err
 		}
 	}
+	clearPwd := 0
+	if d.ClearPassword && d.Password == "" {
+		clearPwd = 1
+	}
 	_, err := s.db.Exec(`
 		UPDATE databases SET
 			alias = ?, kind = ?, host = ?, port = ?, db_name = ?, default_schema = ?, allowed_schemas_json = ?, username = ?,
-			secret_enc = CASE WHEN ? != '' THEN ? ELSE secret_enc END,
+			secret_enc = CASE WHEN ? = 1 THEN '' WHEN ? != '' THEN ? ELSE secret_enc END,
 			tunnel_host_id = ?, proxy_url = ?, readonly = ?, timeout_ms = ?, max_rows = ?, masked_columns_json = ?, note = ?
 		WHERE id = ?`,
 		d.Alias, d.Kind, d.Host, d.Port, d.DBName, strings.TrimSpace(d.DefaultSchema), string(allowedBytes), d.Username,
-		secEnc, secEnc,
+		clearPwd, secEnc, secEnc,
 		d.TunnelHostID, d.ProxyURL, ro, d.TimeoutMs, d.MaxRows, string(maskedBytes), d.Note, d.ID)
 	d.Password = ""
+	d.ClearPassword = false
 	return d, err
 }
 

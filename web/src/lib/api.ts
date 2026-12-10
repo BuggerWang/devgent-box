@@ -576,6 +576,7 @@ export interface DatabaseConfig {
   allowed_schemas: string[];
   username: string;
   password?: string;
+  clear_password?: boolean;
   has_secret: boolean;
   tunnel_host_id: string;
   proxy_url: string;
@@ -989,10 +990,32 @@ export const api = {
     }>(`/api/databases/${id}/query`, { method: 'POST', body: JSON.stringify({ sql, database, schema }) }),
   dbExplain: (id: string, sql: string, schema = '', database = '') =>
     req<{ plan: string }>(`/api/databases/${id}/explain`, { method: 'POST', body: JSON.stringify({ sql, database, schema }) }),
-  redisScan: (id: string, pattern: string, cursor = 0) =>
-    req<{ cursor: number; keys: { key: string; type: string; ttl_sec: number; size: number; value?: string }[] }>(
-      `/api/databases/${id}/redis/scan?pattern=${encodeURIComponent(pattern)}&cursor=${cursor}`
-    ),
+  redisScan: (id: string, pattern: string, cursor = 0, dbIndex?: number, count = 60) => {
+    const qs = new URLSearchParams({ pattern, cursor: String(cursor), count: String(count) });
+    if (dbIndex !== undefined) qs.set('db', String(dbIndex));
+    return req<{
+      cursor: number;
+      db_index: number;
+      total_keys: number;
+      keys: { key: string; type: string; ttl_sec: number; size: number; value?: string }[];
+    }>(`/api/databases/${id}/redis/scan?${qs.toString()}`);
+  },
+  redisGetKey: (id: string, key: string, dbIndex?: number) => {
+    const qs = new URLSearchParams({ key });
+    if (dbIndex !== undefined) qs.set('db', String(dbIndex));
+    return req<{
+      key: string;
+      type: string;
+      ttl_sec: number;
+      size: number;
+      value?: string;
+      items?: string[];
+      fields?: { field: string; value: string }[];
+      zset_items?: { member: string; score: number }[];
+      masked?: boolean;
+      truncated?: boolean;
+    }>(`/api/databases/${id}/redis/key?${qs.toString()}`);
+  },
   updateDatabaseNote: (id: string, note: string, masked_columns?: string[]) =>
     req(`/api/databases/${id}/note`, { method: 'PATCH', body: JSON.stringify({ note, masked_columns }) }),
   deleteDatabase: (id: string) => req(`/api/databases/${id}`, { method: 'DELETE' }),

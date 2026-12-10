@@ -1273,7 +1273,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
             {form.auth_type === 'password' && (
               <FormField label="登录密码" hint={form.id ? '留空不变' : undefined}>
-                <input type="password" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="••••••••" className="field-input font-mono-num" />
+                <input name="dgb-ssh-secret" type="password" autoComplete="new-password" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="••••••••" className="field-input font-mono-num" />
               </FormField>
             )}
 
@@ -1284,7 +1284,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                     <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-mono-num" />
                   </FormField>
                   <FormField label="私钥口令" hint="可选">
-                    <input type="password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} placeholder="Passphrase" className="field-input font-mono-num" />
+                    <input name="dgb-ssh-passphrase" type="password" autoComplete="new-password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} placeholder="Passphrase" className="field-input font-mono-num" />
                   </FormField>
                 </div>
                 <FormField label="内联私钥内容" hint="可选 · 优先于路径">

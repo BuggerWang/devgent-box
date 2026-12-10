@@ -180,6 +180,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/databases/{id}/query", s.handleDatabaseQuery)
 	s.mux.HandleFunc("POST /api/databases/{id}/explain", s.handleDatabaseExplain)
 	s.mux.HandleFunc("GET /api/databases/{id}/redis/scan", s.handleRedisScan)
+	s.mux.HandleFunc("GET /api/databases/{id}/redis/key", s.handleRedisKeyDetail)
 	s.mux.HandleFunc("PATCH /api/databases/{id}/note", s.handleUpdateDatabaseNote)
 	s.mux.HandleFunc("DELETE /api/databases/{id}", s.handleDeleteDatabase)
 
@@ -789,14 +790,51 @@ func (s *Server) handleRedisScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "redis instance not found")
 		return
 	}
+	if dbParam := strings.TrimSpace(r.URL.Query().Get("db")); dbParam != "" {
+		if n, err := strconv.Atoi(dbParam); err == nil && n >= 0 && n <= 15 {
+			cp := *cfg
+			cp.DBName = strconv.Itoa(n)
+			cfg = &cp
+		}
+	}
 	pattern := r.URL.Query().Get("pattern")
 	cursor, _ := strconv.ParseUint(r.URL.Query().Get("cursor"), 10, 64)
-	res, err := s.db.RedisScan(r.Context(), cfg, pattern, cursor, 30)
+	count, _ := strconv.ParseInt(r.URL.Query().Get("count"), 10, 64)
+	if count <= 0 || count > 200 {
+		count = 60
+	}
+	res, err := s.db.RedisScan(r.Context(), cfg, pattern, cursor, count)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleRedisKeyDetail(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.store.GetDatabaseWithSecret(r.PathValue("id"))
+	if err != nil || cfg == nil || cfg.Kind != "redis" {
+		writeErr(w, http.StatusNotFound, "redis instance not found")
+		return
+	}
+	if dbParam := strings.TrimSpace(r.URL.Query().Get("db")); dbParam != "" {
+		if n, err := strconv.Atoi(dbParam); err == nil && n >= 0 && n <= 15 {
+			cp := *cfg
+			cp.DBName = strconv.Itoa(n)
+			cfg = &cp
+		}
+	}
+	key := r.URL.Query().Get("key")
+	if key == "" {
+		writeErr(w, http.StatusBadRequest, "key is required")
+		return
+	}
+	detail, err := s.db.RedisGetKey(r.Context(), cfg, key)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) handleUpdateDatabaseNote(w http.ResponseWriter, r *http.Request) {

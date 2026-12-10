@@ -848,7 +848,9 @@ export function SearchPage() {
                   className={form.auth_type === 'basic' ? '' : 'sm:col-span-2'}
                 >
                   <input
+                    name="dgb-search-pass"
                     type="password"
+                    autoComplete="new-password"
                     value={form.secret}
                     onChange={(e) => setForm({ ...form, secret: e.target.value })}
                     placeholder="••••••••"

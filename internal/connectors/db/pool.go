@@ -430,11 +430,17 @@ func (h *connPoolHub) getRedis(cfg *store.DatabaseConfig, dialer TunnelDialer) (
 	if cfg.DBName != "" {
 		dbIdx, _ = strconv.Atoi(cfg.DBName)
 	}
+	redisUser := ""
+	if cfg.Password != "" {
+		redisUser = strings.TrimSpace(cfg.Username)
+	}
 	opts := &redis.Options{
 		Addr:            net.JoinHostPort(cfg.Host, strconv.Itoa(port)),
-		Username:        cfg.Username,
+		Username:        redisUser,
 		Password:        cfg.Password,
 		DB:              dbIdx,
+		Protocol:        2,
+		DisableIdentity: true,
 		DialTimeout:     8 * time.Second,
 		ReadTimeout:     6 * time.Second,
 		WriteTimeout:    6 * time.Second,

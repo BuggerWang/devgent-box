@@ -142,14 +142,15 @@ type DBMetricsResponse struct {
 }
 
 type RedisMetricPoint struct {
-	Timestamp     string  `json:"ts"`
-	UsedMemoryMB  float64 `json:"used_memory_mb"`
-	HitRatio      float64 `json:"hit_ratio"`
-	OpsPerSec     int64   `json:"ops_per_sec"`
-	Connected     int64   `json:"connected_clients"`
-	TotalKeys     int64   `json:"total_keys"`
-	EvictedKeys   int64   `json:"evicted_keys"`
-	UptimeSeconds int64   `json:"uptime_seconds"`
+	Timestamp     string           `json:"ts"`
+	UsedMemoryMB  float64          `json:"used_memory_mb"`
+	HitRatio      float64          `json:"hit_ratio"`
+	OpsPerSec     int64            `json:"ops_per_sec"`
+	Connected     int64            `json:"connected_clients"`
+	TotalKeys     int64            `json:"total_keys"`
+	EvictedKeys   int64            `json:"evicted_keys"`
+	UptimeSeconds int64            `json:"uptime_seconds"`
+	DBKeyCounts   map[string]int64 `json:"db_key_counts,omitempty"`
 }
 
 type RedisMetricsResponse struct {
@@ -166,8 +167,33 @@ type RedisKeyEntry struct {
 }
 
 type RedisScanResult struct {
-	Cursor uint64          `json:"cursor"`
-	Keys   []RedisKeyEntry `json:"keys"`
+	Cursor    uint64          `json:"cursor"`
+	DBIndex   int             `json:"db_index"`
+	TotalKeys int64           `json:"total_keys"`
+	Keys      []RedisKeyEntry `json:"keys"`
+}
+
+type RedisHashField struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+type RedisZSetItem struct {
+	Member string  `json:"member"`
+	Score  float64 `json:"score"`
+}
+
+type RedisKeyDetail struct {
+	Key       string           `json:"key"`
+	Type      string           `json:"type"`
+	TTLSec    int64            `json:"ttl_sec"`
+	Size      int64            `json:"size"`
+	Value     string           `json:"value,omitempty"`
+	Items     []string         `json:"items,omitempty"`
+	Fields    []RedisHashField `json:"fields,omitempty"`
+	ZSetItems []RedisZSetItem  `json:"zset_items,omitempty"`
+	Masked    bool             `json:"masked,omitempty"`
+	Truncated bool             `json:"truncated,omitempty"`
 }
 
 // SQLDriver is the strategy interface implemented by PostgreSQL, MySQL, and SQLite.
@@ -893,6 +919,16 @@ func (m *Manager) RedisScan(ctx context.Context, cfg *store.DatabaseConfig, patt
 	}
 	defer releaseSlot()
 	return scanRedisKeys(ctx, m.pools, eff, m.dialer, pattern, cursor, count)
+}
+
+func (m *Manager) RedisGetKey(ctx context.Context, cfg *store.DatabaseConfig, key string) (RedisKeyDetail, error) {
+	eff := m.effectiveConfig(cfg)
+	releaseSlot, err := m.pools.acquireSlot(ctx, eff.ID)
+	if err != nil {
+		return RedisKeyDetail{}, err
+	}
+	defer releaseSlot()
+	return getRedisKeyDetail(ctx, m.pools, eff, m.dialer, key)
 }
 
 func applyColumnMask(res *QueryResult, maskedCols []string) {

@@ -30,11 +30,15 @@ func pingRedis(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseConfi
 func collectRedisMetrics(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseConfig, dialer TunnelDialer) (RedisMetricPoint, error) {
 	rdb, release := pools.getRedis(cfg, dialer)
 	defer release()
-	raw, err := rdb.Info(ctx, "server", "clients", "memory", "stats", "keyspace").Result()
+	// Plain `INFO` (no multi-section args) works across all Redis 4/5/6/7/8 versions
+	raw, err := rdb.Info(ctx).Result()
 	if err != nil {
 		return RedisMetricPoint{}, err
 	}
-	pt := RedisMetricPoint{Timestamp: time.Now().Format("15:04:05")}
+	pt := RedisMetricPoint{
+		Timestamp:   time.Now().Format("15:04:05"),
+		DBKeyCounts: make(map[string]int64),
+	}
 	var hits, misses float64
 	for _, ln := range strings.Split(raw, "\n") {
 		ln = strings.TrimSpace(ln)
@@ -62,10 +66,14 @@ func collectRedisMetrics(ctx context.Context, pools *connPoolHub, cfg *store.Dat
 		case k == "uptime_in_seconds":
 			pt.UptimeSeconds, _ = strconv.ParseInt(v, 10, 64)
 		case strings.HasPrefix(k, "db"):
+			dbNum := strings.TrimPrefix(k, "db")
 			for _, part := range strings.Split(v, ",") {
 				if strings.HasPrefix(part, "keys=") {
 					n, _ := strconv.ParseInt(strings.TrimPrefix(part, "keys="), 10, 64)
 					pt.TotalKeys += n
+					if dbNum != "" {
+						pt.DBKeyCounts[dbNum] = n
+					}
 				}
 			}
 		}
@@ -78,23 +86,51 @@ func collectRedisMetrics(ctx context.Context, pools *connPoolHub, cfg *store.Dat
 	return pt, nil
 }
 
-// scanRedisKeys performs safe cursor-based SCAN + 2-phase Pipeline (avoiding N+1 RTTs) without ever issuing KEYS *.
+// scanRedisKeys performs bounded-loop cursor-based SCAN + 2-phase Pipeline (avoiding N+1 RTTs and empty pages)
+// without ever issuing KEYS *. Loops up to 25 SCAN iterations (COUNT 200) until target count is met or cursor == 0.
 func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseConfig, dialer TunnelDialer, pattern string, cursor uint64, count int64) (RedisScanResult, error) {
-	if pattern == "" {
+	if strings.TrimSpace(pattern) == "" {
 		pattern = "*"
 	}
-	if count <= 0 || count > 100 {
-		count = 30
+	if count <= 0 || count > 200 {
+		count = 60
+	}
+	dbIdx := 0
+	if cfg.DBName != "" {
+		dbIdx, _ = strconv.Atoi(cfg.DBName)
 	}
 	rdb, release := pools.getRedis(cfg, dialer)
 	defer release()
 
-	keys, nextCursor, err := rdb.Scan(ctx, cursor, pattern, count).Result()
-	if err != nil {
-		return RedisScanResult{}, err
+	totalKeys, _ := rdb.DBSize(ctx).Result()
+
+	seen := make(map[string]struct{}, count)
+	keys := make([]string, 0, count)
+	cur := cursor
+	deadline := time.Now().Add(2500 * time.Millisecond)
+	const maxRounds = 25
+
+	for round := 0; round < maxRounds; round++ {
+		batch, nextCursor, err := rdb.Scan(ctx, cur, pattern, 200).Result()
+		if err != nil {
+			return RedisScanResult{}, err
+		}
+		for _, k := range batch {
+			if _, dup := seen[k]; dup {
+				continue
+			}
+			seen[k] = struct{}{}
+			keys = append(keys, k)
+		}
+		cur = nextCursor
+		if cur == 0 || int64(len(keys)) >= count || time.Now().After(deadline) {
+			break
+		}
 	}
+	nextCursor := cur
+
 	if len(keys) == 0 {
-		return RedisScanResult{Cursor: nextCursor, Keys: []RedisKeyEntry{}}, nil
+		return RedisScanResult{Cursor: nextCursor, DBIndex: dbIdx, TotalKeys: totalKeys, Keys: []RedisKeyEntry{}}, nil
 	}
 
 	// Phase 1: Batch TYPE + TTL in 1 RTT
@@ -181,7 +217,148 @@ func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseC
 		}
 		entries = append(entries, entry)
 	}
-	return RedisScanResult{Cursor: nextCursor, Keys: entries}, nil
+	return RedisScanResult{Cursor: nextCursor, DBIndex: dbIdx, TotalKeys: totalKeys, Keys: entries}, nil
+}
+
+// getRedisKeyDetail fetches structured read-only details for a single Redis key
+// with safe item/byte caps and zero-plaintext secret masking.
+func getRedisKeyDetail(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseConfig, dialer TunnelDialer, key string) (RedisKeyDetail, error) {
+	if key == "" {
+		return RedisKeyDetail{}, fmt.Errorf("redis key is empty")
+	}
+	rdb, release := pools.getRedis(cfg, dialer)
+	defer release()
+
+	tp, err := rdb.Type(ctx, key).Result()
+	if err != nil {
+		return RedisKeyDetail{}, err
+	}
+	if tp == "none" {
+		return RedisKeyDetail{}, fmt.Errorf("key %q does not exist or has expired", key)
+	}
+	ttl, _ := rdb.TTL(ctx, key).Result()
+	ttlSec := int64(ttl.Seconds())
+	if ttl < 0 {
+		ttlSec = -1
+	}
+
+	detail := RedisKeyDetail{
+		Key:    key,
+		Type:   strings.ToUpper(tp),
+		TTLSec: ttlSec,
+	}
+	if isMaskedKey(key, cfg.MaskedColumns) {
+		detail.Masked = true
+		detail.Value = "•••• (masked by policy)"
+		return detail, nil
+	}
+
+	const maxStringBytes = 64 * 1024
+	const maxCollectionItems = 200
+
+	switch tp {
+	case "string":
+		val, err := rdb.Get(ctx, key).Result()
+		if err != nil {
+			return RedisKeyDetail{}, err
+		}
+		detail.Size = int64(len(val))
+		if len(val) > maxStringBytes {
+			val = val[:maxStringBytes]
+			detail.Truncated = true
+		}
+		val, _ = policy.RedactSecrets(val)
+		detail.Value = val
+	case "hash":
+		total, _ := rdb.HLen(ctx, key).Result()
+		detail.Size = total
+		var cur uint64
+		fields := make([]RedisHashField, 0, min(total, maxCollectionItems))
+		for round := 0; round < 10; round++ {
+			kv, next, err := rdb.HScan(ctx, key, cur, "*", 100).Result()
+			if err != nil {
+				return RedisKeyDetail{}, err
+			}
+			for i := 0; i+1 < len(kv); i += 2 {
+				v, _ := policy.RedactSecrets(kv[i+1])
+				if len(v) > 4000 {
+					v = v[:4000] + "..."
+				}
+				fields = append(fields, RedisHashField{Field: kv[i], Value: v})
+				if len(fields) >= maxCollectionItems {
+					break
+				}
+			}
+			cur = next
+			if cur == 0 || len(fields) >= maxCollectionItems {
+				break
+			}
+		}
+		detail.Fields = fields
+		detail.Truncated = total > int64(len(fields))
+	case "list":
+		total, _ := rdb.LLen(ctx, key).Result()
+		detail.Size = total
+		raw, err := rdb.LRange(ctx, key, 0, maxCollectionItems-1).Result()
+		if err != nil {
+			return RedisKeyDetail{}, err
+		}
+		items := make([]string, len(raw))
+		for i, v := range raw {
+			v, _ = policy.RedactSecrets(v)
+			if len(v) > 4000 {
+				v = v[:4000] + "..."
+			}
+			items[i] = v
+		}
+		detail.Items = items
+		detail.Truncated = total > int64(len(items))
+	case "set":
+		total, _ := rdb.SCard(ctx, key).Result()
+		detail.Size = total
+		var cur uint64
+		items := make([]string, 0, min(total, maxCollectionItems))
+		for round := 0; round < 10; round++ {
+			batch, next, err := rdb.SScan(ctx, key, cur, "*", 100).Result()
+			if err != nil {
+				return RedisKeyDetail{}, err
+			}
+			for _, v := range batch {
+				v, _ = policy.RedactSecrets(v)
+				if len(v) > 4000 {
+					v = v[:4000] + "..."
+				}
+				items = append(items, v)
+				if len(items) >= maxCollectionItems {
+					break
+				}
+			}
+			cur = next
+			if cur == 0 || len(items) >= maxCollectionItems {
+				break
+			}
+		}
+		detail.Items = items
+		detail.Truncated = total > int64(len(items))
+	case "zset":
+		total, _ := rdb.ZCard(ctx, key).Result()
+		detail.Size = total
+		zs, err := rdb.ZRangeWithScores(ctx, key, 0, maxCollectionItems-1).Result()
+		if err != nil {
+			return RedisKeyDetail{}, err
+		}
+		zitems := make([]RedisZSetItem, len(zs))
+		for i, z := range zs {
+			m := fmt.Sprint(z.Member)
+			m, _ = policy.RedactSecrets(m)
+			zitems[i] = RedisZSetItem{Member: m, Score: z.Score}
+		}
+		detail.ZSetItems = zitems
+		detail.Truncated = total > int64(len(zitems))
+	default:
+		detail.Value = fmt.Sprintf("(%s type preview not supported)", tp)
+	}
+	return detail, nil
 }
 
 func isMaskedKey(key string, masks []string) bool {
