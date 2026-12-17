@@ -464,15 +464,44 @@ func (s *Store) DeleteCustomAgentClient(id string) error {
 // --- Optional AI Endpoint Settings (Vault-encrypted API Key) ---
 
 type AISettings struct {
-	BaseURL   string `json:"base_url"`
-	Model     string `json:"model"`
-	APIKey    string `json:"api_key,omitempty"`
-	HasAPIKey bool   `json:"has_api_key"`
+	BaseURL   string   `json:"base_url"`
+	Model     string   `json:"model"`
+	Models    []string `json:"models,omitempty"`
+	APIKey    string   `json:"api_key,omitempty"`
+	HasAPIKey bool     `json:"has_api_key"`
+}
+
+// NormalizeAIBaseURL trims whitespace, trailing slashes, and accidental /chat/completions or /models suffixes.
+func NormalizeAIBaseURL(raw string) string {
+	u := strings.TrimRight(strings.TrimSpace(raw), "/")
+	for _, suffix := range []string{"/chat/completions", "/models"} {
+		if strings.HasSuffix(strings.ToLower(u), suffix) {
+			u = strings.TrimRight(u[:len(u)-len(suffix)], "/")
+		}
+	}
+	return u
+}
+
+func sanitizeModelList(list []string) []string {
+	seen := make(map[string]struct{}, len(list))
+	out := make([]string, 0, len(list))
+	for _, raw := range list {
+		m := strings.TrimSpace(raw)
+		if m == "" {
+			continue
+		}
+		if _, ok := seen[m]; ok {
+			continue
+		}
+		seen[m] = struct{}{}
+		out = append(out, m)
+	}
+	return out
 }
 
 func (s *Store) GetAISettings(includeSecret bool) AISettings {
 	var out AISettings
-	rows, err := s.db.Query(`SELECT key, value_enc, is_secret FROM app_settings WHERE key IN ('ai_base_url', 'ai_model', 'ai_api_key')`)
+	rows, err := s.db.Query(`SELECT key, value_enc, is_secret FROM app_settings WHERE key IN ('ai_base_url', 'ai_model', 'ai_models', 'ai_api_key')`)
 	if err != nil {
 		return out
 	}
@@ -497,12 +526,37 @@ func (s *Store) GetAISettings(includeSecret bool) AISettings {
 			out.BaseURL = val
 		case "ai_model":
 			out.Model = val
+		case "ai_models":
+			if strings.TrimSpace(val) != "" {
+				var parsed []string
+				if err := json.Unmarshal([]byte(val), &parsed); err == nil {
+					out.Models = sanitizeModelList(parsed)
+				}
+			}
 		}
 	}
 	return out
 }
 
+func (s *Store) SaveAIModels(models []string) error {
+	clean := sanitizeModelList(models)
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`
+		INSERT INTO app_settings (key, value_enc, is_secret, updated_at)
+		VALUES ('ai_models', ?, 0, ?)
+		ON CONFLICT(key) DO UPDATE SET value_enc = excluded.value_enc, is_secret = 0, updated_at = excluded.updated_at
+	`, string(raw), nowISO())
+	return err
+}
+
 func (s *Store) SaveAISettings(in AISettings) error {
+	prev := s.GetAISettings(false)
+	cleanBase := NormalizeAIBaseURL(in.BaseURL)
+	cleanModel := strings.TrimSpace(in.Model)
+
 	now := nowISO()
 	saveKV := func(k, v string, secret bool) error {
 		secFlag := 0
@@ -524,11 +578,21 @@ func (s *Store) SaveAISettings(in AISettings) error {
 		`, k, storeVal, secFlag, now)
 		return err
 	}
-	if err := saveKV("ai_base_url", strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"), false); err != nil {
+	if err := saveKV("ai_base_url", cleanBase, false); err != nil {
 		return err
 	}
-	if err := saveKV("ai_model", strings.TrimSpace(in.Model), false); err != nil {
+	if err := saveKV("ai_model", cleanModel, false); err != nil {
 		return err
+	}
+	if in.Models != nil {
+		if err := s.SaveAIModels(in.Models); err != nil {
+			return err
+		}
+	} else if prev.BaseURL != "" && !strings.EqualFold(prev.BaseURL, cleanBase) {
+		// Clear stale cached models when switching to a different endpoint without fetching first
+		if err := s.SaveAIModels(nil); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(in.APIKey) != "" {
 		if err := saveKV("ai_api_key", strings.TrimSpace(in.APIKey), true); err != nil {
