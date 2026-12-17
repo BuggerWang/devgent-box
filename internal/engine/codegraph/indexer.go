@@ -2,6 +2,8 @@ package codegraph
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -10,6 +12,11 @@ import (
 	"strings"
 	"time"
 )
+
+func hashFileBytes(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:16])
+}
 
 func (e *Engine) IndexWorkspace(ctx context.Context, workspaceID, repoPath string, force bool) (Overview, error) {
 	if err := e.lockIndex(ctx); err != nil {
@@ -39,31 +46,35 @@ func (e *Engine) indexWorkspace(ctx context.Context, workspaceID, repoPath strin
 	if err != nil {
 		return Overview{}, err
 	}
-	// Checkouts can preserve timestamps even when the file contents change.
-	if previousStatus.CheckedAt == "" || previousStatus.Revision != rev {
+	if previousStatus.CheckedAt == "" {
 		force = true
 	}
+	// When Git revision changed (commit or branch checkout) and force is false,
+	// verify content_hash instead of wiping all 5,000 files so unchanged files skip Tree-sitter + FTS5.
+	revChanged := previousStatus.CheckedAt != "" && previousStatus.Revision != rev
 	status := IndexStatus{Revision: rev, Skipped: map[string]int{}}
-	// 1. Load existing file mtime/size map for fast incremental skip
+	// 1. Load existing file mtime/size/content_hash map for fast incremental skip
 	type meta struct {
 		size  int64
 		mtime int64
+		hash  string
 	}
 	existing := map[string]meta{}
 	if !force {
-		rows, err := e.db.QueryContext(ctx, `SELECT path, size_bytes, mtime_ns FROM cg_files WHERE workspace_id = ?`, workspaceID)
+		rows, err := e.db.QueryContext(ctx, `SELECT path, size_bytes, mtime_ns, content_hash FROM cg_files WHERE workspace_id = ?`, workspaceID)
 		if err != nil {
 			return Overview{}, err
 		}
 		for rows.Next() {
 			var path string
 			var previous meta
-			if err := rows.Scan(&path, &previous.size, &previous.mtime); err != nil {
+			if err := rows.Scan(&path, &previous.size, &previous.mtime, &previous.hash); err != nil {
 				rows.Close()
 				return Overview{}, err
 			}
 			existing[path] = previous
 		}
+		rows.Close()
 		if err := rows.Err(); err != nil {
 			return Overview{}, err
 		}
@@ -124,7 +135,8 @@ func (e *Engine) indexWorkspace(ctx context.Context, workspaceID, repoPath strin
 		seenPaths[rel] = true
 		fileCount++
 
-		if prev, ok := existing[rel]; ok && prev.size == info.Size() && prev.mtime == info.ModTime().UnixNano() {
+		prev, hadPrev := existing[rel]
+		if !revChanged && hadPrev && prev.size == info.Size() && prev.mtime == info.ModTime().UnixNano() {
 			return nil
 		}
 		raw, readErr := os.ReadFile(full)
@@ -137,7 +149,13 @@ func (e *Engine) indexWorkspace(ctx context.Context, workspaceID, repoPath strin
 			status.Skipped["binary"]++
 			return nil
 		}
+		contentHash := hashFileBytes(raw)
+		if hadPrev && prev.hash != "" && prev.hash == contentHash {
+			// Content bytes are identical across commit/checkout or touch — skip expensive Tree-sitter & FTS5!
+			return nil
+		}
 		parsed := e.parseSource(rel, raw, info.Size(), info.ModTime().UnixNano())
+		parsed.ContentHash = contentHash
 		toUpsert = append(toUpsert, parsed)
 		return nil
 	})
@@ -190,13 +208,14 @@ func (e *Engine) indexWorkspace(ctx context.Context, workspaceID, repoPath strin
 
 		if len(toUpsert) > 0 {
 			upsertFileStmt, err := tx.PrepareContext(ctx, `
-				INSERT INTO cg_files(workspace_id, path, module, language, size_bytes, mtime_ns, lines, symbols_json, imports_json, calls_json, indexed_at)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?)
+				INSERT INTO cg_files(workspace_id, path, module, language, size_bytes, mtime_ns, content_hash, lines, symbols_json, imports_json, calls_json, indexed_at)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 				ON CONFLICT(workspace_id, path) DO UPDATE SET
 					module = excluded.module,
 					language = excluded.language,
 					size_bytes = excluded.size_bytes,
 					mtime_ns = excluded.mtime_ns,
+					content_hash = excluded.content_hash,
 					lines = excluded.lines,
 					symbols_json = excluded.symbols_json,
 					imports_json = excluded.imports_json,
@@ -218,7 +237,7 @@ func (e *Engine) indexWorkspace(ctx context.Context, workspaceID, repoPath strin
 				symB, _ := json.Marshal(pf.Symbols)
 				impB, _ := json.Marshal(pf.Imports)
 				callB, _ := json.Marshal(pf.Calls)
-				if _, err := upsertFileStmt.ExecContext(ctx, workspaceID, pf.Path, pf.Module, pf.Language, pf.SizeBytes, pf.MTimeNS, pf.Lines, string(symB), string(impB), string(callB), nowStr); err != nil {
+				if _, err := upsertFileStmt.ExecContext(ctx, workspaceID, pf.Path, pf.Module, pf.Language, pf.SizeBytes, pf.MTimeNS, pf.ContentHash, pf.Lines, string(symB), string(impB), string(callB), nowStr); err != nil {
 					return Overview{}, err
 				}
 
