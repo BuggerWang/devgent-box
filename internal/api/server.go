@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BuggerWang/devgent-box/internal/agentlink"
+	"github.com/BuggerWang/devgent-box/internal/config"
 	dbconn "github.com/BuggerWang/devgent-box/internal/connectors/db"
 	extconn "github.com/BuggerWang/devgent-box/internal/connectors/ext"
 	searchconn "github.com/BuggerWang/devgent-box/internal/connectors/search"
@@ -238,7 +239,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":     "ok",
 		"vault_mode": s.vault.Mode(),
-		"version":    "0.1.0",
+		"version":    config.Version,
 	})
 }
 
@@ -803,7 +804,7 @@ func (s *Server) handleRedisScan(w http.ResponseWriter, r *http.Request) {
 	if count <= 0 || count > 200 {
 		count = 60
 	}
-	res, err := s.db.RedisScan(r.Context(), cfg, pattern, cursor, count)
+	res, err := s.db.RedisScanWithPreview(r.Context(), cfg, pattern, cursor, count, r.URL.Query().Get("preview") != "false")
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return

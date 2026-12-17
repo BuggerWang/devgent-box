@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	dbconn "github.com/BuggerWang/devgent-box/internal/connectors/db"
 	"github.com/BuggerWang/devgent-box/internal/engine/codegraph"
@@ -54,7 +55,7 @@ func TestPayloadFoldingAndResultSlice(t *testing.T) {
 	}
 	raw := []byte(sb.String())
 
-	finalText, folded, chunkID, saved := srv.maybeFoldPayload("docker_logs", "app-api", raw)
+	finalText, folded, chunkID, saved := srv.maybeFoldPayload(playgroundToken(ws.ID), "docker_logs", "app-api", raw)
 	if chunkID == "" || folded == nil || saved <= 0 {
 		t.Fatalf("expected folding to trigger: chunkID=%q saved=%d", chunkID, saved)
 	}
@@ -651,7 +652,7 @@ func TestCompactJSONTabularAndObjectFolding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	finalText, foldedObj, chunkID, savedTok := srv.maybeFoldPayload("db_query", "njt", tableCompact)
+	finalText, foldedObj, chunkID, savedTok := srv.maybeFoldPayload(playgroundToken(ws.ID), "db_query", "njt", tableCompact)
 	if chunkID == "" || savedTok <= 0 {
 		t.Fatalf("expected tabular payload (%d bytes) to fold, got chunkID=%q saved=%d", len(tableCompact), chunkID, savedTok)
 	}
@@ -692,7 +693,7 @@ func TestCompactJSONTabularAndObjectFolding(t *testing.T) {
 		})
 	}
 	objCompact, _ := json.Marshal(map[string]any{"top_hubs": hubs})
-	_, objEnvAny, objChunkID, _ := srv.maybeFoldPayload("code_graph", "maxkb", objCompact)
+	_, objEnvAny, objChunkID, _ := srv.maybeFoldPayload(playgroundToken(ws.ID), "code_graph", "maxkb", objCompact)
 	if objChunkID == "" {
 		t.Fatalf("expected compact JSON object (%d bytes) to fold", len(objCompact))
 	}
@@ -878,5 +879,126 @@ func TestSSHOpsFileToolsAndWriteToggle(t *testing.T) {
 	})
 	if badDownload.OK || !strings.Contains(badDownload.Error, "zero-plaintext") {
 		t.Fatalf("expected sensitive remote download blocked, got ok=%v err=%q", badDownload.OK, badDownload.Error)
+	}
+}
+
+func TestSliceRequiresOriginalAuthorization(t *testing.T) {
+	srv, _, ws := openPhase2TestServer(t)
+	token := playgroundToken(ws.ID)
+	token.ID = "client-a"
+	_, _, id, _ := srv.maybeFoldPayload(token, "db_query", "demo", []byte(strings.Repeat("row\n", 3000)))
+	read := func(want bool) {
+		t.Helper()
+		_, err := srv.tools["result_slice"].Handle(context.Background(), ToolCallContext{
+			Token: token, Args: map[string]any{"chunk_id": id},
+		})
+		if (err == nil) != want {
+			t.Fatalf("want access %v, got %v", want, err)
+		}
+	}
+	read(true)
+	token.Revoked = true
+	read(false)
+	token.Revoked = false
+	token.ID = "client-b"
+	read(false)
+	token.ID = "client-a"
+	token.WorkspaceID = "other"
+	read(false)
+	token.WorkspaceID = ws.ID
+	token.Scopes.DBAliases[0] = "other"
+	read(false)
+	token.Scopes.DBAliases[0] = "*"
+	read(true)
+	srv.chunks.items[id].CreatedAt = time.Now().Add(-payloadChunkTTL)
+	read(false)
+}
+
+func TestCodeGraphIntelligenceMCPTools(t *testing.T) {
+	srv, st, ws := openPhase2TestServer(t)
+	cg, err := codegraph.NewEngine(st.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetCodeGraphEngine(cg)
+	ctx := context.Background()
+
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(ws.Path, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/app\n\ngo 1.24\n")
+	write("internal/repo/users.go", "package repo\nfunc FindUserByEmail(email string) string {\n\t_ = \"SELECT id FROM users WHERE email = ?\"\n\treturn email\n}\n")
+	write("internal/api/login.go", "package api\nimport \"example.com/app/internal/repo\"\nfunc HandleLogin(email string) string {\n\treturn repo.FindUserByEmail(email)\n}\n")
+
+	// Verify compact mode exposes code_context_pack
+	if _, err := st.SaveMCPExposureSettings(store.MCPExposureSettings{Mode: "compact"}); err != nil {
+		t.Fatal(err)
+	}
+	visible := srv.listVisibleToolsFor(policy.Scopes{RepoRead: true}, "")
+	foundPack := false
+	for _, item := range visible {
+		if item["name"] == "code_context_pack" {
+			foundPack = true
+			break
+		}
+	}
+	if !foundPack {
+		t.Fatalf("expected compact exposure to include code_context_pack")
+	}
+
+	// Save a lightweight constraint via code_graph
+	saveRes := srv.InvokePlayground(ctx, ws.ID, "code_graph", map[string]any{
+		"action":      "save_constraint",
+		"target":      "internal/repo/users.go",
+		"target_type": "file",
+		"summary":     "用户仓储层",
+		"constraints": "禁止返回密码哈希字段",
+	})
+	if !saveRes.OK {
+		t.Fatalf("save_constraint failed: %s", saveRes.Error)
+	}
+
+	// Trace path via code_graph
+	traceRes := srv.InvokePlayground(ctx, ws.ID, "code_graph", map[string]any{
+		"action": "trace_path",
+		"source": "HandleLogin",
+		"target": "FindUserByEmail",
+	})
+	if !traceRes.OK || !strings.Contains(traceRes.PrivacySummary, "forward") {
+		t.Fatalf("trace_path failed: ok=%v summary=%q err=%q", traceRes.OK, traceRes.PrivacySummary, traceRes.Error)
+	}
+
+	// Impact analysis via code_graph
+	impRes := srv.InvokePlayground(ctx, ws.ID, "code_graph", map[string]any{
+		"action": "impact",
+		"path":   "internal/repo/users.go",
+	})
+	if !impRes.OK || !strings.Contains(impRes.PrivacySummary, "risk=") {
+		t.Fatalf("impact failed: ok=%v summary=%q err=%q", impRes.OK, impRes.PrivacySummary, impRes.Error)
+	}
+
+	// Table impact via code_graph
+	tblRes := srv.InvokePlayground(ctx, ws.ID, "code_graph", map[string]any{
+		"action": "table_impact",
+		"table":  "users",
+	})
+	if !tblRes.OK || !strings.Contains(tblRes.PrivacySummary, "code refs") {
+		t.Fatalf("table_impact failed: ok=%v summary=%q err=%q", tblRes.OK, tblRes.PrivacySummary, tblRes.Error)
+	}
+
+	// Code context pack (lightweight default)
+	packRes := srv.InvokePlayground(ctx, ws.ID, "code_context_pack", map[string]any{
+		"query":        "FindUserByEmail login",
+		"token_budget": 4000,
+	})
+	if !packRes.OK || !strings.Contains(packRes.PrivacySummary, "lightweight") {
+		t.Fatalf("code_context_pack failed: ok=%v summary=%q err=%q", packRes.OK, packRes.PrivacySummary, packRes.Error)
 	}
 }

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/BuggerWang/devgent-box/internal/engine/scm"
 	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/google/uuid"
 )
 
 const (
@@ -19,11 +19,27 @@ const (
 	payloadPreviewMaxBytes    = 1200     // Lean preview head (~300 tokens)
 	payloadMaxCachedChunks    = 64       // Bounded in-memory slot cap
 	payloadChunkTTL           = 30 * time.Minute
-	maxSliceBytes             = 7500     // Hard byte budget per result_slice response
-	maxSingleLineBytes        = 1500     // Per-line safety cap so one huge line can never blow budget
+	maxSliceBytes             = 7500 // Hard byte budget per result_slice response
+	maxSingleLineBytes        = 1500 // Per-line safety cap so one huge line can never blow budget
 )
 
+// A change to any scope invalidates earlier results, including aggregate
+// responses containing multiple aliases. Never cache the bearer secret.
+type chunkOwner struct {
+	tokenID, workspaceID, scopes string
+	legacySearch                 bool
+}
+
+func ownerOf(token *store.TokenRecord) chunkOwner {
+	if token == nil || token.Revoked {
+		return chunkOwner{}
+	}
+	scopes, _ := json.Marshal(token.Scopes)
+	return chunkOwner{token.ID, token.WorkspaceID, string(scopes), token.Scopes.SearchAliases == nil}
+}
+
 type cachedChunk struct {
+	owner      chunkOwner
 	ID         string
 	Tool       string
 	Target     string
@@ -104,9 +120,10 @@ func normalizeLinesForChunk(fullText string) []string {
 	return strings.Split(fullText, "\n")
 }
 
-func (p *payloadStore) Put(tool, target, fullText string) *cachedChunk {
-	id := "chk_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+func (p *payloadStore) Put(owner chunkOwner, tool, target, fullText string) *cachedChunk {
+	id := "chk_" + uuid.NewString()
 	c := &cachedChunk{
+		owner:      owner,
 		ID:         id,
 		Tool:       tool,
 		Target:     target,
@@ -138,11 +155,11 @@ func (p *payloadStore) Put(tool, target, fullText string) *cachedChunk {
 	return c
 }
 
-func (p *payloadStore) Get(id string) (*cachedChunk, bool) {
+func (p *payloadStore) Get(owner chunkOwner, id string) (*cachedChunk, bool) {
 	p.mu.RLock()
 	c, ok := p.items[strings.TrimSpace(id)]
 	p.mu.RUnlock()
-	if !ok || time.Since(c.CreatedAt) > payloadChunkTTL {
+	if !ok || owner.tokenID == "" || c.owner != owner || time.Since(c.CreatedAt) > payloadChunkTTL {
 		return nil, false
 	}
 	return c, true
@@ -155,13 +172,11 @@ func (p *payloadStore) evictExpiredLocked() {
 		if c, ok := p.items[id]; ok && now.Sub(c.CreatedAt) <= payloadChunkTTL {
 			kept = append(kept, id)
 		} else {
-			delete(p.items, oldSafe(id))
+			delete(p.items, id)
 		}
 	}
 	p.order = kept
 }
-
-func oldSafe(id string) string { return id }
 
 func buildPreviewHead(full string, maxBytes int) string {
 	if len(full) <= maxBytes {
@@ -191,12 +206,12 @@ func truncateLineSafely(s string, maxBytes int) string {
 
 // maybeFoldPayload transparently folds oversized tool responses (> 8 KB) into a token-lean
 // preview envelope and caches the full text in memory for on-demand result_slice inspection.
-func (s *Server) maybeFoldPayload(toolName, target string, pretty []byte) (finalText string, foldedObj any, chunkID string, savedTokens int) {
+func (s *Server) maybeFoldPayload(token *store.TokenRecord, toolName, target string, pretty []byte) (finalText string, foldedObj any, chunkID string, savedTokens int) {
 	if s.chunks == nil || toolName == "result_slice" || len(pretty) <= payloadFoldThresholdBytes {
 		return string(pretty), nil, "", 0
 	}
 	rawText := string(pretty)
-	chunk := s.chunks.Put(toolName, target, rawText)
+	chunk := s.chunks.Put(ownerOf(token), toolName, target, rawText)
 
 	envelope := map[string]any{
 		"folded":      true,
@@ -277,9 +292,9 @@ func (s *Server) registerPhase2Tools() {
 				return ToolResult{}, errors.New("chunk cache unavailable")
 			}
 			cid := argStr(c.Args, "chunk_id")
-			chunk, ok := s.chunks.Get(cid)
+			chunk, ok := s.chunks.Get(ownerOf(c.Token), cid)
 			if !ok {
-				return ToolResult{Target: cid}, fmt.Errorf("chunk %q not found or expired (TTL 30m)", cid)
+				return ToolResult{Target: cid, Denied: true}, errors.New("chunk unavailable or expired (TTL 30m)")
 			}
 			grep := strings.ToLower(strings.TrimSpace(argStr(c.Args, "grep")))
 			offset := argInt(c.Args, "offset", 0)

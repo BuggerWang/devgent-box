@@ -58,3 +58,6 @@ func (c *Config) EnsureDirs() error {
 	c.MasterKeyDir = c.DataDir
 	return nil
 }
+
+// Version is overridden by the release binary at startup.
+var Version = "0.1.0"

@@ -27,21 +27,21 @@ func (s *Server) registerDomainAggregatorTools() {
 
 	s.register(ToolSpec{
 		Name:        "db",
-		Description: "Unified database & Redis tool (server-side 5s timeout, auto LIMIT). action: schema | switch | describe | query | explain | execute (write, requires DB write toggle) | redis_scan.",
+		Description: "Unified database & Redis tool (PG/MySQL/ClickHouse/MSSQL/Oracle/MongoDB/SQLite/Redis; 5s timeout, auto row cap). action: schema | switch | describe | query | explain | execute (write, requires DB write toggle) | redis_scan.",
 		InputSchema: objSchemaReq(map[string]any{
 			"action":     prop("string", "schema | switch | describe | query | explain | execute | redis_scan"),
 			"cwd":        prop("string", "Optional project directory for default bound DB"),
 			"alias":      prop("string", "Optional database/Redis alias"),
 			"database":   prop("string", "Optional target database name"),
 			"schema":     prop("string", "Optional schema name"),
-			"table":      prop("string", "Table name (for describe)"),
-			"sql":        prop("string", "SQL statement (for query / explain / execute)"),
-			"statements": strArrayProp("Atomic tx SQL list (for execute)"),
+			"table":      prop("string", "Table or MongoDB collection name (for describe)"),
+			"sql":        prop("string", "SQL statement or MongoDB query/write JSON (for query / explain / execute)"),
+			"statements": strArrayProp("Atomic tx SQL list (PG/MySQL/MSSQL/Oracle/SQLite; MySQL requires transactional DML only)."),
 			"search":     prop("string", "Keyword filter (for schema; auto-searches bound default DB tables when cwd is set)"),
 			"pattern":    prop("string", "Key glob pattern (for redis_scan)"),
 		}, "action"),
 		Annotations: writeHints("Database & Redis Gateway", true),
-		Visible: func(sc policy.Scopes) bool { return len(sc.DBAliases) > 0 || len(sc.RedisAliases) > 0 },
+		Visible:     func(sc policy.Scopes) bool { return len(sc.DBAliases) > 0 || len(sc.RedisAliases) > 0 },
 		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
 			switch strings.ToLower(strings.TrimSpace(argStr(c.Args, "action"))) {
 			case "schema", "list", "tables":
@@ -109,7 +109,7 @@ func (s *Server) registerDomainAggregatorTools() {
 			"lines":      prop("integer", "Tail lines"),
 		}, "action"),
 		Annotations: readOnlyHints("Server, Docker & Service Diagnostics"),
-		Visible: func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 || sc.DockerRead },
+		Visible:     func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 || sc.DockerRead },
 		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
 			switch strings.ToLower(strings.TrimSpace(argStr(c.Args, "action"))) {
 			case "hosts":
@@ -224,7 +224,7 @@ func (s *Server) handlePromptsGet(req rpcRequest) (map[string]any, *rpcError) {
 	switch params.Name {
 	case "dev-with-plan":
 		goal := strings.TrimSpace(params.Arguments["goal"])
-		txt := fmt.Sprintf("Working directory: %s\nGoal: %s\n\nFollow Devgent Box workflow:\n1. Call project_context(cwd=%q) to inspect bound defaults, active_plans, and active_handoffs.\n2. Use code_search and code_graph to locate impacted symbols and blast radius.\n3. Follow or save a structured plan via project_plan, checking off each step as you finish.", cwd, goal, cwd)
+		txt := fmt.Sprintf("Working directory: %s\nGoal: %s\n\nFollow Devgent Box workflow:\n1. Call project_context(cwd=%q) to inspect bound defaults, active_plans, and active_handoffs.\n2. Call code_context_pack(cwd=%q, query=%q) and code_graph(cwd=%q, action=\"impact\", path=...) to inspect symbols, blast radius, Git co-changes, tests, and redline constraints.\n3. Follow or save a structured plan via project_plan, checking off each step as you finish.", cwd, goal, cwd, cwd, goal, cwd)
 		return map[string]any{
 			"description": "Spec-driven development using Devgent Box context, CodeGraph, and plans",
 			"messages":    []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": txt}}},
@@ -238,7 +238,7 @@ func (s *Server) handlePromptsGet(req rpcRequest) (map[string]any, *rpcError) {
 		}, nil
 	case "zentao-to-plan":
 		target := strings.TrimSpace(params.Arguments["target"])
-		txt := fmt.Sprintf("1. Call zentao_read_task(target=%q) to fetch the task, acceptance criteria, and linked story.\n2. Call project_context(cwd=%q) and code_search/code_graph to map requirements onto the codebase.\n3. Save a concrete step-by-step plan via project_plan(cwd=%q, action=\"save\", ...) before coding.", target, cwd, cwd)
+		txt := fmt.Sprintf("1. Call zentao_read_task(target=%q) to fetch the task, acceptance criteria, and linked story.\n2. Call project_context(cwd=%q) and code_context_pack(cwd=%q, query=...) / code_graph(action=\"impact\") to map requirements onto the codebase.\n3. Save a concrete step-by-step plan via project_plan(cwd=%q, action=\"save\", ...) before coding.", target, cwd, cwd, cwd)
 		return map[string]any{
 			"description": "Read ZenTao requirement and map to implementation plan",
 			"messages":    []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": txt}}},

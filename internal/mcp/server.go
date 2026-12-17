@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/BuggerWang/devgent-box/internal/config"
 	dbconn "github.com/BuggerWang/devgent-box/internal/connectors/db"
 	extconn "github.com/BuggerWang/devgent-box/internal/connectors/ext"
 	searchconn "github.com/BuggerWang/devgent-box/internal/connectors/search"
@@ -25,6 +25,7 @@ import (
 	"github.com/BuggerWang/devgent-box/internal/store"
 	"github.com/BuggerWang/devgent-box/internal/telemetry"
 	"github.com/BuggerWang/devgent-box/internal/vault"
+	"github.com/google/uuid"
 )
 
 // ToolResult wraps both the structured payload returned to the Agent and a
@@ -320,7 +321,7 @@ func (s *Server) handleInitialize(w http.ResponseWriter, r *http.Request, tok *s
 				"tools":   map[string]any{"listChanged": true},
 				"prompts": map[string]any{"listChanged": false},
 			},
-			"serverInfo":   map[string]any{"name": "devgent-box", "version": "0.1.0"},
+			"serverInfo":   map[string]any{"name": "devgent-box", "version": config.Version},
 			"instructions": s.BuildInitializeInstructions(tok.Scopes, kit),
 		},
 	})
@@ -621,7 +622,7 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request, tok *sto
 
 	// Compact JSON saves ~20-30% runtime tokens over indented JSON with zero information loss.
 	compact, _ := json.Marshal(res.Data)
-	finalText, _, chunkID, savedTok := s.maybeFoldPayload(auditTool, res.Target, compact)
+	finalText, _, chunkID, savedTok := s.maybeFoldPayload(tok, auditTool, res.Target, compact)
 	summary := res.PrivacySummary
 	if chunkID != "" {
 		if summary != "" {
@@ -964,21 +965,29 @@ func (s *Server) resolveSQLTarget(c ToolCallContext, alias, database, schema str
 				resolvedSchema = sel.Schema
 			}
 		}
-	} else if strings.TrimSpace(schema) == "" && cfg.Kind == "postgres" && !strings.EqualFold(effDB, strings.TrimSpace(cfg.DBName)) {
-		// Switching PostgreSQL database without explicit schema defaults to "public" instead of stale bound schema
-		resolvedSchema = "public"
+	} else if strings.TrimSpace(schema) == "" && (cfg.Kind == "postgres" || cfg.Kind == "mssql") && !strings.EqualFold(effDB, strings.TrimSpace(cfg.DBName)) {
+		// Switching PostgreSQL/SQL Server database without explicit schema defaults to public/dbo instead of stale bound schema
+		if cfg.Kind == "mssql" {
+			resolvedSchema = "dbo"
+		} else {
+			resolvedSchema = "public"
+		}
 	}
 
-	// Smart PostgreSQL multi-DB binding fix: if project binding put a PG database name (e.g. "njt") in default_schema
-	// and caller omitted `database`, check L1 cached database catalog and auto-route database="njt", schema="public".
-	if effDB == "" && cfg.Kind == "postgres" && resolvedSchema != "" && !strings.EqualFold(resolvedSchema, "public") && s.store != nil {
+	// Smart PostgreSQL / SQL Server multi-DB binding fix: if project binding put a database name in default_schema
+	// and caller omitted `database`, check L1 cached database catalog and auto-route database + default schema.
+	defaultTwoLevelSchema := "public"
+	if cfg.Kind == "mssql" {
+		defaultTwoLevelSchema = "dbo"
+	}
+	if effDB == "" && (cfg.Kind == "postgres" || cfg.Kind == "mssql") && resolvedSchema != "" && !strings.EqualFold(resolvedSchema, defaultTwoLevelSchema) && s.store != nil {
 		if payload, _, ok := s.store.GetDBMetadataCache(cfg.ID, "databases"); ok && payload != "" {
 			var cachedDBs []string
 			if json.Unmarshal([]byte(payload), &cachedDBs) == nil {
 				for _, dbName := range cachedDBs {
 					if strings.EqualFold(dbName, resolvedSchema) {
 						effDB = dbName
-						resolvedSchema = "public"
+						resolvedSchema = defaultTwoLevelSchema
 						break
 					}
 				}
@@ -998,7 +1007,7 @@ func (s *Server) resolveSQLTarget(c ToolCallContext, alias, database, schema str
 func formatSQLTarget(cfg *store.DatabaseConfig, schema string) string {
 	t := cfg.Alias
 	dbName := dbconn.DefaultDatabaseFor(cfg)
-	if cfg.Kind == "postgres" && dbName != "" {
+	if (cfg.Kind == "postgres" || cfg.Kind == "mssql") && dbName != "" {
 		t += "/" + dbName
 	}
 	if schema != "" && !strings.EqualFold(schema, dbName) {
@@ -1565,8 +1574,8 @@ func (s *Server) registerDefaultTools() {
 				}, nil
 			}
 
-			// PostgreSQL catalog discovery: return L1 cached databases list (filtered locally by search)
-			if cfg.Kind == "postgres" {
+			// PostgreSQL / SQL Server catalog discovery: return L1 cached databases list (filtered locally by search)
+			if cfg.Kind == "postgres" || cfg.Kind == "mssql" {
 				dRes, err := s.db.ListDatabases(ctx, cfg, search, limit, refresh)
 				if err != nil {
 					return ToolResult{Target: cfg.Alias}, err
@@ -1694,13 +1703,13 @@ func (s *Server) registerDefaultTools() {
 
 	s.register(ToolSpec{
 		Name:        "db_query",
-		Description: "Run a read-only SQL query with automatic row limits and column masking.",
+		Description: "Run a read-only query (SQL for PG/MySQL/ClickHouse/MSSQL/Oracle/SQLite, or JSON/collection.find() for MongoDB) with automatic row limits and column masking.",
 		InputSchema: objSchemaReq(map[string]any{
 			"cwd":      prop("string", "Optional project directory for auto-selecting bound database"),
 			"alias":    prop("string", "Optional database alias"),
 			"database": prop("string", "Optional target database name (overrides active/default database for this call)"),
 			"schema":   prop("string", "Optional schema name"),
-			"sql":      prop("string", "Read-only SQL statement (SELECT / WITH / EXPLAIN / SHOW)"),
+			"sql":      prop("string", "Read-only SQL statement (SELECT / WITH / EXPLAIN / SHOW) or MongoDB JSON / collection.find({...})"),
 		}, "sql"),
 		Visible: func(sc policy.Scopes) bool { return len(sc.DBAliases) > 0 },
 		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
@@ -1723,8 +1732,8 @@ func (s *Server) registerDefaultTools() {
 			if sErr != nil {
 				return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked schema: " + sErr.Error()}, sErr
 			}
-			if _, vErr := policy.ValidateReadOnlySQL(rawSQL, cfg.MaxRows); vErr != nil {
-				return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked SQL: " + vErr.Error()}, vErr
+			if _, vErr := policy.ValidateReadOnlySQLForKind(cfg.Kind, rawSQL, cfg.MaxRows); vErr != nil {
+				return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked query: " + vErr.Error()}, vErr
 			}
 			res, err := s.db.QueryReadOnly(ctx, cfg, effSchema, rawSQL)
 			if err != nil {
@@ -1744,14 +1753,14 @@ func (s *Server) registerDefaultTools() {
 
 	s.register(ToolSpec{
 		Name:        "db_execute",
-		Description: "Execute write SQL (single sql or atomic statements[] tx) on a writable DB. Confirm with user first.",
+		Description: "Execute write SQL (or MongoDB write JSON op) on a writable DB. Multi-statement statements[] runs in an ACID transaction where supported (PG/MySQL/MSSQL/Oracle/SQLite). Confirm with user first.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":        prop("string", "Optional project directory"),
 			"alias":      prop("string", "Optional database alias (omit for project default)"),
 			"database":   prop("string", "Optional target database name"),
 			"schema":     prop("string", "Optional schema name"),
-			"sql":        prop("string", "Single write SQL statement (UPDATE/DELETE must include WHERE)"),
-			"statements": strArrayProp("Atomic tx SQL list (all-or-nothing, alternative to sql)"),
+			"sql":        prop("string", "Single write SQL statement (UPDATE/DELETE must include WHERE) or MongoDB write JSON op"),
+			"statements": strArrayProp("Atomic tx SQL list (all-or-nothing, alternative to sql; not supported on ClickHouse/MongoDB)"),
 		}),
 		Annotations: writeHints("Execute Database Write SQL", true),
 		Visible:     func(sc policy.Scopes) bool { return len(sc.DBAliases) > 0 },
@@ -1788,11 +1797,11 @@ func (s *Server) registerDefaultTools() {
 				return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked write SQL: empty"}, err
 			}
 			for i, stSQL := range statements {
-				if _, vErr := policy.ValidateWriteSQL(stSQL); vErr != nil {
+				if _, vErr := policy.ValidateWriteQueryForKind(cfg.Kind, stSQL, len(statements)); vErr != nil {
 					if len(statements) > 1 {
 						vErr = fmt.Errorf("statement #%d blocked: %w", i+1, vErr)
 					}
-					return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked write SQL: " + vErr.Error()}, vErr
+					return ToolResult{Target: target, Denied: true, PrivacySummary: "blocked write query: " + vErr.Error()}, vErr
 				}
 			}
 			res, err := s.db.ExecuteWriteBatch(ctx, cfg, effSchema, statements)
@@ -1813,7 +1822,7 @@ func (s *Server) registerDefaultTools() {
 
 	s.register(ToolSpec{
 		Name:        "db_describe_table",
-		Description: "Get columns, types, keys, and comments for a SQL table.",
+		Description: "Get columns, types, keys, and comments for a SQL table (or sampled fields for a MongoDB collection).",
 		InputSchema: objSchemaReq(map[string]any{
 			"cwd":      prop("string", "Optional project directory"),
 			"alias":    prop("string", "Optional database alias"),
@@ -1846,8 +1855,19 @@ func (s *Server) registerDefaultTools() {
 			if err != nil {
 				return ToolResult{Target: target}, err
 			}
+			resp := map[string]any{"alias": cfg.Alias, "database": dbconn.DefaultDatabaseFor(cfg), "schema": effSchema, "table": table, "columns": cols}
+			// Cross-asset linkage: attach compact code references when cwd matches an indexed workspace
+			if s.codegraph != nil && c.Token != nil && c.Token.Scopes.RepoRead {
+				if ws := s.resolveWorkspace(c); ws != nil {
+					if err := s.codegraph.EnsureIndex(ctx, ws.ID, ws.Path, false); err == nil {
+						if tr, tErr := s.codegraph.FindTableReferences(ctx, ws.ID, table, 6); tErr == nil && (tr.TotalMatches > 0 || len(tr.Constraints) > 0) {
+							resp["code_impact"] = tr
+						}
+					}
+				}
+			}
 			return ToolResult{
-				Data:           map[string]any{"alias": cfg.Alias, "database": dbconn.DefaultDatabaseFor(cfg), "schema": effSchema, "table": table, "columns": cols},
+				Data:           resp,
 				Target:         target,
 				PrivacySummary: fmt.Sprintf("%d columns", len(cols)),
 			}, nil
@@ -1856,7 +1876,7 @@ func (s *Server) registerDefaultTools() {
 
 	s.register(ToolSpec{
 		Name:        "db_explain",
-		Description: "Run read-only EXPLAIN plan for a SQL query.",
+		Description: "Run read-only EXPLAIN plan for a SQL or MongoDB query.",
 		InputSchema: objSchemaReq(map[string]any{
 			"cwd":      prop("string", "Optional project directory"),
 			"alias":    prop("string", "Optional database alias"),

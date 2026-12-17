@@ -355,23 +355,7 @@ func (s *Server) InvokePlayground(ctx context.Context, workspaceID, toolName str
 		wsID = ws.ID
 	}
 
-	// Synthetic local admin token with full read-only playground scopes
-	adminTok := &store.TokenRecord{
-		ID:          "playground-local",
-		Name:        "playground",
-		WorkspaceID: wsID,
-		Scopes: policy.Scopes{
-			RepoRead:      true,
-			DBAliases:     []string{"*"},
-			DBReadOnly:    true,
-			RedisAliases:  []string{"*"},
-			SSHAliases:    []string{"*"},
-			SSHReadOnly:   true,
-			DockerRead:    true,
-			SearchAliases: []string{"*"},
-			EnvSchema:     true,
-		},
-	}
+	adminTok := playgroundToken(wsID)
 
 	start := time.Now()
 	res, err := spec.Handle(ctx, ToolCallContext{
@@ -400,7 +384,7 @@ func (s *Server) InvokePlayground(ctx context.Context, workspaceID, toolName str
 	}
 
 	pretty, _ := json.MarshalIndent(res.Data, "", "  ")
-	finalText, foldedObj, chunkID, savedTok := s.maybeFoldPayload(toolName, res.Target, pretty)
+	finalText, foldedObj, chunkID, savedTok := s.maybeFoldPayload(adminTok, toolName, res.Target, pretty)
 	outData := res.Data
 	summary := res.PrivacySummary
 	if foldedObj != nil {
@@ -424,4 +408,25 @@ func (s *Server) InvokePlayground(ctx context.Context, workspaceID, toolName str
 		PrivacySummary: summary,
 		Data:           outData,
 	}
+}
+
+func playgroundToken(wsID string) *store.TokenRecord {
+	// Synthetic local admin token with full read-only playground scopes
+	return &store.TokenRecord{
+		ID:          "playground-local",
+		Name:        "playground",
+		WorkspaceID: wsID,
+		Scopes: policy.Scopes{
+			RepoRead:      true,
+			DBAliases:     []string{"*"},
+			DBReadOnly:    true,
+			RedisAliases:  []string{"*"},
+			SSHAliases:    []string{"*"},
+			SSHReadOnly:   true,
+			DockerRead:    true,
+			SearchAliases: []string{"*"},
+			EnvSchema:     true,
+		},
+	}
+
 }

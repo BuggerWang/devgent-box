@@ -32,9 +32,13 @@ import (
 	webassets "github.com/BuggerWang/devgent-box/web"
 )
 
-var appVersion = "0.1.0"
+var appVersion string
 
 func main() {
+	if appVersion == "" {
+		appVersion = config.Version
+	}
+	config.Version = appVersion
 	hasConsole := attachParentConsole()
 
 	if len(os.Args) < 2 {

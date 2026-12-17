@@ -98,7 +98,7 @@ func toolDomain(name string) string {
 	switch name {
 	case "project_context", "result_slice", "project_runbooks", "project_handoff", "project_plan", "project_save_analysis":
 		return "core"
-	case "code_search", "code_graph", "repo_history", "repo_diff", "repo_risk_radar":
+	case "code_search", "code_graph", "code_context_pack", "repo_history", "repo_diff", "repo_risk_radar":
 		return "code"
 	case "db_schema", "db_switch", "db_query", "db_describe_table", "db_explain":
 		return "sql"
@@ -317,7 +317,7 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 
 	if mode == "compact" && (kit == "" || kit == "all") {
 		assets := s.detectAssets()
-		compactNames := []string{"project_context", "code_search", "code_graph", "repo", "project_plan", "project_handoff", "result_slice"}
+		compactNames := []string{"project_context", "code_search", "code_graph", "code_context_pack", "repo", "project_plan", "project_handoff", "result_slice"}
 		if assets.HasSQL || assets.HasRedis {
 			compactNames = append(compactNames, "db")
 		}
@@ -444,11 +444,11 @@ func (s *Server) BuildInitializeInstructions(scopes policy.Scopes, kit string) s
 	}
 	b.WriteString(".\nWorkflow:\n")
 	b.WriteString("1. Call project_context(cwd) once per repository to load bound DB/Search/SSH defaults, active_plans, active_handoffs, and runbooks.\n")
-	b.WriteString("2. Use code_search / code_graph before blind grepping; omit alias/schema when passing cwd to auto-route project defaults.\n")
+	b.WriteString("2. Use code_context_pack(cwd, query) or code_search + code_graph(action=\"impact|trace_path|table_impact\") before blind grepping; omit alias/schema when passing cwd to auto-route project defaults.\n")
 	if mode == "router" {
-		b.WriteString("3. Router mode active: call hub_search_tools(query) to discover schemas for DB/Redis/Search/SSH/Docker/Git/Plan/External tools, then invoke via hub_call_tool(tool, arguments).\n")
+		b.WriteString("3. Router mode active: call hub_search_tools(query) to discover schemas for code_context_pack/code_graph/DB/Redis/Search/SSH/Docker/Git/Plan/External tools, then invoke via hub_call_tool(tool, arguments).\n")
 	} else if mode == "compact" {
-		b.WriteString("3. Compact domain mode active: use db(action=...), search(action=...), ops(action=...), repo(action=...) plus direct code_search/code_graph/project_plan and custom tools.\n")
+		b.WriteString("3. Compact domain mode active: use db(action=...), search(action=...), ops(action=...), repo(action=...) plus direct code_context_pack/code_search/code_graph/project_plan and custom tools.\n")
 	} else {
 		b.WriteString("3. Follow active_plans via project_plan(action=\"update_step\") as steps finish; confirm with the user before any db_execute write.\n")
 	}
