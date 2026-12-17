@@ -35,7 +35,7 @@ type DatabaseConfig struct {
 	ID             string   `json:"id"`
 	WorkspaceID    string   `json:"workspace_id"`
 	Alias          string   `json:"alias"`
-	Kind           string   `json:"kind"` // postgres | mysql | sqlite | redis
+	Kind           string   `json:"kind"` // postgres | mysql | clickhouse | mssql | oracle | mongodb | sqlite | redis
 	Host           string   `json:"host"`
 	Port           int      `json:"port"`
 	DBName         string   `json:"db_name"`

@@ -122,3 +122,16 @@ func TestStructuredDiffWorkingCompareAndFileHistory(t *testing.T) {
 		t.Fatalf("expected 2 changed files (modified + untracked), got %d: %+v", wd.TotalFiles, wd.Files)
 	}
 }
+
+func TestDashboardSeparatesSampleFromHistory(t *testing.T) {
+	dir := initTestGitRepo(t)
+	for i := 0; i < 9; i++ {
+		if _, err := runCmd(context.Background(), dir, "git", "commit", "--allow-empty", "-m", "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := BuildDashboard(context.Background(), dir, 3)
+	if !d.TotalKnown || d.TotalCommits != 11 || d.CommitsSampled != 3 || len(d.Commits) != 3 {
+		t.Fatalf("unexpected counts %+v", d)
+	}
+}

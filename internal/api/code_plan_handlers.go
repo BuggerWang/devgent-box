@@ -25,6 +25,13 @@ func (s *Server) registerCodeAndPlanRoutes() {
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/overview", s.handleCodeGraphOverview)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/search", s.handleCodeGraphSearch)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/file", s.handleCodeGraphFile)
+	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/trace", s.handleCodeGraphTrace)
+	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/impact", s.handleCodeGraphImpact)
+	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/table-impact", s.handleCodeGraphTableImpact)
+	s.mux.HandleFunc("POST /api/workspaces/{id}/codegraph/context-pack", s.handleCodeGraphContextPack)
+	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/constraints", s.handleCodeGraphListConstraints)
+	s.mux.HandleFunc("POST /api/workspaces/{id}/codegraph/constraints", s.handleCodeGraphSaveConstraint)
+	s.mux.HandleFunc("DELETE /api/workspaces/{id}/codegraph/constraints/{cid}", s.handleCodeGraphDeleteConstraint)
 
 	// Structured Diff, Working Tree Diff, Branch Compare & File History
 	s.mux.HandleFunc("GET /api/workspaces/{id}/scm/diff-structured", s.handleSCMStructuredDiff)
@@ -72,15 +79,16 @@ func (s *Server) handleCodeGraphOverview(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, "workspace not found")
 		return
 	}
+	if r.URL.Query().Get("auto") != "0" {
+		if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	ov, err := s.codegraph.GetOverview(ws.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if ov.IndexedFiles == 0 && r.URL.Query().Get("auto") != "0" {
-		if fresh, iErr := s.codegraph.IndexWorkspace(r.Context(), ws.ID, ws.Path, false); iErr == nil {
-			ov = fresh
-		}
 	}
 	writeJSON(w, http.StatusOK, ov)
 }
@@ -99,7 +107,11 @@ func (s *Server) handleCodeGraphSearch(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 25
 	}
-	res, err := s.codegraph.Search(
+	if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	res, err := s.codegraph.SearchContext(r.Context(),
 		ws.ID,
 		r.URL.Query().Get("q"),
 		r.URL.Query().Get("lang"),
@@ -123,6 +135,10 @@ func (s *Server) handleCodeGraphFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "workspace not found")
 		return
 	}
+	if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	det, err := s.codegraph.GetFileDetail(ws.ID, r.URL.Query().Get("path"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -133,6 +149,184 @@ func (s *Server) handleCodeGraphFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, det)
+}
+
+func (s *Server) handleCodeGraphTrace(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	depth, _ := strconv.Atoi(r.URL.Query().Get("depth"))
+	res, err := s.codegraph.TracePath(r.Context(), ws.ID, r.URL.Query().Get("source"), r.URL.Query().Get("target"), depth)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCodeGraphImpact(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	target := strings.TrimSpace(r.URL.Query().Get("target"))
+	if target == "" {
+		target = strings.TrimSpace(r.URL.Query().Get("path"))
+	}
+	depth, _ := strconv.Atoi(r.URL.Query().Get("depth"))
+	res, err := s.codegraph.AnalyzeImpact(r.Context(), ws.ID, ws.Path, target, depth)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if res == nil {
+		writeErr(w, http.StatusNotFound, "target not found in code index")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCodeGraphTableImpact(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	res, err := s.codegraph.FindTableReferences(r.Context(), ws.ID, r.URL.Query().Get("table"), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCodeGraphContextPack(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	var req codegraph.ContextPackRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if strings.TrimSpace(req.Query) == "" && len(req.FocusFiles) == 0 {
+		writeErr(w, http.StatusBadRequest, "query or focus_files is required")
+		return
+	}
+	if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rules, err := s.store.ListCodeRules(ws.ID); err == nil {
+		for _, rule := range rules {
+			req.ExternalRules = append(req.ExternalRules, codegraph.ExternalRule{
+				ScopeGlob: rule.ScopeGlob,
+				Content:   rule.Content,
+			})
+		}
+	}
+	res, err := s.codegraph.BuildContextPack(r.Context(), ws.ID, ws.Path, req)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCodeGraphListConstraints(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	list, err := s.codegraph.ListConstraints(r.Context(), ws.ID, r.URL.Query().Get("target"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCodeGraphSaveConstraint(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	var in codegraph.ConstraintItem
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	in.WorkspaceID = ws.ID
+	if strings.TrimSpace(in.Author) == "" {
+		in.Author = "控制台"
+	}
+	saved, err := s.codegraph.SaveConstraint(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleCodeGraphDeleteConstraint(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if err := s.codegraph.DeleteConstraint(r.Context(), ws.ID, r.PathValue("cid")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": r.PathValue("cid")})
 }
 
 // --- Structured SCM Diff, Working Tree, Branch Compare & File History ---

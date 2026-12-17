@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -53,16 +54,18 @@ type RiskFile struct {
 }
 
 type Dashboard struct {
-	VCSKind      string         `json:"vcs_kind"`
-	Branch       string         `json:"branch"`
-	Head         string         `json:"head"`
-	DirtyFiles   int            `json:"dirty_files"`
-	TotalCommits int            `json:"total_commits"`
-	Weekly       []WeekBucket   `json:"weekly"`
-	Contributors []Contributor  `json:"contributors"`
-	Commits      []Commit       `json:"commits"`
-	CoChanges    []CoChangePair `json:"cochanges"`
-	Risks        []RiskFile     `json:"risks"`
+	VCSKind        string         `json:"vcs_kind"`
+	Branch         string         `json:"branch"`
+	Head           string         `json:"head"`
+	DirtyFiles     int            `json:"dirty_files"`
+	TotalCommits   int            `json:"total_commits"`
+	TotalKnown     bool           `json:"total_known"`
+	CommitsSampled int            `json:"commits_sampled"`
+	Weekly         []WeekBucket   `json:"weekly"`
+	Contributors   []Contributor  `json:"contributors"`
+	Commits        []Commit       `json:"commits"`
+	CoChanges      []CoChangePair `json:"cochanges"`
+	Risks          []RiskFile     `json:"risks"`
 }
 
 func DetectVCS(repoPath string) string {
@@ -295,6 +298,10 @@ func BuildDashboard(ctx context.Context, repoPath string, limit int) Dashboard {
 			}
 		}
 		commits = fetchGitCommits(ctx, repoPath, limit)
+		if count, err := strconv.Atoi(strings.TrimSpace(mustOut(ctx, repoPath, "git", "rev-list", "--count", "HEAD"))); err == nil && count >= 0 {
+			dash.TotalCommits = count
+			dash.TotalKnown = true
+		}
 	} else if vcs == "svn" {
 		dash.Branch = "trunk"
 		commits = fetchSVNCommits(ctx, repoPath, limit)
@@ -303,7 +310,7 @@ func BuildDashboard(ctx context.Context, repoPath string, limit int) Dashboard {
 		}
 	}
 
-	dash.TotalCommits = len(commits)
+	dash.CommitsSampled = len(commits)
 	if len(commits) > 30 {
 		dash.Commits = commits[:30]
 	} else {
