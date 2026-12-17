@@ -127,3 +127,87 @@ func TestValidateSafeLocalPath(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiDialectReadAndWriteValidation(t *testing.T) {
+	// 1. SQL Server: injects TOP (N), respects DISTINCT, leaves CTE intact, blocks dangerous procs
+	q, err := ValidateReadOnlySQLForKind("mssql", "SELECT id, name FROM orders;", 150)
+	if err != nil {
+		t.Fatalf("mssql select failed: %v", err)
+	}
+	if !strings.HasPrefix(q, "SELECT TOP (150) ") {
+		t.Fatalf("expected mssql TOP (150) injection, got %q", q)
+	}
+	qDist, err := ValidateReadOnlySQLForKind("mssql", "SELECT DISTINCT status FROM orders", 50)
+	if err != nil || !strings.HasPrefix(qDist, "SELECT DISTINCT TOP (50) ") {
+		t.Fatalf("expected mssql DISTINCT TOP (50), got %q (%v)", qDist, err)
+	}
+	qCTE, err := ValidateReadOnlySQLForKind("mssql", "WITH recent AS (SELECT id FROM orders) SELECT * FROM recent", 50)
+	if err != nil || strings.Contains(qCTE, "LIMIT ") {
+		t.Fatalf("expected mssql CTE preserved without LIMIT, got %q (%v)", qCTE, err)
+	}
+	if _, err := ValidateReadOnlySQLForKind("mssql", "SELECT * FROM orders; EXEC xp_cmdshell 'whoami'", 50); err == nil {
+		t.Fatal("expected mssql xp_cmdshell blocked")
+	}
+
+	// 2. Oracle: strips semicolon, never appends LIMIT, blocks UTL_FILE/UTL_HTTP
+	qOra, err := ValidateReadOnlySQLForKind("oracle", "SELECT 1 FROM DUAL;", 100)
+	if err != nil {
+		t.Fatalf("oracle select failed: %v", err)
+	}
+	if strings.Contains(strings.ToUpper(qOra), "LIMIT") || strings.HasSuffix(qOra, ";") {
+		t.Fatalf("expected oracle query without LIMIT or trailing semicolon, got %q", qOra)
+	}
+	if _, err := ValidateReadOnlySQLForKind("oracle", "SELECT UTL_HTTP.REQUEST('http://127.0.0.1') FROM DUAL", 100); err == nil {
+		t.Fatal("expected oracle UTL_HTTP blocked")
+	}
+
+	// 3. ClickHouse: appends LIMIT unless FORMAT/SETTINGS present; blocks multi-statement tx batches
+	qCH, err := ValidateReadOnlySQLForKind("clickhouse", "SELECT count() FROM events", 100)
+	if err != nil || !strings.HasSuffix(qCH, "LIMIT 100") {
+		t.Fatalf("expected clickhouse LIMIT 100, got %q (%v)", qCH, err)
+	}
+	qCHSettings, err := ValidateReadOnlySQLForKind("clickhouse", "SELECT * FROM events SETTINGS max_threads=2", 100)
+	if err != nil || strings.HasSuffix(qCHSettings, "LIMIT 100") {
+		t.Fatalf("expected clickhouse SETTINGS clause preserved without trailing LIMIT, got %q (%v)", qCHSettings, err)
+	}
+	if _, err := ValidateWriteQueryForKind("clickhouse", "INSERT INTO events VALUES (1)", 2); err == nil {
+		t.Fatal("expected clickhouse multi-statement batch to be rejected")
+	}
+
+	// 4. MongoDB: supports JSON & shell shorthand, blocks $out/$merge/$where, requires filter on update/delete, blocks multi-op batches
+	qMongoShell, err := ValidateReadOnlySQLForKind("mongodb", `db.users.find({"role": "admin"})`, 80)
+	if err != nil || !strings.Contains(qMongoShell, `"collection":"users"`) {
+		t.Fatalf("expected mongo shell shorthand normalized to JSON, got %q (%v)", qMongoShell, err)
+	}
+	for _, bad := range []string{
+		`{"collection":"users","pipeline":[{"$match":{}},{"$out":"evil"}]}`,
+		`{"collection":"users","pipeline":[{"$merge":{"into":"evil"}}]}`,
+		`{"collection":"users","filter":{"$where":"sleep(5000)"}}`,
+	} {
+		if _, err := ValidateReadOnlySQLForKind("mongodb", bad, 50); err == nil {
+			t.Fatalf("expected dangerous mongo query %q blocked", bad)
+		}
+	}
+	if _, err := ValidateWriteQueryForKind("mongodb", `{"collection":"users","op":"deleteMany","filter":{}}`, 1); err == nil {
+		t.Fatal("expected mongo deleteMany with empty filter blocked")
+	}
+	if _, err := ValidateWriteQueryForKind("mongodb", `{"collection":"users","op":"updateOne","filter":{"_id":"1"},"update":{"$set":{"ok":true}}}`, 1); err != nil {
+		t.Fatalf("expected safe mongo updateOne allowed, got %v", err)
+	}
+	if _, err := ValidateWriteQueryForKind("mongodb", `{"collection":"users","op":"insertOne","document":{"a":1}}`, 2); err == nil {
+		t.Fatal("expected mongo multi-statement batch rejected")
+	}
+
+	// 5. Redaction covers new DB URI schemes
+	for _, uri := range []string{
+		"clickhouse://default:SecretCH99@10.0.0.2:9000/default",
+		"sqlserver://sa:SecretMS99@10.0.0.3:1433?database=app",
+		"oracle://system:SecretOra99@10.0.0.4:1521/ORCL",
+		"mongodb+srv://root:SecretMongo99@cluster.local/app?authSource=admin",
+	} {
+		red, hits := RedactSecrets(uri)
+		if hits == 0 || strings.Contains(red, "Secret") {
+			t.Fatalf("expected password redacted in %q, got %q (hits=%d)", uri, red, hits)
+		}
+	}
+}

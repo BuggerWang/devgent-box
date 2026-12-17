@@ -88,7 +88,7 @@ func collectRedisMetrics(ctx context.Context, pools *connPoolHub, cfg *store.Dat
 
 // scanRedisKeys performs bounded-loop cursor-based SCAN + 2-phase Pipeline (avoiding N+1 RTTs and empty pages)
 // without ever issuing KEYS *. Loops up to 25 SCAN iterations (COUNT 200) until target count is met or cursor == 0.
-func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseConfig, dialer TunnelDialer, pattern string, cursor uint64, count int64) (RedisScanResult, error) {
+func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseConfig, dialer TunnelDialer, pattern string, cursor uint64, count int64, preview bool) (RedisScanResult, error) {
 	if strings.TrimSpace(pattern) == "" {
 		pattern = "*"
 	}
@@ -141,7 +141,9 @@ func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseC
 		typeCmds[i] = metaPipe.Type(ctx, k)
 		ttlCmds[i] = metaPipe.TTL(ctx, k)
 	}
-	_, _ = metaPipe.Exec(ctx)
+	if _, err := metaPipe.Exec(ctx); err != nil {
+		return RedisScanResult{}, fmt.Errorf("read key metadata: %w", err)
+	}
 
 	// Phase 2: Batch value/cardinality fetch in 1 RTT (skipping masked keys)
 	valPipe := rdb.Pipeline()
@@ -149,6 +151,8 @@ func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseC
 	intCmds := make([]*redis.IntCmd, len(keys))
 	types := make([]string, len(keys))
 	maskedFlags := make([]bool, len(keys))
+	const previewBytes = 512
+	remaining := 16 * 1024
 	for i, k := range keys {
 		tp, _ := typeCmds[i].Result()
 		types[i] = tp
@@ -158,7 +162,10 @@ func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseC
 		}
 		switch tp {
 		case "string":
-			strCmds[i] = valPipe.Get(ctx, k)
+			if preview && remaining >= previewBytes {
+				strCmds[i] = valPipe.GetRange(ctx, k, 0, previewBytes-1)
+				remaining -= previewBytes
+			}
 		case "list":
 			intCmds[i] = valPipe.LLen(ctx, k)
 		case "hash":
@@ -169,7 +176,9 @@ func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseC
 			intCmds[i] = valPipe.ZCard(ctx, k)
 		}
 	}
-	_, _ = valPipe.Exec(ctx)
+	if _, err := valPipe.Exec(ctx); err != nil {
+		return RedisScanResult{}, fmt.Errorf("read key previews: %w", err)
+	}
 
 	entries := make([]RedisKeyEntry, 0, len(keys))
 	for i, k := range keys {
@@ -179,6 +188,9 @@ func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseC
 			ttlSec = -1
 		}
 		tp := types[i]
+		if tp == "none" || ttl == -2 {
+			continue
+		}
 		entry := RedisKeyEntry{Key: k, Type: strings.ToUpper(tp), TTLSec: ttlSec}
 		if maskedFlags[i] {
 			entry.Value = "•••• (masked by policy)"
@@ -186,10 +198,11 @@ func scanRedisKeys(ctx context.Context, pools *connPoolHub, cfg *store.DatabaseC
 			switch tp {
 			case "string":
 				if strCmds[i] != nil {
-					val, _ := strCmds[i].Result()
+					val := strCmds[i].Val()
+					truncated := len(val) == previewBytes
 					val, _ = policy.RedactSecrets(val)
-					if len(val) > 2000 {
-						val = val[:2000] + "..."
+					if truncated || len(val) >= previewBytes {
+						val = val[:min(len(val), previewBytes-3)] + "..."
 					}
 					entry.Value = val
 				}
@@ -258,15 +271,15 @@ func getRedisKeyDetail(ctx context.Context, pools *connPoolHub, cfg *store.Datab
 
 	switch tp {
 	case "string":
-		val, err := rdb.Get(ctx, key).Result()
-		if err != nil {
+		pipe := rdb.Pipeline()
+		length := pipe.StrLen(ctx, key)
+		prefix := pipe.GetRange(ctx, key, 0, maxStringBytes-1)
+		if _, err := pipe.Exec(ctx); err != nil {
 			return RedisKeyDetail{}, err
 		}
-		detail.Size = int64(len(val))
-		if len(val) > maxStringBytes {
-			val = val[:maxStringBytes]
-			detail.Truncated = true
-		}
+		detail.Size = length.Val()
+		detail.Truncated = detail.Size > maxStringBytes
+		val := prefix.Val()
 		val, _ = policy.RedactSecrets(val)
 		detail.Value = val
 	case "hash":

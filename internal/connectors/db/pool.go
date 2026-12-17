@@ -4,19 +4,29 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgxpool"
+	mssql "github.com/microsoft/go-mssqldb"
+	"github.com/redis/go-redis/v9"
+	go_ora "github.com/sijms/go-ora/v2"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	mongoopts "go.mongodb.org/mongo-driver/v2/mongo/options"
+
 	"github.com/BuggerWang/devgent-box/internal/netutil"
 	"github.com/BuggerWang/devgent-box/internal/store"
-	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -72,10 +82,51 @@ type pooledRedis struct {
 	lastUsed time.Time
 }
 
+type pooledSQL struct {
+	db       *sql.DB
+	dbID     string
+	lastUsed time.Time
+}
+
+type pooledMongo struct {
+	client   *mongo.Client
+	dbID     string
+	lastUsed time.Time
+}
+
+// routedNetDialer routes TCP connections through SSH jump-host tunnels or SOCKS5/HTTP proxies,
+// satisfying mssql.HostDialer, go-ora DialerContext, and MongoDB ContextDialer simultaneously.
+type routedNetDialer struct {
+	tunnelID string
+	proxyURL string
+	dialer   TunnelDialer
+}
+
+func (r routedNetDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if r.tunnelID != "" && r.dialer != nil {
+		return r.dialer.DialContext(ctx, r.tunnelID, network, addr)
+	}
+	if r.proxyURL != "" {
+		return netutil.DialViaProxy(ctx, r.proxyURL, network, addr)
+	}
+	d := net.Dialer{Timeout: 8 * time.Second}
+	return d.DialContext(ctx, network, addr)
+}
+
+func (r routedNetDialer) HostName() string {
+	h, _ := os.Hostname()
+	if h == "" {
+		return "devgent-box"
+	}
+	return h
+}
+
 type connPoolHub struct {
 	mu      sync.Mutex
 	pg      map[string]*pooledPG
 	mysql   map[string]*pooledMySQL
+	sqlGeneric map[string]*pooledSQL
+	mongo   map[string]*pooledMongo
 	redis   map[string]*pooledRedis
 	sems    map[string]chan struct{}
 	stopCh  chan struct{}
@@ -83,11 +134,13 @@ type connPoolHub struct {
 
 func newConnPoolHub() *connPoolHub {
 	h := &connPoolHub{
-		pg:     make(map[string]*pooledPG),
-		mysql:  make(map[string]*pooledMySQL),
-		redis:  make(map[string]*pooledRedis),
-		sems:   make(map[string]chan struct{}),
-		stopCh: make(chan struct{}),
+		pg:         make(map[string]*pooledPG),
+		mysql:      make(map[string]*pooledMySQL),
+		sqlGeneric: make(map[string]*pooledSQL),
+		mongo:      make(map[string]*pooledMongo),
+		redis:      make(map[string]*pooledRedis),
+		sems:       make(map[string]chan struct{}),
+		stopCh:     make(chan struct{}),
 	}
 	go h.reapLoop()
 	return h
@@ -115,6 +168,14 @@ func (h *connPoolHub) Close() {
 	for k, e := range h.redis {
 		_ = e.client.Close()
 		delete(h.redis, k)
+	}
+	for k, e := range h.sqlGeneric {
+		_ = e.db.Close()
+		delete(h.sqlGeneric, k)
+	}
+	for k, e := range h.mongo {
+		_ = e.client.Disconnect(context.Background())
+		delete(h.mongo, k)
 	}
 }
 
@@ -149,6 +210,18 @@ func (h *connPoolHub) reapLoop() {
 					delete(h.redis, k)
 				}
 			}
+			for k, e := range h.sqlGeneric {
+				if now.Sub(e.lastUsed) > dbPoolIdleTTL {
+					_ = e.db.Close()
+					delete(h.sqlGeneric, k)
+				}
+			}
+			for k, e := range h.mongo {
+				if now.Sub(e.lastUsed) > dbPoolIdleTTL {
+					_ = e.client.Disconnect(context.Background())
+					delete(h.mongo, k)
+				}
+			}
 			h.mu.Unlock()
 		}
 	}
@@ -179,6 +252,18 @@ func (h *connPoolHub) InvalidateDB(dbID string) {
 		if e.dbID == dbID {
 			_ = e.client.Close()
 			delete(h.redis, k)
+		}
+	}
+	for k, e := range h.sqlGeneric {
+		if e.dbID == dbID {
+			_ = e.db.Close()
+			delete(h.sqlGeneric, k)
+		}
+	}
+	for k, e := range h.mongo {
+		if e.dbID == dbID {
+			_ = e.client.Disconnect(context.Background())
+			delete(h.mongo, k)
 		}
 	}
 }
@@ -474,4 +559,221 @@ func (h *connPoolHub) getRedis(cfg *store.DatabaseConfig, dialer TunnelDialer) (
 	h.redis[sig] = &pooledRedis{client: rdb, dbID: cfg.ID, lastUsed: time.Now()}
 	h.mu.Unlock()
 	return rdb, func() {}
+}
+
+func (h *connPoolHub) getPooledSQL(cfg *store.DatabaseConfig, extra string, build func() (*sql.DB, error)) (*sql.DB, func(), error) {
+	sig := dbSig(cfg, extra)
+	if cfg.ID != "" {
+		h.mu.Lock()
+		if e, ok := h.sqlGeneric[sig]; ok {
+			e.lastUsed = time.Now()
+			db := e.db
+			h.mu.Unlock()
+			return db, func() {}, nil
+		}
+		h.mu.Unlock()
+	}
+	db, err := build()
+	if err != nil {
+		return nil, nil, err
+	}
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
+	db.SetConnMaxIdleTime(3 * time.Minute)
+	db.SetConnMaxLifetime(15 * time.Minute)
+	if cfg.ID == "" {
+		return db, func() { _ = db.Close() }, nil
+	}
+	var evicted []*sql.DB
+	h.mu.Lock()
+	if existing, ok := h.sqlGeneric[sig]; ok {
+		existing.lastUsed = time.Now()
+		h.mu.Unlock()
+		_ = db.Close()
+		return existing.db, func() {}, nil
+	}
+	for {
+		count := 0
+		var oldestKey string
+		var oldestTime time.Time
+		for k, e := range h.sqlGeneric {
+			if e.dbID == cfg.ID {
+				count++
+				if oldestKey == "" || e.lastUsed.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = e.lastUsed
+				}
+			}
+		}
+		if count < dbMaxPoolsPerTarget || oldestKey == "" {
+			break
+		}
+		evicted = append(evicted, h.sqlGeneric[oldestKey].db)
+		delete(h.sqlGeneric, oldestKey)
+	}
+	h.sqlGeneric[sig] = &pooledSQL{db: db, dbID: cfg.ID, lastUsed: time.Now()}
+	h.mu.Unlock()
+	for _, edb := range evicted {
+		_ = edb.Close()
+	}
+	return db, func() {}, nil
+}
+
+func (h *connPoolHub) getClickHouse(cfg *store.DatabaseConfig, dialer TunnelDialer, database string) (*sql.DB, func(), error) {
+	effDB := strings.TrimSpace(database)
+	if effDB == "" {
+		effDB = strings.TrimSpace(cfg.DBName)
+	}
+	if effDB == "" {
+		effDB = "default"
+	}
+	return h.getPooledSQL(cfg, effDB, func() (*sql.DB, error) {
+		port := cfg.Port
+		if port <= 0 {
+			port = 9000
+		}
+		proto := clickhouse.Native
+		if port == 8123 || port == 8443 {
+			proto = clickhouse.HTTP
+		}
+		user := strings.TrimSpace(cfg.Username)
+		if user == "" {
+			user = "default"
+		}
+		rd := routedNetDialer{tunnelID: cfg.TunnelHostID, proxyURL: cfg.ProxyURL, dialer: dialer}
+		opts := &clickhouse.Options{
+			Protocol: proto,
+			Addr:     []string{net.JoinHostPort(cfg.Host, strconv.Itoa(port))},
+			Auth: clickhouse.Auth{
+				Database: effDB,
+				Username: user,
+				Password: cfg.Password,
+			},
+			DialTimeout: 8 * time.Second,
+			ReadTimeout: 15 * time.Second,
+			DialContext: func(ctx context.Context, addr string) (net.Conn, error) {
+				return rd.DialContext(ctx, "tcp", addr)
+			},
+		}
+		if proto == clickhouse.HTTP && ((cfg.TunnelHostID != "" && dialer != nil) || cfg.ProxyURL != "") {
+			opts.TransportFunc = func(tr *http.Transport) (http.RoundTripper, error) {
+				tr.DialContext = rd.DialContext
+				return tr, nil
+			}
+		}
+		return clickhouse.OpenDB(opts), nil
+	})
+}
+
+func (h *connPoolHub) getMSSQL(cfg *store.DatabaseConfig, dialer TunnelDialer, database string) (*sql.DB, func(), error) {
+	effDB := strings.TrimSpace(database)
+	if effDB == "" {
+		effDB = strings.TrimSpace(cfg.DBName)
+	}
+	if effDB == "" {
+		effDB = "master"
+	}
+	return h.getPooledSQL(cfg, effDB, func() (*sql.DB, error) {
+		port := cfg.Port
+		if port <= 0 {
+			port = 1433
+		}
+		q := url.Values{}
+		q.Set("database", effDB)
+		q.Set("connection timeout", "8")
+		q.Set("encrypt", "disable")
+		u := &url.URL{
+			Scheme:   "sqlserver",
+			User:     url.UserPassword(cfg.Username, cfg.Password),
+			Host:     net.JoinHostPort(cfg.Host, strconv.Itoa(port)),
+			RawQuery: q.Encode(),
+		}
+		conn, err := mssql.NewConnector(u.String())
+		if err != nil {
+			return nil, err
+		}
+		if (cfg.TunnelHostID != "" && dialer != nil) || cfg.ProxyURL != "" {
+			conn.Dialer = routedNetDialer{tunnelID: cfg.TunnelHostID, proxyURL: cfg.ProxyURL, dialer: dialer}
+		}
+		return sql.OpenDB(conn), nil
+	})
+}
+
+func (h *connPoolHub) getOracle(cfg *store.DatabaseConfig, dialer TunnelDialer) (*sql.DB, func(), error) {
+	service := strings.TrimSpace(cfg.DBName)
+	if service == "" {
+		service = "ORCL"
+	}
+	return h.getPooledSQL(cfg, service, func() (*sql.DB, error) {
+		port := cfg.Port
+		if port <= 0 {
+			port = 1521
+		}
+		connStr := go_ora.BuildUrl(cfg.Host, port, service, cfg.Username, cfg.Password, map[string]string{
+			"CONNECTION TIMEOUT": "8",
+		})
+		var c driver.Connector = go_ora.NewConnector(connStr)
+		if oc, ok := c.(*go_ora.OracleConnector); ok && ((cfg.TunnelHostID != "" && dialer != nil) || cfg.ProxyURL != "") {
+			oc.Dialer(routedNetDialer{tunnelID: cfg.TunnelHostID, proxyURL: cfg.ProxyURL, dialer: dialer})
+		}
+		return sql.OpenDB(c), nil
+	})
+}
+
+func (h *connPoolHub) getMongo(cfg *store.DatabaseConfig, dialer TunnelDialer) (*mongo.Client, func(), error) {
+	sig := dbSig(cfg, "")
+	if cfg.ID != "" {
+		h.mu.Lock()
+		if e, ok := h.mongo[sig]; ok {
+			e.lastUsed = time.Now()
+			c := e.client
+			h.mu.Unlock()
+			return c, func() {}, nil
+		}
+		h.mu.Unlock()
+	}
+
+	port := cfg.Port
+	if port <= 0 {
+		port = 27017
+	}
+	opts := mongoopts.Client().
+		SetHosts([]string{net.JoinHostPort(cfg.Host, strconv.Itoa(port))}).
+		SetConnectTimeout(8 * time.Second).
+		SetServerSelectionTimeout(8 * time.Second).
+		SetMaxPoolSize(6)
+
+	if strings.TrimSpace(cfg.Username) != "" || cfg.Password != "" {
+		authDB := strings.TrimSpace(cfg.DefaultSchema)
+		if authDB == "" {
+			authDB = "admin"
+		}
+		opts.SetAuth(mongoopts.Credential{
+			AuthSource: authDB,
+			Username:   cfg.Username,
+			Password:   cfg.Password,
+		})
+	}
+	if (cfg.TunnelHostID != "" && dialer != nil) || cfg.ProxyURL != "" {
+		opts.SetDialer(routedNetDialer{tunnelID: cfg.TunnelHostID, proxyURL: cfg.ProxyURL, dialer: dialer})
+	}
+
+	client, err := mongo.Connect(opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.ID == "" {
+		return client, func() { _ = client.Disconnect(context.Background()) }, nil
+	}
+
+	h.mu.Lock()
+	if existing, ok := h.mongo[sig]; ok {
+		existing.lastUsed = time.Now()
+		h.mu.Unlock()
+		_ = client.Disconnect(context.Background())
+		return existing.client, func() {}, nil
+	}
+	h.mongo[sig] = &pooledMongo{client: client, dbID: cfg.ID, lastUsed: time.Now()}
+	h.mu.Unlock()
+	return client, func() {}, nil
 }

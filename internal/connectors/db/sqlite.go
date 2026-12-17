@@ -143,7 +143,7 @@ func (sqliteDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseCo
 			rows, err := tx.QueryContext(ctx, safeSQL)
 			if err != nil {
 				if len(safeSQLs) > 1 {
-					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+					return ExecResult{}, batchFailure(i+1, err, tx.Rollback())
 				}
 				return ExecResult{}, err
 			}
@@ -151,7 +151,7 @@ func (sqliteDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseCo
 			rows.Close()
 			if sErr != nil {
 				if len(safeSQLs) > 1 {
-					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), sErr)
+					return ExecResult{}, batchFailure(i+1, sErr, tx.Rollback())
 				}
 				return ExecResult{}, sErr
 			}
@@ -162,7 +162,7 @@ func (sqliteDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseCo
 			res, err := tx.ExecContext(ctx, safeSQL)
 			if err != nil {
 				if len(safeSQLs) > 1 {
-					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+					return ExecResult{}, batchFailure(i+1, err, tx.Rollback())
 				}
 				return ExecResult{}, err
 			}
@@ -176,7 +176,7 @@ func (sqliteDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseCo
 	}
 
 	if err := tx.Commit(); err != nil {
-		return ExecResult{}, fmt.Errorf("commit write tx: %w", err)
+		return ExecResult{}, fmt.Errorf("commit outcome unknown, verify before retrying: %w", err)
 	}
 	out := ExecResult{
 		RowsAffected: totalAffected,

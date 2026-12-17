@@ -193,7 +193,7 @@ func (d mysqlDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseC
 		res, err := tx.ExecContext(ctx, safeSQL)
 		if err != nil {
 			if len(safeSQLs) > 1 {
-				return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+				return ExecResult{}, batchFailure(i+1, err, tx.Rollback())
 			}
 			return ExecResult{}, err
 		}
@@ -209,7 +209,7 @@ func (d mysqlDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseC
 	}
 
 	if err := tx.Commit(); err != nil {
-		return ExecResult{}, fmt.Errorf("commit write tx: %w", err)
+		return ExecResult{}, fmt.Errorf("commit outcome unknown, verify before retrying: %w", err)
 	}
 	out := ExecResult{
 		RowsAffected: totalAffected,

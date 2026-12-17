@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -55,17 +56,21 @@ func matchAlias(list []string, target string) bool {
 }
 
 var (
-	sqlBlockComment    = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	sqlLineComment     = regexp.MustCompile(`(?m)(--|#).*$`)
-	sqlDollarQuote     = regexp.MustCompile(`(?s)\$[a-zA-Z0-9_]*\$.*?\$[a-zA-Z0-9_]*\$`)
-	sqlStringLit       = regexp.MustCompile(`'([^']|'')*'`)
-	sqlForbidden       = regexp.MustCompile(`(?i)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|replace|copy|call|exec|execute|vacuum|reindex|lock|set\s+transaction\s+read\s+write|into\s+outfile|into\s+dumpfile|load_file|pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink|pg_terminate_backend|pg_cancel_backend|pg_sleep|sleep)\b`)
-	sqlExplainAnalyze  = regexp.MustCompile(`(?i)^\s*explain\b.*\banalyze\b`)
-	sqlAllowedLead     = regexp.MustCompile(`(?i)^\s*(select|with|explain|show|describe|desc)\b`)
-	sqlReadOnlyPragma  = regexp.MustCompile(`(?i)^\s*pragma\s+(table_info|table_xinfo|index_list|index_info|foreign_key_list|database_list)\s*\([^;=]*\)\s*$`)
-	sqlHasLimit        = regexp.MustCompile(`(?i)\blimit\s+\d+`)
-	schemaIdentRegex   = regexp.MustCompile(`^[a-zA-Z0-9_$-]{1,128}$`)
-	searchIndexRegex   = regexp.MustCompile(`^[a-zA-Z0-9_.*,-]{1,256}$`)
+	sqlBlockComment   = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	sqlLineComment    = regexp.MustCompile(`(?m)(--|#).*$`)
+	sqlDollarQuote    = regexp.MustCompile(`(?s)\$[a-zA-Z0-9_]*\$.*?\$[a-zA-Z0-9_]*\$`)
+	sqlStringLit      = regexp.MustCompile(`'([^']|'')*'`)
+	sqlForbidden      = regexp.MustCompile(`(?i)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|replace|copy|call|exec|execute|vacuum|reindex|lock|set\s+transaction\s+read\s+write|into\s+outfile|into\s+dumpfile|load_file|pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink|pg_terminate_backend|pg_cancel_backend|pg_sleep|sleep|xp_cmdshell|sp_oacreate|openrowset|opendatasource|waitfor\s+delay|utl_file|utl_http|dbms_scheduler)\b`)
+	sqlExplainAnalyze = regexp.MustCompile(`(?i)^\s*explain\b.*\banalyze\b`)
+	sqlAllowedLead    = regexp.MustCompile(`(?i)^\s*(select|with|explain|show|describe|desc)\b`)
+	sqlReadOnlyPragma = regexp.MustCompile(`(?i)^\s*pragma\s+(table_info|table_xinfo|index_list|index_info|foreign_key_list|database_list)\s*\([^;=]*\)\s*$`)
+	sqlHasLimit       = regexp.MustCompile(`(?i)\blimit\s+\d+`)
+	sqlCHTrailing     = regexp.MustCompile(`(?i)\b(format|settings)\b`)
+	mssqlHasTopFetch  = regexp.MustCompile(`(?i)(^\s*select\s+(distinct\s+)?top\b|\bfetch\s+(next|first)\b)`)
+	mssqlSelectLead   = regexp.MustCompile(`(?i)^(\s*select(?:\s+distinct)?)\b`)
+	mongoShellFindRx  = regexp.MustCompile(`(?is)^(?:db\.)?([a-zA-Z0-9_.-]+)\.find\s*\((.*)\)\s*$`)
+	schemaIdentRegex  = regexp.MustCompile(`^[a-zA-Z0-9_$-]{1,128}$`)
+	searchIndexRegex  = regexp.MustCompile(`^[a-zA-Z0-9_.*,-]{1,256}$`)
 )
 
 // ValidateSchemaName verifies that a database schema/tenant name is a safe identifier
@@ -150,13 +155,27 @@ func FilterAllowedSchemas(schemas []string, allowedPatterns []string) []string {
 }
 
 // ValidateReadOnlySQL validates that the query is a single read-only SQL statement
-// and appends a safe LIMIT clause when appropriate.
+// and appends a safe LIMIT clause when appropriate (defaults to standard SQL dialect).
 func ValidateReadOnlySQL(raw string, maxRows int) (string, error) {
+	return ValidateReadOnlySQLForKind("postgres", raw, maxRows)
+}
+
+// ValidateReadOnlySQLForKind validates read-only queries with dialect-aware row limiting
+// across PostgreSQL, MySQL, SQLite, ClickHouse, SQL Server (T-SQL TOP), Oracle, and MongoDB.
+func ValidateReadOnlySQLForKind(kind, raw string, maxRows int) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if maxRows <= 0 {
+		maxRows = 200
+	}
+	if k == "mongodb" {
+		return ValidateReadOnlyMongoQuery(raw, maxRows)
+	}
+
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", errors.New("SQL query is empty")
 	}
-	cleaned := strings.TrimSuffix(trimmed, ";")
+	cleaned := strings.TrimSpace(strings.TrimSuffix(trimmed, ";"))
 	scrubbed := sqlBlockComment.ReplaceAllString(cleaned, " ")
 	scrubbed = sqlLineComment.ReplaceAllString(scrubbed, " ")
 	scrubbed = sqlDollarQuote.ReplaceAllString(scrubbed, "''")
@@ -175,14 +194,97 @@ func ValidateReadOnlySQL(raw string, maxRows int) (string, error) {
 		return "", errors.New("write, file-access, or administrative SQL keywords are blocked by read-only policy")
 	}
 
+	leadLower := strings.ToLower(strings.TrimSpace(scrubbed))
+	if !strings.HasPrefix(leadLower, "select") && !strings.HasPrefix(leadLower, "with") {
+		return cleaned, nil
+	}
+
+	switch k {
+	case "mssql":
+		if strings.HasPrefix(leadLower, "select") && !mssqlHasTopFetch.MatchString(scrubbed) {
+			if loc := mssqlSelectLead.FindStringIndex(cleaned); loc != nil {
+				return fmt.Sprintf("%s TOP (%d)%s", cleaned[:loc[1]], maxRows, cleaned[loc[1]:]), nil
+			}
+		}
+		return cleaned, nil
+	case "oracle":
+		// Oracle 11g/12c+ rejects LIMIT and trailing semicolons; cursor read caps rows at maxRows.
+		return cleaned, nil
+	case "clickhouse":
+		if !sqlHasLimit.MatchString(scrubbed) && !sqlCHTrailing.MatchString(scrubbed) {
+			return fmt.Sprintf("%s LIMIT %d", cleaned, maxRows), nil
+		}
+		return cleaned, nil
+	default:
+		if !sqlHasLimit.MatchString(scrubbed) {
+			return fmt.Sprintf("%s LIMIT %d", cleaned, maxRows), nil
+		}
+		return cleaned, nil
+	}
+}
+
+// ValidateReadOnlyMongoQuery normalizes and validates a read-only MongoDB JSON query spec
+// or shell shorthand `db.collection.find({...})`, blocking write/JS stages ($out, $merge, $where, $function).
+func ValidateReadOnlyMongoQuery(raw string, maxRows int) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("MongoDB query is empty")
+	}
 	if maxRows <= 0 {
 		maxRows = 200
 	}
-	leadLower := strings.ToLower(strings.TrimSpace(scrubbed))
-	if (strings.HasPrefix(leadLower, "select") || strings.HasPrefix(leadLower, "with")) && !sqlHasLimit.MatchString(scrubbed) {
-		return fmt.Sprintf("%s LIMIT %d", cleaned, maxRows), nil
+
+	// Normalize `db.users.find({...})` or `users.find()` shorthand into canonical JSON
+	if !strings.HasPrefix(trimmed, "{") {
+		m := mongoShellFindRx.FindStringSubmatch(trimmed)
+		if m == nil {
+			return "", errors.New(`MongoDB query must be JSON (e.g. {"collection":"users","filter":{},"limit":50}) or collection.find({...})`)
+		}
+		col := strings.TrimSpace(m[1])
+		arg := strings.TrimSpace(m[2])
+		filter := map[string]any{}
+		if arg != "" {
+			if err := json.Unmarshal([]byte(arg), &filter); err != nil {
+				return "", fmt.Errorf("invalid JSON filter inside %s.find(...): %w", col, err)
+			}
+		}
+		norm, _ := json.Marshal(map[string]any{
+			"collection": col,
+			"filter":     filter,
+			"limit":      min(50, maxRows),
+		})
+		trimmed = string(norm)
 	}
-	return cleaned, nil
+
+	low := strings.ToLower(trimmed)
+	for _, blocked := range []string{`"$out"`, `"$merge"`, `"$where"`, `"$function"`, `"$accumulator"`} {
+		if strings.Contains(low, blocked) {
+			return "", fmt.Errorf("MongoDB query contains blocked write/script operator %s", blocked)
+		}
+	}
+
+	var spec map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
+		return "", fmt.Errorf("invalid MongoDB query JSON: %w", err)
+	}
+	col, _ := spec["collection"].(string)
+	if strings.TrimSpace(col) == "" {
+		return "", errors.New(`MongoDB query requires a non-empty "collection" field`)
+	}
+	if op, ok := spec["op"].(string); ok {
+		opLow := strings.ToLower(strings.TrimSpace(op))
+		if opLow != "" && opLow != "find" && opLow != "aggregate" && opLow != "count" {
+			return "", fmt.Errorf("only read-only MongoDB operations (find / aggregate / count) are allowed in query mode, got %q", op)
+		}
+	}
+	if lim, ok := spec["limit"].(float64); !ok || int(lim) <= 0 || int(lim) > maxRows {
+		spec["limit"] = maxRows
+	}
+	out, err := json.Marshal(spec)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 var (
@@ -196,6 +298,96 @@ var (
 // Allows INSERT / UPDATE / DELETE / REPLACE / MERGE / CREATE / ALTER while blocking multi-statement injection,
 // catastrophic DROP DATABASE / TRUNCATE wipes, and accidental UPDATE/DELETE without a WHERE clause.
 func ValidateWriteSQL(raw string) (string, error) {
+	return validateWriteSQL(raw, false)
+}
+
+var mysqlBatchLead = regexp.MustCompile("(?i)^\\s*(insert|update|delete|replace)\\b")
+
+// MySQL DDL can implicitly commit earlier statements even inside a transaction.
+func ValidateMySQLBatchSQL(raw string) (string, error) {
+	return validateWriteSQL(raw, true)
+}
+
+// ValidateWriteQueryForKind validates write statements across SQL engines, ClickHouse, and MongoDB.
+func ValidateWriteQueryForKind(kind, raw string, batchSize int) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	switch k {
+	case "mongodb":
+		if batchSize > 1 {
+			return "", errors.New("MongoDB standalone connections do not support multi-statement atomic rollback transactions; execute 1 write operation per call")
+		}
+		return ValidateWriteMongoOp(raw)
+	case "clickhouse":
+		if batchSize > 1 {
+			return "", errors.New("ClickHouse does not support multi-statement atomic rollback transactions; execute 1 statement per call")
+		}
+		return validateWriteSQL(raw, false)
+	case "mysql":
+		if batchSize > 1 {
+			return validateWriteSQL(raw, true)
+		}
+		return validateWriteSQL(raw, false)
+	default:
+		return validateWriteSQL(raw, false)
+	}
+}
+
+// ValidateWriteMongoOp validates a MongoDB write specification when write access is enabled,
+// blocking collection/database drops and blocking empty-filter update/delete wipes.
+func ValidateWriteMongoOp(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("MongoDB write operation is empty")
+	}
+	var spec map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
+		return "", fmt.Errorf(`MongoDB write must be JSON (e.g. {"collection":"users","op":"insertOne","document":{...}}): %w`, err)
+	}
+	col, _ := spec["collection"].(string)
+	if strings.TrimSpace(col) == "" {
+		return "", errors.New(`MongoDB write requires a non-empty "collection" field`)
+	}
+	op, _ := spec["op"].(string)
+	if strings.TrimSpace(op) == "" {
+		if alt, _ := spec["action"].(string); strings.TrimSpace(alt) != "" {
+			op = alt
+			spec["op"] = op
+		}
+	}
+	switch op {
+	case "insertOne":
+		if _, ok := spec["document"].(map[string]any); !ok {
+			return "", errors.New(`MongoDB insertOne requires a JSON object "document"`)
+		}
+	case "insertMany":
+		docs, ok := spec["documents"].([]any)
+		if !ok || len(docs) == 0 {
+			return "", errors.New(`MongoDB insertMany requires a non-empty "documents" array`)
+		}
+	case "updateOne", "updateMany":
+		flt, ok := spec["filter"].(map[string]any)
+		if !ok || len(flt) == 0 {
+			return "", fmt.Errorf("MongoDB %s without a non-empty filter is blocked by safety guardrail to prevent full-collection modification", op)
+		}
+		if _, uok := spec["update"].(map[string]any); !uok {
+			return "", fmt.Errorf(`MongoDB %s requires a JSON object "update" (e.g. {"$set": {...}})`, op)
+		}
+	case "deleteOne", "deleteMany":
+		flt, ok := spec["filter"].(map[string]any)
+		if !ok || len(flt) == 0 {
+			return "", fmt.Errorf("MongoDB %s without a non-empty filter is blocked by safety guardrail to prevent full-collection wipe", op)
+		}
+	default:
+		return "", fmt.Errorf("unsupported or blocked MongoDB write op %q (allowed: insertOne, insertMany, updateOne, updateMany, deleteOne, deleteMany)", op)
+	}
+	out, err := json.Marshal(spec)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func validateWriteSQL(raw string, mysqlBatch bool) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", errors.New("SQL statement is empty")
@@ -208,6 +400,9 @@ func ValidateWriteSQL(raw string) (string, error) {
 
 	if strings.Contains(scrubbed, ";") {
 		return "", errors.New("multiple SQL statements in a single call are not allowed")
+	}
+	if mysqlBatch && (!mysqlBatchLead.MatchString(scrubbed) || strings.Contains(cleaned, "/*!") || strings.Contains(strings.ToUpper(cleaned), "/*M!")) {
+		return "", errors.New("MySQL batches require INSERT / UPDATE / DELETE / REPLACE on transactional tables without executable comments")
 	}
 	if !sqlWriteAllowedLead.MatchString(scrubbed) {
 		return "", errors.New("only INSERT / UPDATE / DELETE / REPLACE / MERGE / CREATE / ALTER statements are allowed in db_execute (use db_query for SELECT)")
@@ -501,7 +696,7 @@ var outboundSecretRules = []secretRedactionRule{
 	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{24,}\b`), "[REDACTED_GH_TOKEN]"},
 	{regexp.MustCompile(`\blh_live_[A-Za-z0-9_-]{12,}\b`), "[REDACTED_HUB_TOKEN]"},
 	{regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._-]{20,}\b`), "${1}[REDACTED_TOKEN]"},
-	{regexp.MustCompile(`(?i)((?:postgres|postgresql|mysql|redis|mongodb|amqp|http|https)://[^:\s/@]+:)([^@\s/]+)(@)`), "${1}[REDACTED]${3}"},
+	{regexp.MustCompile(`(?i)((?:postgres|postgresql|mysql|redis|mongodb|mongodb\+srv|clickhouse|sqlserver|mssql|oracle|amqp|http|https)://[^:\s/@]+:)([^@\s/]+)(@)`), "${1}[REDACTED]${3}"},
 	{regexp.MustCompile(`(?i)((?:password|passwd|secret|api_key|apikey|access_token|private_key)\s*[:=]\s*["']?)([^\s"',;}{]{6,})`), "${1}[REDACTED]"},
 }
 

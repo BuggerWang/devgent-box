@@ -250,9 +250,13 @@ func NewManager(dialer TunnelDialer, eph *vault.EphemeralStore) *Manager {
 		ephemeral: eph,
 		pools:     pools,
 		drivers: map[string]SQLDriver{
-			"postgres": postgresDriver{pools: pools},
-			"mysql":    mysqlDriver{pools: pools},
-			"sqlite":   sqliteDriver{},
+			"postgres":   postgresDriver{pools: pools},
+			"mysql":      mysqlDriver{pools: pools},
+			"sqlite":     sqliteDriver{},
+			"clickhouse": clickhouseDriver{pools: pools},
+			"mssql":      mssqlDriver{pools: pools},
+			"oracle":     oracleDriver{pools: pools},
+			"mongodb":    mongoDriver{pools: pools},
 		},
 		dbHist:          make(map[string]*telemetry.RingBuffer[DBMetricPoint]),
 		prevQPS:         make(map[string]qpsSample),
@@ -326,6 +330,9 @@ func WithDatabase(cfg *store.DatabaseConfig, database string) (*store.DatabaseCo
 	if cp.Kind == "postgres" && cp.DefaultSchema != "" && !strings.EqualFold(cp.DefaultSchema, "public") {
 		cp.DefaultSchema = "public"
 	}
+	if cp.Kind == "mssql" && cp.DefaultSchema != "" && !strings.EqualFold(cp.DefaultSchema, "dbo") {
+		cp.DefaultSchema = "dbo"
+	}
 	return &cp, nil
 }
 
@@ -337,6 +344,14 @@ func DefaultDatabaseFor(cfg *store.DatabaseConfig) string {
 	switch cfg.Kind {
 	case "postgres":
 		return "postgres"
+	case "clickhouse":
+		return "default"
+	case "mssql":
+		return "master"
+	case "oracle":
+		return "ORCL"
+	case "mongodb":
+		return "test"
 	case "sqlite":
 		return "main"
 	default:
@@ -346,12 +361,28 @@ func DefaultDatabaseFor(cfg *store.DatabaseConfig) string {
 
 // DefaultSchemaFor returns the configured default schema or engine convention.
 func DefaultSchemaFor(cfg *store.DatabaseConfig) string {
+	if cfg.Kind == "mongodb" {
+		// In MongoDB, DefaultSchema optionally stores authSource while DBName is the active database
+		if s := strings.TrimSpace(cfg.DBName); s != "" {
+			return s
+		}
+		return "test"
+	}
 	if s := strings.TrimSpace(cfg.DefaultSchema); s != "" {
 		return s
 	}
 	switch cfg.Kind {
 	case "postgres":
 		return "public"
+	case "mssql":
+		return "dbo"
+	case "oracle":
+		return strings.ToUpper(strings.TrimSpace(cfg.Username))
+	case "clickhouse":
+		if s := strings.TrimSpace(cfg.DBName); s != "" {
+			return s
+		}
+		return "default"
 	case "mysql":
 		return strings.TrimSpace(cfg.DBName)
 	case "sqlite":
@@ -370,7 +401,8 @@ func ResolveEffectiveSchema(cfg *store.DatabaseConfig, requested string) (string
 	if target == "" {
 		return "", nil
 	}
-	if cfg.Kind == "postgres" && strings.EqualFold(target, "public") {
+	if (cfg.Kind == "postgres" && strings.EqualFold(target, "public")) ||
+		(cfg.Kind == "mssql" && strings.EqualFold(target, "dbo")) {
 		return target, nil
 	}
 	if err := policy.ValidateSchemaName(target, cfg.AllowedSchemas); err != nil {
@@ -555,7 +587,7 @@ func (m *Manager) ListSchemas(ctx context.Context, cfg *store.DatabaseConfig, se
 	}
 
 	allowed := rawSchemas
-	if eff.Kind != "postgres" {
+	if eff.Kind != "postgres" && eff.Kind != "mssql" {
 		allowed = policy.FilterAllowedSchemas(rawSchemas, eff.AllowedSchemas)
 	}
 	defSchema := DefaultSchemaFor(eff)
@@ -710,7 +742,7 @@ func (m *Manager) QueryReadOnly(ctx context.Context, cfg *store.DatabaseConfig, 
 	if err != nil {
 		return QueryResult{}, err
 	}
-	safeSQL, err := policy.ValidateReadOnlySQL(rawSQL, eff.MaxRows)
+	safeSQL, err := policy.ValidateReadOnlySQLForKind(eff.Kind, rawSQL, eff.MaxRows)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -743,6 +775,13 @@ func (m *Manager) ExecuteWrite(ctx context.Context, cfg *store.DatabaseConfig, s
 	return m.ExecuteWriteBatch(ctx, cfg, schema, []string{rawSQL})
 }
 
+func batchFailure(index int, cause, rollbackErr error) error {
+	if rollbackErr != nil {
+		return fmt.Errorf("statement #%d failed: %w (rollback failed: %v; outcome unknown, verify before retrying)", index, cause, rollbackErr)
+	}
+	return fmt.Errorf("statement #%d failed (transaction rolled back): %w", index, cause)
+}
+
 const maxAtomicBatchStatements = 50
 
 // ExecuteWriteBatch runs one or more guardrail-checked write SQL statements inside a single
@@ -768,7 +807,7 @@ func (m *Manager) ExecuteWriteBatch(ctx context.Context, cfg *store.DatabaseConf
 	}
 	safeSQLs := make([]string, 0, len(rawSQLs))
 	for i, raw := range rawSQLs {
-		cleaned, vErr := policy.ValidateWriteSQL(raw)
+		cleaned, vErr := policy.ValidateWriteQueryForKind(eff.Kind, raw, len(rawSQLs))
 		if vErr != nil {
 			if len(rawSQLs) == 1 {
 				return ExecResult{}, vErr
@@ -813,7 +852,7 @@ func (m *Manager) Explain(ctx context.Context, cfg *store.DatabaseConfig, schema
 	if err != nil {
 		return "", err
 	}
-	safeSQL, err := policy.ValidateReadOnlySQL(rawSQL, eff.MaxRows)
+	safeSQL, err := policy.ValidateReadOnlySQLForKind(eff.Kind, rawSQL, eff.MaxRows)
 	if err != nil {
 		return "", err
 	}
@@ -912,13 +951,17 @@ func (m *Manager) GetRedisMetrics(ctx context.Context, cfg *store.DatabaseConfig
 }
 
 func (m *Manager) RedisScan(ctx context.Context, cfg *store.DatabaseConfig, pattern string, cursor uint64, count int64) (RedisScanResult, error) {
+	return m.RedisScanWithPreview(ctx, cfg, pattern, cursor, count, true)
+}
+
+func (m *Manager) RedisScanWithPreview(ctx context.Context, cfg *store.DatabaseConfig, pattern string, cursor uint64, count int64, preview bool) (RedisScanResult, error) {
 	eff := m.effectiveConfig(cfg)
 	releaseSlot, err := m.pools.acquireSlot(ctx, eff.ID)
 	if err != nil {
 		return RedisScanResult{}, err
 	}
 	defer releaseSlot()
-	return scanRedisKeys(ctx, m.pools, eff, m.dialer, pattern, cursor, count)
+	return scanRedisKeys(ctx, m.pools, eff, m.dialer, pattern, cursor, count, preview)
 }
 
 func (m *Manager) RedisGetKey(ctx context.Context, cfg *store.DatabaseConfig, key string) (RedisKeyDetail, error) {

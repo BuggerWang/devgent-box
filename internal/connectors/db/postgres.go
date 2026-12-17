@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/jackc/pgx/v5"
 )
 
 type postgresDriver struct {
@@ -240,7 +240,12 @@ func (d postgresDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.Databa
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("begin write tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	rollback := func() error {
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return tx.Rollback(cleanup)
+	}
+	defer rollback()
 
 	timeoutMs := cfg.TimeoutMs
 	if timeoutMs <= 0 || timeoutMs > 30000 {
@@ -261,7 +266,7 @@ func (d postgresDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.Databa
 			rows, err := tx.Query(ctx, safeSQL)
 			if err != nil {
 				if len(safeSQLs) > 1 {
-					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+					return ExecResult{}, batchFailure(i+1, err, rollback())
 				}
 				return ExecResult{}, err
 			}
@@ -276,7 +281,7 @@ func (d postgresDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.Databa
 				if err != nil {
 					rows.Close()
 					if len(safeSQLs) > 1 {
-						return ExecResult{}, fmt.Errorf("statement #%d scan failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+						return ExecResult{}, batchFailure(i+1, err, rollback())
 					}
 					return ExecResult{}, err
 				}
@@ -289,12 +294,12 @@ func (d postgresDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.Databa
 					break
 				}
 			}
+			rows.Close()
 			tag := rows.CommandTag()
 			rErr := rows.Err()
-			rows.Close()
 			if rErr != nil {
 				if len(safeSQLs) > 1 {
-					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), rErr)
+					return ExecResult{}, batchFailure(i+1, rErr, rollback())
 				}
 				return ExecResult{}, rErr
 			}
@@ -305,7 +310,7 @@ func (d postgresDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.Databa
 			tag, err := tx.Exec(ctx, safeSQL)
 			if err != nil {
 				if len(safeSQLs) > 1 {
-					return ExecResult{}, fmt.Errorf("statement #%d failed (rolled back all %d statements): %w", i+1, len(safeSQLs), err)
+					return ExecResult{}, batchFailure(i+1, err, rollback())
 				}
 				return ExecResult{}, err
 			}
@@ -316,7 +321,7 @@ func (d postgresDriver) ExecuteWriteBatch(ctx context.Context, cfg *store.Databa
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return ExecResult{}, fmt.Errorf("commit write tx: %w", err)
+		return ExecResult{}, fmt.Errorf("commit outcome unknown, verify before retrying: %w", err)
 	}
 
 	out := ExecResult{
