@@ -1022,6 +1022,7 @@ export interface ProjectProfile {
 export interface AISettings {
   base_url: string;
   model: string;
+  models?: string[];
   api_key?: string;
   has_api_key: boolean;
 }
@@ -1045,6 +1046,8 @@ export interface ServiceRuntime {
   exit_code: number;
   started_at?: string;
   stopped_at?: string;
+  env_slug?: string;
+  toolchains?: string[];
   env_injected: number;
   log_lines: number;
 }
@@ -1314,8 +1317,13 @@ export const api = {
       method: 'POST',
     }),
   getAISettings: () => req<AISettings>('/api/settings/ai'),
-  saveAISettings: (body: { base_url: string; model: string; api_key?: string }) =>
+  saveAISettings: (body: { base_url: string; model: string; models?: string[]; api_key?: string }) =>
     req<AISettings>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(body) }),
+  fetchAIModels: (body: { base_url: string; api_key?: string }) =>
+    req<{ models: string[]; count: number; cached?: boolean }>('/api/settings/ai/models', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   listRunbooks: (wsId: string) => req<ProjectRunbook[]>(`/api/workspaces/${wsId}/runbooks`),
   upsertRunbook: (wsId: string, body: Partial<ProjectRunbook>) =>
     req<ProjectRunbook>(`/api/workspaces/${wsId}/runbooks`, { method: 'POST', body: JSON.stringify(body) }),
@@ -1497,6 +1505,66 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ server_name, disable_in_client, expose_mode }),
     }),
+
+  // Orthogonal Guardrail Policy Profiles, Multi-Language Toolchains & Polymorphic Environments
+  listPolicyProfiles: () => req<PolicyProfile[]>('/api/policy-profiles'),
+  createPolicyProfile: (body: Partial<PolicyProfile>) =>
+    req<PolicyProfile>('/api/policy-profiles', { method: 'POST', body: JSON.stringify(body) }),
+  updatePolicyProfile: (id: string, body: Partial<PolicyProfile>) =>
+    req<PolicyProfile>(`/api/policy-profiles/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deletePolicyProfile: (id: string) =>
+    req<{ deleted: boolean }>(`/api/policy-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listToolchains: () => req<ToolchainRecord[]>('/api/toolchains'),
+  createToolchain: (body: Partial<ToolchainRecord>) =>
+    req<ToolchainRecord>('/api/toolchains', { method: 'POST', body: JSON.stringify(body) }),
+  updateToolchain: (id: string, body: Partial<ToolchainRecord>) =>
+    req<ToolchainRecord>(`/api/toolchains/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteToolchain: (id: string) =>
+    req<{ deleted: boolean }>(`/api/toolchains/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  scanToolchains: (workspace_id = '') =>
+    req<{ scanned: number; toolchains: ToolchainRecord[] }>('/api/toolchains/scan', {
+      method: 'POST',
+      body: JSON.stringify({ workspace_id }),
+    }),
+
+  listEnvironments: (wsId: string) =>
+    req<ResolvedEnvironment[]>(`/api/workspaces/${encodeURIComponent(wsId)}/environments`),
+  createEnvironment: (wsId: string, body: Partial<ResolvedEnvironment>) =>
+    req<ResolvedEnvironment>(`/api/workspaces/${encodeURIComponent(wsId)}/environments`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateEnvironment: (envId: string, body: Partial<ResolvedEnvironment>) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteEnvironment: (envId: string) =>
+    req<{ deleted: boolean }>(`/api/environments/${encodeURIComponent(envId)}`, { method: 'DELETE' }),
+  activateEnvironment: (envId: string) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/activate`, { method: 'POST' }),
+  cloneEnvironment: (envId: string, body: CloneEnvironmentParams) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  compareEnvironments: (wsId: string, a: string, b: string) =>
+    req<EnvironmentComparison>(
+      `/api/workspaces/${encodeURIComponent(wsId)}/environments/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`
+    ),
+  upsertEnvironmentMount: (envId: string, body: Partial<EnvironmentMount>) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/mounts`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateEnvironmentMount: (mountId: string, body: Partial<EnvironmentMount>) =>
+    req<ResolvedEnvironment>(`/api/environment-mounts/${encodeURIComponent(mountId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteEnvironmentMount: (mountId: string) =>
+    req<ResolvedEnvironment>(`/api/environment-mounts/${encodeURIComponent(mountId)}`, { method: 'DELETE' }),
 };
 
 export interface ClientMCPServer {
@@ -1550,4 +1618,166 @@ export interface RulesSyncStatus {
   workspace_path: string;
   targets: IDERuleTargetStatus[];
   preview_markdown: string;
+}
+
+export type ActionGate = 'allow' | 'ask' | 'deny' | '';
+
+export interface GuardrailSpec {
+  data_mutate?: ActionGate;
+  process_lifecycle?: ActionGate;
+  host_exec?: ActionGate;
+  fs_write?: ActionGate;
+  traffic_replay?: ActionGate;
+  query_timeout_ms?: number;
+  max_rows?: number;
+  force_ro_tx?: boolean;
+  log_tail_only?: boolean;
+  log_max_lines?: number;
+}
+
+export interface PolicyUIMeta {
+  color: string;
+  icon: string;
+  banner: boolean;
+  badge?: string;
+}
+
+export interface PolicyProfile {
+  id: string;
+  name: string;
+  description: string;
+  is_builtin: boolean;
+  spec: GuardrailSpec;
+  ui_meta: PolicyUIMeta;
+  created_at: string;
+}
+
+export interface ToolchainRecord {
+  id: string;
+  alias: string;
+  kind: 'conda' | 'venv' | 'jdk' | 'node' | 'go' | 'custom' | string;
+  version: string;
+  home_dir: string;
+  bin_dir: string;
+  extra_env: Record<string, string>;
+  source: 'auto' | 'manual' | string;
+  note: string;
+  created_at: string;
+}
+
+export interface MountConfig {
+  database_override?: string;
+  schema_override?: string;
+  redis_db_override?: number;
+  key_prefix?: string;
+  index_override?: string;
+  work_dir?: string;
+  log_paths?: string[];
+  containers?: string[];
+  port_override?: number;
+  base_url?: string;
+}
+
+export interface EnvironmentMount {
+  id: string;
+  env_id: string;
+  slot_kind: 'datastore' | 'workload' | 'toolchain' | 'env_group';
+  slot_key: string;
+  target_type: 'database' | 'redis' | 'search' | 'ssh' | 'local_service' | 'toolchain' | 'env_vault';
+  target_id: string;
+  is_default: boolean;
+  config: MountConfig;
+  policy_override: GuardrailSpec;
+  enabled: boolean;
+  note: string;
+  created_at: string;
+  inherited: boolean;
+  inherited_from_env_id?: string;
+  inherited_from_slug?: string;
+  inherited_from_name?: string;
+  overrides_parent: boolean;
+  parent_env_slug?: string;
+  target_alias?: string;
+  target_kind?: string;
+  target_endpoint?: string;
+  target_writable: boolean;
+  target_missing?: boolean;
+  effective_guardrail: GuardrailSpec;
+  guardrail_summary?: string[];
+}
+
+export interface ResolvedEnvironment {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  base_env_id: string;
+  base_env_slug?: string;
+  base_env_name?: string;
+  inheritance_chain?: string[];
+  policy_profile_id: string;
+  policy_override: GuardrailSpec;
+  policy_profile: PolicyProfile;
+  effective_policy: GuardrailSpec;
+  guardrail_summary: string[];
+  is_active: boolean;
+  sort_order: number;
+  note: string;
+  created_at: string;
+  mounts: EnvironmentMount[];
+  own_mount_count: number;
+  inherited_mount_count: number;
+}
+
+export interface CloneEnvironmentParams {
+  slug: string;
+  name: string;
+  mode: 'snapshot' | 'inherit';
+  policy_profile_id?: string;
+  copy_env_vars: boolean;
+  activate: boolean;
+  note?: string;
+}
+
+export interface PolicyDiffItem {
+  field: string;
+  value_a: string;
+  value_b: string;
+}
+
+export interface MountDiffItem {
+  slot_kind: string;
+  slot_key: string;
+  status: 'identical' | 'changed' | 'only_in_a' | 'only_in_b';
+  differences?: string[];
+  mount_a?: EnvironmentMount;
+  mount_b?: EnvironmentMount;
+}
+
+export interface EnvVarKeyDiff {
+  key: string;
+  status: 'both_set' | 'only_in_a' | 'only_in_b' | 'missing_value';
+  in_a: boolean;
+  in_b: boolean;
+  secret_a?: boolean;
+  secret_b?: boolean;
+}
+
+export interface EnvironmentSummaryLite {
+  id: string;
+  slug: string;
+  name: string;
+  base_env_slug?: string;
+  policy_name: string;
+  ui_meta: PolicyUIMeta;
+  effective_policy: GuardrailSpec;
+  mount_count: number;
+}
+
+export interface EnvironmentComparison {
+  env_a: EnvironmentSummaryLite;
+  env_b: EnvironmentSummaryLite;
+  policy_diffs: PolicyDiffItem[];
+  mount_diffs: MountDiffItem[];
+  env_key_diffs: EnvVarKeyDiff[];
 }

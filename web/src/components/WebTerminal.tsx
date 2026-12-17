@@ -3,6 +3,26 @@ import { Maximize2, Minimize2, Minus, Plus, RotateCw } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 
+function readTerminalTheme() {
+  if (typeof document === 'undefined') {
+    return {
+      background: '#090b10',
+      foreground: '#e4e7ef',
+      cursor: '#38bdf8',
+      selectionBackground: 'rgba(56,189,248,0.28)',
+    };
+  }
+  const styles = getComputedStyle(document.documentElement);
+  const bg = styles.getPropertyValue('--terminal-bg').trim() || '#090b10';
+  const accent = styles.getPropertyValue('--brand-accent').trim() || styles.getPropertyValue('--accent-primary').trim() || '#38bdf8';
+  return {
+    background: bg,
+    foreground: '#e6eaf0',
+    cursor: accent,
+    selectionBackground: 'rgba(148, 163, 184, 0.28)',
+  };
+}
+
 export function WebTerminal({ hostId, label }: { hostId: string; label: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -38,12 +58,7 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
       fontSize,
       lineHeight: 1.42,
       fontFamily: 'ui-monospace, "JetBrains Mono", "Fira Code", Menlo, monospace',
-      theme: {
-        background: '#090b10',
-        foreground: '#e4e7ef',
-        cursor: '#38bdf8',
-        selectionBackground: 'rgba(56,189,248,0.28)',
-      },
+      theme: readTerminalTheme(),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -120,11 +135,26 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
     return () => clearTimeout(t);
   }, [fullscreen]);
 
+  // Live-sync xterm palette whenever global theme or data-palette changes without dropping SSH session
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const mo = new MutationObserver(() => {
+      if (termRef.current) {
+        termRef.current.options.theme = readTerminalTheme();
+      }
+    });
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-palette'],
+    });
+    return () => mo.disconnect();
+  }, []);
+
   return (
     <div
       className={
         fullscreen
-          ? 'fixed inset-0 z-50 bg-[#090b10] flex flex-col'
+          ? 'fixed inset-0 z-50 bg-[var(--terminal-bg)] flex flex-col'
           : 'glass-card rounded-2xl overflow-hidden flex flex-col border border-[var(--border-subtle)]'
       }
     >
@@ -185,7 +215,7 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
         ref={containerRef}
         className="w-full p-3.5 flex-1"
         style={{
-          background: '#090b10',
+          background: 'var(--terminal-bg)',
           height: fullscreen ? 'calc(100vh - 46px)' : 'calc(100vh - 216px)',
           minHeight: fullscreen ? undefined : '520px',
         }}

@@ -11,7 +11,7 @@
 }
 
 /* ============================================================================
-   Devgent Box — Executive High-Contrast Design System (3 Palettes × Dark/Light)
+   Devgent Box — Executive High-Contrast Design System (6 Palettes × Dark/Light)
    Architecture:
    - 4 unmistakable surface luminance steps: base -> sidebar -> surface -> elevated
    - WCAG AA/AAA text hierarchy: main (>=16:1), sub (>=8:1), muted (>=4.8:1)
@@ -322,6 +322,309 @@ html.light-theme[data-palette="linear"] {
   --popover-shadow: 0 16px 36px -10px rgba(15, 23, 42, 0.18), 0 0 0 1px #c3d0df;
   --pill-bg: #e5ebf3;
   --pill-active-border: #c1cfe0;
+}
+
+/* 4. CELADON — 青釉寒玉 (Deep Celadon Slate & Song Jade Teal) */
+html[data-palette="celadon"] {
+  --bg-base: #080d0f;
+  --bg-sidebar: #0c1417;
+  --bg-header: #0c1417;
+  --bg-surface: #111a1e;
+  --bg-surface-solid: #111a1e;
+  --surface-hi: #152126;
+  --bg-elevated: #1a272d;
+  --bg-hover: rgba(226, 242, 244, 0.055);
+  --grid-dot: rgba(148, 179, 184, 0.13);
+  --ambient-glow: rgba(20, 184, 166, 0.12);
+  --ambient-glow-2: rgba(56, 189, 248, 0.06);
+
+  --border-subtle: rgba(214, 234, 237, 0.12);
+  --border-bright: rgba(214, 234, 237, 0.25);
+  --border-rim: rgba(255, 255, 255, 0.06);
+
+  --text-main: #f1f7f8;
+  --text-sub: #b0c4c7;
+  --text-muted: #7f979c;
+
+  --cta-bg: #f1f7f8;
+  --cta-fg: #080d0f;
+  --cta-hover: #dce9eb;
+  --cta-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent-primary: #14b8a6;
+  --accent-soft: rgba(20, 184, 166, 0.15);
+  --accent-border: rgba(20, 184, 166, 0.36);
+  --accent-cyan: #2dd4bf;
+  --accent-indigo: #818cf8;
+  --accent-emerald: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+
+  --brand-from: #122126;
+  --brand-to: #0b1417;
+  --brand-accent: #2dd4bf;
+  --brand-stroke: #f1f7f8;
+
+  --terminal-bg: #070b0d;
+  --input-bg: #0b1215;
+  --ring-track: rgba(214, 234, 237, 0.11);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.44), 0 8px 24px -16px rgba(0, 0, 0, 0.68);
+  --card-hover-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), 0 12px 28px -16px rgba(0, 0, 0, 0.74);
+  --popover-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(214, 234, 237, 0.13);
+  --pill-bg: #18242a;
+  --pill-active-border: rgba(214, 234, 237, 0.17);
+}
+
+html.light-theme[data-palette="celadon"] {
+  --bg-base: #ebf2f3;
+  --bg-sidebar: #f4f8f9;
+  --bg-header: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-solid: #ffffff;
+  --surface-hi: #ffffff;
+  --bg-elevated: #e1ecee;
+  --bg-hover: rgba(13, 30, 34, 0.05);
+  --grid-dot: rgba(15, 42, 46, 0.085);
+  --ambient-glow: rgba(15, 118, 110, 0.075);
+  --ambient-glow-2: rgba(14, 116, 144, 0.05);
+
+  --border-subtle: #cddce0;
+  --border-bright: #9fb8bf;
+  --border-rim: rgba(255, 255, 255, 0.96);
+
+  --text-main: #0d191c;
+  --text-sub: #33484d;
+  --text-muted: #526a70;
+
+  --cta-bg: #0f1e22;
+  --cta-fg: #ffffff;
+  --cta-hover: #1d3136;
+  --cta-shadow: 0 1px 2px rgba(13, 25, 28, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --accent-primary: #0f766e;
+  --accent-soft: rgba(15, 118, 110, 0.10);
+  --accent-border: rgba(15, 118, 110, 0.29);
+  --accent-cyan: #0e7490;
+  --accent-indigo: #4338ca;
+  --accent-emerald: #047857;
+  --accent-amber: #b45309;
+  --accent-rose: #be123c;
+
+  --brand-from: #112226;
+  --brand-to: #1b343a;
+  --brand-accent: #2dd4bf;
+  --brand-stroke: #f8fcfc;
+
+  --terminal-bg: #0c1417;
+  --input-bg: #ffffff;
+  --ring-track: #d5e4e7;
+  --card-shadow: 0 1px 2px rgba(13, 25, 28, 0.06), 0 4px 12px -6px rgba(13, 25, 28, 0.08);
+  --card-hover-shadow: 0 2px 6px rgba(13, 25, 28, 0.08), 0 10px 22px -10px rgba(13, 25, 28, 0.12);
+  --popover-shadow: 0 16px 36px -10px rgba(13, 25, 28, 0.18), 0 0 0 1px #bed1d6;
+  --pill-bg: #e2edef;
+  --pill-active-border: #bcd0d5;
+}
+
+/* 5. AMETHYST — 暮紫玄晶 (Twilight Obsidian & Iris Violet) */
+html[data-palette="amethyst"] {
+  --bg-base: #0b0a10;
+  --bg-sidebar: #100f18;
+  --bg-header: #100f18;
+  --bg-surface: #15131f;
+  --bg-surface-solid: #15131f;
+  --surface-hi: #1b1828;
+  --bg-elevated: #211d30;
+  --bg-hover: rgba(236, 233, 254, 0.055);
+  --grid-dot: rgba(167, 159, 196, 0.13);
+  --ambient-glow: rgba(139, 92, 246, 0.13);
+  --ambient-glow-2: rgba(99, 102, 241, 0.065);
+
+  --border-subtle: rgba(226, 221, 247, 0.12);
+  --border-bright: rgba(226, 221, 247, 0.25);
+  --border-rim: rgba(255, 255, 255, 0.065);
+
+  --text-main: #f5f3fb;
+  --text-sub: #bdb7d4;
+  --text-muted: #8c85a6;
+
+  --cta-bg: #f5f3fb;
+  --cta-fg: #0b0a10;
+  --cta-hover: #e5e0f5;
+  --cta-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent-primary: #9d74f7;
+  --accent-soft: rgba(139, 92, 246, 0.16);
+  --accent-border: rgba(139, 92, 246, 0.38);
+  --accent-cyan: #a78bfa;
+  --accent-indigo: #818cf8;
+  --accent-emerald: #22c55e;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+
+  --brand-from: #1c172e;
+  --brand-to: #110e1c;
+  --brand-accent: #a78bfa;
+  --brand-stroke: #f5f3fb;
+
+  --terminal-bg: #09080e;
+  --input-bg: #0f0d17;
+  --ring-track: rgba(226, 221, 247, 0.11);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.46), 0 8px 24px -16px rgba(0, 0, 0, 0.7);
+  --card-hover-shadow: 0 2px 6px rgba(0, 0, 0, 0.52), 0 12px 28px -16px rgba(0, 0, 0, 0.76);
+  --popover-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(226, 221, 247, 0.13);
+  --pill-bg: #201c2f;
+  --pill-active-border: rgba(226, 221, 247, 0.17);
+}
+
+html.light-theme[data-palette="amethyst"] {
+  --bg-base: #f0eff6;
+  --bg-sidebar: #f7f6fb;
+  --bg-header: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-solid: #ffffff;
+  --surface-hi: #ffffff;
+  --bg-elevated: #e7e5f2;
+  --bg-hover: rgba(24, 18, 43, 0.05);
+  --grid-dot: rgba(30, 24, 54, 0.085);
+  --ambient-glow: rgba(109, 40, 217, 0.07);
+  --ambient-glow-2: rgba(79, 70, 229, 0.045);
+
+  --border-subtle: #d8d4e8;
+  --border-bright: #b4add0;
+  --border-rim: rgba(255, 255, 255, 0.96);
+
+  --text-main: #141122;
+  --text-sub: #3e3856;
+  --text-muted: #5f5878;
+
+  --cta-bg: #171326;
+  --cta-fg: #ffffff;
+  --cta-hover: #282240;
+  --cta-shadow: 0 1px 2px rgba(20, 17, 34, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --accent-primary: #6d28d9;
+  --accent-soft: rgba(109, 40, 217, 0.10);
+  --accent-border: rgba(109, 40, 217, 0.28);
+  --accent-cyan: #6d28d9;
+  --accent-indigo: #4338ca;
+  --accent-emerald: #047857;
+  --accent-amber: #b45309;
+  --accent-rose: #be123c;
+
+  --brand-from: #1b1530;
+  --brand-to: #2a214a;
+  --brand-accent: #a78bfa;
+  --brand-stroke: #ffffff;
+
+  --terminal-bg: #0f0d18;
+  --input-bg: #ffffff;
+  --ring-track: #dedaf0;
+  --card-shadow: 0 1px 2px rgba(20, 17, 34, 0.06), 0 4px 12px -6px rgba(20, 17, 34, 0.08);
+  --card-hover-shadow: 0 2px 6px rgba(20, 17, 34, 0.08), 0 10px 22px -10px rgba(20, 17, 34, 0.12);
+  --popover-shadow: 0 16px 36px -10px rgba(20, 17, 34, 0.18), 0 0 0 1px #cbc5e0;
+  --pill-bg: #e8e5f3;
+  --pill-active-border: #c7c1df;
+}
+
+/* 6. GRAPHITE — 素墨纯银 (Pure Carbon Ink & Sterling Monochrome) */
+html[data-palette="graphite"] {
+  --bg-base: #09090b;
+  --bg-sidebar: #0e0e11;
+  --bg-header: #0e0e11;
+  --bg-surface: #141417;
+  --bg-surface-solid: #141417;
+  --surface-hi: #19191d;
+  --bg-elevated: #1f1f24;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --grid-dot: rgba(161, 161, 170, 0.12);
+  --ambient-glow: rgba(228, 228, 231, 0.075);
+  --ambient-glow-2: rgba(161, 161, 170, 0.045);
+
+  --border-subtle: rgba(228, 228, 231, 0.12);
+  --border-bright: rgba(228, 228, 231, 0.25);
+  --border-rim: rgba(255, 255, 255, 0.06);
+
+  --text-main: #f4f4f5;
+  --text-sub: #bebec6;
+  --text-muted: #8b8b95;
+
+  --cta-bg: #f4f4f5;
+  --cta-fg: #09090b;
+  --cta-hover: #e4e4e7;
+  --cta-shadow: 0 1px 2px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent-primary: #d4d4d8;
+  --accent-soft: rgba(212, 212, 216, 0.14);
+  --accent-border: rgba(212, 212, 216, 0.34);
+  --accent-cyan: #e4e4e7;
+  --accent-indigo: #a1a1aa;
+  --accent-emerald: #22c55e;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+
+  --brand-from: #1c1c20;
+  --brand-to: #101013;
+  --brand-accent: #e4e4e7;
+  --brand-stroke: #f4f4f5;
+
+  --terminal-bg: #08080a;
+  --input-bg: #0d0d10;
+  --ring-track: rgba(228, 228, 231, 0.11);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.46), 0 8px 24px -16px rgba(0, 0, 0, 0.7);
+  --card-hover-shadow: 0 2px 6px rgba(0, 0, 0, 0.52), 0 12px 28px -16px rgba(0, 0, 0, 0.76);
+  --popover-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(228, 228, 231, 0.13);
+  --pill-bg: #1e1e23;
+  --pill-active-border: rgba(228, 228, 231, 0.17);
+}
+
+html.light-theme[data-palette="graphite"] {
+  --bg-base: #f3f4f6;
+  --bg-sidebar: #f8f9fa;
+  --bg-header: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-solid: #ffffff;
+  --surface-hi: #ffffff;
+  --bg-elevated: #e8eaed;
+  --bg-hover: rgba(24, 24, 27, 0.05);
+  --grid-dot: rgba(24, 24, 27, 0.08);
+  --ambient-glow: rgba(39, 39, 42, 0.055);
+  --ambient-glow-2: rgba(82, 82, 91, 0.04);
+
+  --border-subtle: #d6d8dc;
+  --border-bright: #aeb2b9;
+  --border-rim: rgba(255, 255, 255, 0.96);
+
+  --text-main: #111113;
+  --text-sub: #3f3f46;
+  --text-muted: #5d5d66;
+
+  --cta-bg: #18181b;
+  --cta-fg: #ffffff;
+  --cta-hover: #27272a;
+  --cta-shadow: 0 1px 2px rgba(24, 24, 27, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --accent-primary: #27272a;
+  --accent-soft: rgba(39, 39, 42, 0.09);
+  --accent-border: rgba(39, 39, 42, 0.28);
+  --accent-cyan: #27272a;
+  --accent-indigo: #4338ca;
+  --accent-emerald: #047857;
+  --accent-amber: #b45309;
+  --accent-rose: #be123c;
+
+  --brand-from: #18181b;
+  --brand-to: #2e2e33;
+  --brand-accent: #d4d4d8;
+  --brand-stroke: #ffffff;
+
+  --terminal-bg: #101013;
+  --input-bg: #ffffff;
+  --ring-track: #dfe1e5;
+  --card-shadow: 0 1px 2px rgba(24, 24, 27, 0.06), 0 4px 12px -6px rgba(24, 24, 27, 0.08);
+  --card-hover-shadow: 0 2px 6px rgba(24, 24, 27, 0.08), 0 10px 22px -10px rgba(24, 24, 27, 0.12);
+  --popover-shadow: 0 16px 36px -10px rgba(24, 24, 27, 0.18), 0 0 0 1px #c8cbd0;
+  --pill-bg: #e7e8ec;
+  --pill-active-border: #c5c8cf;
 }
 
 /* ============================================================================

@@ -60,6 +60,7 @@ export function ProjectPlansTab({
   aiSettings,
   onReload,
   onOpenAISettings,
+  onSwitchModel,
 }: {
   workspace: Workspace;
   currentBranch: string;
@@ -67,6 +68,7 @@ export function ProjectPlansTab({
   aiSettings: AISettings | null;
   onReload: () => Promise<void>;
   onOpenAISettings: () => void;
+  onSwitchModel?: (nextModel: string) => void;
 }) {
   const toast = useToast();
   const [statusFilter, setStatusFilter] = useState<string>('active');
@@ -633,12 +635,39 @@ export function ProjectPlansTab({
         title="AI 结合代码图谱生成实施规划"
         onClose={() => setShowAIModal(false)}
         footer={
-          <div className="flex justify-end gap-2">
-            <SecondaryButton onClick={() => setShowAIModal(false)}>取消</SecondaryButton>
-            <PrimaryButton onClick={handleGenerateAIPlan} disabled={aiGenerating || !aiRequirement.trim()}>
-              <Sparkles className={`w-4 h-4 ${aiGenerating ? 'animate-spin' : ''}`} />
-              {aiGenerating ? '生成中...' : '生成规划'}
-            </PrimaryButton>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {aiSettings?.base_url && (
+                <AetherSelect
+                  size="sm"
+                  leadingDot
+                  menuMinWidth={228}
+                  ariaLabel="选择规划生成模型"
+                  value={aiSettings.model || (aiSettings.models?.[0] ?? '')}
+                  options={(() => {
+                    const list = aiSettings.models ? [...aiSettings.models] : [];
+                    const cur = aiSettings.model?.trim();
+                    if (cur && !list.includes(cur)) list.unshift(cur);
+                    return list.map((m) => ({ value: m, label: m }));
+                  })()}
+                  onChange={(m) => onSwitchModel?.(m)}
+                  footerAction={{
+                    label: '管理 AI 接口与拉取模型列表…',
+                    onClick: () => {
+                      setShowAIModal(false);
+                      onOpenAISettings();
+                    },
+                  }}
+                />
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <SecondaryButton onClick={() => setShowAIModal(false)}>取消</SecondaryButton>
+              <PrimaryButton onClick={handleGenerateAIPlan} disabled={aiGenerating || !aiRequirement.trim()}>
+                <Sparkles className={`w-4 h-4 ${aiGenerating ? 'animate-spin' : ''}`} />
+                {aiGenerating ? '生成中...' : '生成规划'}
+              </PrimaryButton>
+            </div>
           </div>
         }
       >

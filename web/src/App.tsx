@@ -6,6 +6,7 @@ import {
   Database,
   FolderGit2,
   FolderOpen,
+  Layers,
   LayoutGrid,
   Moon,
   PanelLeftClose,
@@ -32,12 +33,14 @@ import { BrandMark } from './components/BrandMark';
 import { LiveActivityHUD } from './components/LiveActivityHUD';
 import {
   SettingsModal,
+  VALID_PALETTES,
   type GatewayHealthInfo,
   type PaletteID,
   type SettingsTab,
   type ThemeMode,
 } from './components/SettingsModal';
 import type { ProjectSubTab } from './pages/ProjectsPage';
+import type { EnvSubView } from './pages/EnvironmentsPage';
 import type { AccessSubTab } from './pages/AccessPage';
 import type { ExtSubTab } from './pages/ExtensionsPage';
 
@@ -46,10 +49,11 @@ const DataPage = lazy(() => import('./pages/DataPage').then((m) => ({ default: m
 const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
 const ServersPage = lazy(() => import('./pages/ServersPage').then((m) => ({ default: m.ServersPage })));
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
+const EnvironmentsPage = lazy(() => import('./pages/EnvironmentsPage').then((m) => ({ default: m.EnvironmentsPage })));
 const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then((m) => ({ default: m.ExtensionsPage })));
 const AccessPage = lazy(() => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })));
 
-type TabID = 'overview' | 'databases' | 'search' | 'servers' | 'projects' | 'extensions' | 'access';
+type TabID = 'overview' | 'databases' | 'search' | 'servers' | 'projects' | 'environments' | 'extensions' | 'access';
 
 const PAGE_TITLES: Record<TabID, string> = {
   overview: '总览',
@@ -57,6 +61,7 @@ const PAGE_TITLES: Record<TabID, string> = {
   search: '检索',
   servers: '服务器',
   projects: '项目',
+  environments: '环境',
   extensions: '扩展',
   access: '接入',
 };
@@ -65,6 +70,7 @@ function Shell() {
   const toast = useToast();
   const [tab, setTab] = useState<TabID>('overview');
   const [projectSubTab, setProjectSubTab] = useState<ProjectSubTab>('profile');
+  const [envSubView, setEnvSubView] = useState<EnvSubView>('resources');
   const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>('clients');
   const [extSubTab, setExtSubTab] = useState<ExtSubTab>('mcps');
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -77,12 +83,14 @@ function Shell() {
     () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: light)').matches
   );
   const isLight = themeMode === 'light' || (themeMode === 'system' && systemLight);
-  const [palette, setPalette] = useState<PaletteID>(
-    () => (localStorage.getItem('loreline-palette') as PaletteID) || 'magpie'
-  );
+  const [palette, setPalette] = useState<PaletteID>(() => {
+    const stored = localStorage.getItem('loreline-palette') as PaletteID | null;
+    return stored && VALID_PALETTES.includes(stored) ? stored : 'magpie';
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
+  const [aiSettingsVersion, setAiSettingsVersion] = useState(0);
   const [health, setHealth] = useState<GatewayHealthInfo | null>(null);
   const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
@@ -130,8 +138,14 @@ function Shell() {
       return;
     }
     if (target === 'env') {
-      setProjectSubTab('env');
-      setTab('projects');
+      setEnvSubView('vars');
+      setTab('environments');
+      return;
+    }
+    if (target === 'environments' || target.startsWith('environments:')) {
+      const sub = target.split(':')[1] as EnvSubView | undefined;
+      setEnvSubView(sub || 'resources');
+      setTab('environments');
       return;
     }
     if (target === 'projects') {
@@ -176,7 +190,8 @@ function Shell() {
       {
         label: '工作区',
         items: [
-          { id: 'projects' as TabID, label: '项目', keywords: 'project workspace git svn env secret bindings runbook service 项目 代码 密钥 关联 画像 服务', icon: FolderGit2, toneClass: 'text-indigo-400', badge: workspaces.length > 0 ? String(workspaces.length) : '' },
+          { id: 'projects' as TabID, label: '项目', keywords: 'project workspace git svn code plan runbook 项目 代码 规划 知识库 画像', icon: FolderGit2, toneClass: 'text-indigo-400', badge: workspaces.length > 0 ? String(workspaces.length) : '' },
+          { id: 'environments' as TabID, label: '环境', keywords: 'environment runtime conda python jdk node go service secret env 环境 服务 密钥 工具链 联调', icon: Layers, toneClass: 'text-teal-400', badge: '' },
         ],
       },
       {
@@ -471,11 +486,22 @@ function Shell() {
                       workspaces={workspaces}
                       activeWorkspace={activeWs ?? null}
                       initialSubTab={projectSubTab}
+                      aiSettingsVersion={aiSettingsVersion}
                       onSelectWorkspace={setActiveWsId}
                       onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
                       onWorkspacesChanged={loadWorkspaces}
                       onNavigate={handleNavigate}
                       onOpenSettings={openSettings}
+                    />
+                  )}
+                  {tab === 'environments' && (
+                    <EnvironmentsPage
+                      workspaces={workspaces}
+                      activeWorkspace={activeWs ?? null}
+                      initialView={envSubView}
+                      onSelectWorkspace={setActiveWsId}
+                      onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
+                      onNavigate={handleNavigate}
                     />
                   )}
                   {tab === 'extensions' && (
@@ -637,6 +663,7 @@ function Shell() {
         health={health}
         onChangeThemeMode={setThemeMode}
         onChangePalette={setPalette}
+        onAISettingsSaved={() => setAiSettingsVersion((v) => v + 1)}
         onClose={() => setSettingsOpen(false)}
       />
 

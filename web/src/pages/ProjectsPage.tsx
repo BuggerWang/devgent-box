@@ -37,14 +37,17 @@ import {
   type CodeGraphOverview,
   type DatabaseConfig,
   type PlaygroundResult,
+  type PolicyProfile,
   type ProjectHandoff,
   type ProjectPlan,
   type ProjectProfile,
   type ProjectRunbook,
   type ProjectService,
+  type ResolvedEnvironment,
   type SearchEngine,
   type ServiceLogLine,
   type SSHHost,
+  type ToolchainRecord,
   type Workspace,
   type WorkspaceBinding,
 } from '../lib/api';
@@ -63,6 +66,10 @@ import {
   useToast,
 } from '../components/Primitives';
 import { GitBranchSwitcher } from '../components/GitBranchSwitcher';
+import {
+  EnvironmentProtectiveBanner,
+  EnvironmentSwitcherPill,
+} from '../components/EnvironmentWorkbench';
 import {
   DatabaseTargetPicker,
   LocalSubdirPicker,
@@ -83,12 +90,13 @@ const RUNBOOK_CATEGORIES = [
   { value: 'architecture', label: '架构说明' },
 ];
 
-export type ProjectSubTab = 'profile' | 'bindings' | 'services' | 'plans' | 'runbooks' | 'handoffs' | 'env' | 'code';
+export type ProjectSubTab = 'profile' | 'environments' | 'bindings' | 'services' | 'plans' | 'runbooks' | 'handoffs' | 'env' | 'code';
 
 export function ProjectsPage({
   workspaces,
   activeWorkspace,
   initialSubTab = 'profile',
+  aiSettingsVersion = 0,
   onSelectWorkspace,
   onOpenCreateWorkspace,
   onWorkspacesChanged,
@@ -98,6 +106,7 @@ export function ProjectsPage({
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
   initialSubTab?: ProjectSubTab;
+  aiSettingsVersion?: number;
   onSelectWorkspace: (id: string) => void;
   onOpenCreateWorkspace: () => void;
   onWorkspacesChanged: () => void;
@@ -204,10 +213,20 @@ export function ProjectsPage({
   });
   const logEndRef = useRef<HTMLDivElement>(null);
 
+  // Orthogonal Multi-Environments, Guardrail Profiles & Host Toolchains
+  const [environments, setEnvironments] = useState<ResolvedEnvironment[]>([]);
+  const [policyProfiles, setPolicyProfiles] = useState<PolicyProfile[]>([]);
+  const [toolchains, setToolchains] = useState<ToolchainRecord[]>([]);
+  const [openCompareSignal, setOpenCompareSignal] = useState(0);
+  const activeEnvironment = useMemo(
+    () => environments.find((e) => e.is_active) || environments[0] || null,
+    [environments]
+  );
+
   const loadWorkspaceAll = async (wsId: string) => {
     setLoadingProfile(true);
     try {
-      const [prof, binds, dbs, srvs, srchs, rbs, svcs, branches, hnds, plns, cgOv, cgCons] = await Promise.all([
+      const [prof, binds, dbs, srvs, srchs, rbs, svcs, branches, hnds, plns, cgOv, cgCons, envs, polProfs, tcs] = await Promise.all([
         api.projectProfile(wsId),
         api.listBindings(wsId),
         api.listAllDatabases(),
@@ -220,6 +239,9 @@ export function ProjectsPage({
         api.listPlans(wsId).catch(() => []),
         api.codeGraphOverview(wsId, false).catch(() => null),
         api.codeGraphListConstraints(wsId).catch(() => []),
+        api.listEnvironments(wsId).catch(() => []),
+        api.listPolicyProfiles().catch(() => []),
+        api.listToolchains().catch(() => []),
       ]);
       setProfile(prof);
       setBindings(binds);
@@ -233,6 +255,9 @@ export function ProjectsPage({
       setPlans(plns);
       setCgOverview(cgOv);
       setConstraints(cgCons);
+      setEnvironments(envs);
+      setPolicyProfiles(polProfs);
+      setToolchains(tcs);
       if (svcs.length > 0 && (!activeSvcId || !svcs.some((x) => x.id === activeSvcId))) {
         setActiveSvcId(svcs[0].id);
       }
@@ -251,7 +276,43 @@ export function ProjectsPage({
         setAiForm({ base_url: s.base_url || '', model: s.model || '', api_key: '' });
       })
       .catch(() => {});
-  }, []);
+  }, [aiSettingsVersion]);
+
+  const openAISettingsModal = () => {
+    if (onOpenSettings) {
+      onOpenSettings('ai');
+      return;
+    }
+    setAiForm({
+      base_url: aiSettings?.base_url || '',
+      model: aiSettings?.model || '',
+      api_key: '',
+    });
+    setAiModalOpen(true);
+  };
+
+  const aiModelOptions = useMemo(() => {
+    const list = aiSettings?.models ? [...aiSettings.models] : [];
+    const cur = aiSettings?.model?.trim();
+    if (cur && !list.includes(cur)) {
+      list.unshift(cur);
+    }
+    return list.map((m) => ({ value: m, label: m }));
+  }, [aiSettings?.models, aiSettings?.model]);
+
+  const handleQuickSwitchModel = async (nextModel: string) => {
+    if (!aiSettings?.base_url || !nextModel || nextModel === aiSettings.model) return;
+    try {
+      const saved = await api.saveAISettings({
+        base_url: aiSettings.base_url,
+        model: nextModel,
+      });
+      setAiSettings(saved);
+      toast(`已切换模型为 ${saved.model}`);
+    } catch (e: any) {
+      toast(e?.message || '切换模型失败', 'err');
+    }
+  };
 
   useEffect(() => {
     if (activeWorkspace) {
@@ -531,7 +592,7 @@ export function ProjectsPage({
       toast(`已加入本地服务：${sc.name}`);
       await loadWorkspaceAll(activeWorkspace.id);
       setActiveSvcId(saved.id);
-      setSubTab('services');
+      onNavigate('environments:services');
     } catch (e: any) {
       toast(e.message, 'err');
     }
@@ -580,7 +641,7 @@ export function ProjectsPage({
     if (!activeWorkspace) return;
     if (!aiSettings?.base_url) {
       toast('请先配置本地 Magpie 或任意 OpenAI 兼容接口', 'info');
-      setAiModalOpen(true);
+      openAISettingsModal();
       return;
     }
     setAiAnalyzing(true);
@@ -638,7 +699,7 @@ export function ProjectsPage({
     else if (g === 'code') setSubTab('code');
     else if (g === 'collab') setSubTab(subTab === 'handoffs' ? 'handoffs' : 'plans');
     else if (g === 'knowledge') setSubTab('runbooks');
-    else setSubTab(subTab === 'services' || subTab === 'env' ? subTab : 'bindings');
+    else setSubTab(subTab === 'bindings' || subTab === 'services' || subTab === 'env' ? subTab : 'environments');
   };
 
   return (
@@ -687,7 +748,6 @@ export function ProjectsPage({
                   id: 'knowledge',
                   label: `知识库${runbooks.length + constraints.length > 0 ? ` (${runbooks.length + constraints.length})` : ''}`,
                 },
-                { id: 'envcfg', label: '环境配置' },
               ]}
             />
           )}
@@ -695,6 +755,12 @@ export function ProjectsPage({
 
         {activeWorkspace && (
           <div className="flex items-center gap-2 flex-wrap">
+            <EnvironmentSwitcherPill
+              environments={environments}
+              activeEnv={activeEnvironment}
+              onActivated={() => loadWorkspaceAll(activeWorkspace.id)}
+              onManageEnvironments={() => onNavigate('environments')}
+            />
             <GitBranchSwitcher
               workspaceId={activeWorkspace.id}
               data={branchData}
@@ -738,6 +804,12 @@ export function ProjectsPage({
         </GlassCard>
       ) : (
         <>
+          <EnvironmentProtectiveBanner
+            activeEnv={activeEnvironment}
+            canCompare={environments.length >= 2}
+            onOpenWorkbench={() => onNavigate('environments')}
+          />
+
           {/* Contextual Secondary Switch (only shown for grouped views) */}
           {activeGroup === 'collab' && (
             <div className="shrink-0 flex items-center gap-2">
@@ -752,19 +824,7 @@ export function ProjectsPage({
             </div>
           )}
 
-          {activeGroup === 'envcfg' && (
-            <div className="shrink-0 flex items-center gap-2">
-              <SegmentedTabs
-                value={subTab === 'services' || subTab === 'env' ? subTab : 'bindings'}
-                onChange={(v) => setSubTab(v as ProjectSubTab)}
-                items={[
-                  { id: 'bindings', label: `关联资产 (${bindings.length})` },
-                  { id: 'services', label: `本地服务 (${services.length})` },
-                  { id: 'env', label: '密钥与环境变量' },
-                ]}
-              />
-            </div>
-          )}
+
 
           {/* 1. Project Auto-Profile Tab */}
           {subTab === 'profile' && (
@@ -837,18 +897,7 @@ export function ProjectsPage({
                     <AppTooltip content="配置用于项目识别的模型接口" side="bottom">
                       <button
                         type="button"
-                        onClick={() => {
-                          if (onOpenSettings) {
-                            onOpenSettings('ai');
-                            return;
-                          }
-                          setAiForm({
-                            base_url: aiSettings?.base_url || '',
-                            model: aiSettings?.model || '',
-                            api_key: '',
-                          });
-                          setAiModalOpen(true);
-                        }}
+                        onClick={openAISettingsModal}
                         aria-label="模型配置"
                         className="relative px-2 py-1.5 rounded-lg text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center transition-colors cursor-pointer"
                       >
@@ -859,6 +908,23 @@ export function ProjectsPage({
                       </button>
                     </AppTooltip>
                   </div>
+                  {aiSettings?.base_url && aiModelOptions.length > 0 && (
+                    <AetherSelect
+                      size="sm"
+                      align="right"
+                      menuMinWidth={228}
+                      leadingDot
+                      ariaLabel="切换当前 AI 模型"
+                      value={aiSettings.model || aiModelOptions[0].value}
+                      options={aiModelOptions}
+                      onChange={handleQuickSwitchModel}
+                      footerAction={{
+                        label: '接口配置与刷新模型列表…',
+                        onClick: openAISettingsModal,
+                      }}
+                      className="hidden md:inline-block max-w-[188px]"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={handleRunAIAnalyze}
@@ -939,24 +1005,24 @@ export function ProjectsPage({
 
                 <button
                   type="button"
-                  onClick={() => setSubTab('bindings')}
+                  onClick={() => onNavigate('environments')}
                   className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
                 >
                   <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>关联资产</span>
-                    <Link2 className="w-3.5 h-3.5 text-sky-400" />
+                    <span>当前环境</span>
+                    <Layers className="w-3.5 h-3.5 text-teal-400" />
                   </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {bindings.length} <span className="text-[12px] font-normal text-[var(--text-muted)]">个</span>
+                  <div className="text-[15.5px] font-semibold text-[var(--text-main)] truncate">
+                    {activeEnvironment?.name || '本地开发'}
                   </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    库 {dbBindings.length} · 检索 {searchBindings.length} · 主机 {sshBindings.length}
+                  <div className="text-[12px] font-mono-num text-[var(--text-sub)] truncate">
+                    {activeEnvironment?.policy_profile?.name || '读写开发'} · {activeEnvironment?.mounts?.length ?? bindings.length} 项资源
                   </div>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setSubTab(runningServiceCount > 0 ? 'services' : 'handoffs')}
+                  onClick={() => (runningServiceCount > 0 ? onNavigate('environments:services') : setSubTab('handoffs'))}
                   className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
                 >
                   <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
@@ -1122,6 +1188,8 @@ export function ProjectsPage({
               </div>
             </div>
           )}
+
+
 
           {/* 2. Bound Public Assets Tab (Multi-asset DB / ES & Solr / SSH) */}
           {subTab === 'bindings' && (
@@ -1815,14 +1883,8 @@ export function ProjectsPage({
               onReload={async () => {
                 await loadWorkspaceAll(activeWorkspace.id);
               }}
-              onOpenAISettings={() => {
-                setAiForm({
-                  base_url: aiSettings?.base_url || '',
-                  model: aiSettings?.model || '',
-                  api_key: '',
-                });
-                setAiModalOpen(true);
-              }}
+              onOpenAISettings={openAISettingsModal}
+              onSwitchModel={handleQuickSwitchModel}
             />
           )}
 
