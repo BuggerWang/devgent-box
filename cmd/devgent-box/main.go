@@ -239,6 +239,7 @@ func runServe(args []string, hasConsole bool) {
 	defer cgDB.Close()
 	envSvc := envvault.New(st)
 	mcpSrv := mcp.NewServer(st, sshMgr, dbMgr, envSvc, bus)
+	defer mcpSrv.Close()
 	mcpSrv.SetSearchManager(searchMgr)
 	mcpSrv.SetExtManager(extMgr)
 	mcpSrv.SetRunnerManager(runnerMgr)

@@ -76,6 +76,7 @@ func (s *Server) handleCreateUpstreamMCP(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -101,6 +102,7 @@ func (s *Server) handleUpdateUpstreamMCP(w http.ResponseWriter, r *http.Request)
 	if s.ext != nil {
 		s.ext.InvalidateUpstream(in.ID)
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -113,6 +115,7 @@ func (s *Server) handleDeleteUpstreamMCP(w http.ResponseWriter, r *http.Request)
 	if s.ext != nil {
 		s.ext.InvalidateUpstream(id)
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -182,6 +185,7 @@ func (s *Server) handleCreateCustomTool(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -200,6 +204,7 @@ func (s *Server) handleUpdateCustomTool(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -208,6 +213,7 @@ func (s *Server) handleDeleteCustomTool(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

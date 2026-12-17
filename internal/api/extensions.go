@@ -47,6 +47,7 @@ func (s *Server) registerExtensionRoutes() {
 	s.mux.HandleFunc("POST /api/workspaces/{id}/ai-analyze", s.handleProjectAIAnalyze)
 	s.mux.HandleFunc("GET /api/settings/ai", s.handleGetAISettings)
 	s.mux.HandleFunc("PUT /api/settings/ai", s.handleSaveAISettings)
+	s.mux.HandleFunc("POST /api/settings/ai/models", s.handleFetchAIModels)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/runbooks", s.handleListRunbooks)
 	s.mux.HandleFunc("POST /api/workspaces/{id}/runbooks", s.handleUpsertRunbook)
 	s.mux.HandleFunc("DELETE /api/runbooks/{id}", s.handleDeleteRunbook)
@@ -68,6 +69,9 @@ func (s *Server) registerExtensionRoutes() {
 
 	// CodeGraph (Tree-sitter + FTS5), Structured SCM Diff & Feature Implementation Plans
 	s.registerCodeAndPlanRoutes()
+
+	// Orthogonal Multi-Environment Mounts, Guardrail Policy Profiles & Host Toolchains
+	s.registerEnvironmentRoutes()
 }
 
 // --- Elasticsearch / Solr Handlers ---
@@ -105,6 +109,7 @@ func (s *Server) handleCreateSearchEngine(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -130,6 +135,7 @@ func (s *Server) handleUpdateSearchEngine(w http.ResponseWriter, r *http.Request
 	if s.search != nil {
 		s.search.Invalidate(id)
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -142,6 +148,7 @@ func (s *Server) handleDeleteSearchEngine(w http.ResponseWriter, r *http.Request
 	if s.search != nil {
 		s.search.Invalidate(id)
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -270,6 +277,53 @@ func (s *Server) handleSaveAISettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.store.GetAISettings(false))
+}
+
+func (s *Server) handleFetchAIModels(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		BaseURL string `json:"base_url"`
+		APIKey  string `json:"api_key"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	saved := s.store.GetAISettings(true)
+	savedBase := store.NormalizeAIBaseURL(saved.BaseURL)
+	reqBase := store.NormalizeAIBaseURL(body.BaseURL)
+	if reqBase == "" {
+		reqBase = savedBase
+	}
+	if reqBase == "" {
+		writeErr(w, http.StatusBadRequest, "请先填写 Base URL")
+		return
+	}
+
+	apiKey := strings.TrimSpace(body.APIKey)
+	// Security guard: only reuse Vault-stored API key when probing the exact saved endpoint
+	if apiKey == "" && savedBase != "" && strings.EqualFold(reqBase, savedBase) {
+		apiKey = saved.APIKey
+	}
+
+	models, err := project.FetchOpenAIModels(r.Context(), reqBase, apiKey)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	cached := false
+	if savedBase != "" && strings.EqualFold(reqBase, savedBase) && len(models) > 0 {
+		if err := s.store.SaveAIModels(models); err == nil {
+			cached = true
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models": models,
+		"count":  len(models),
+		"cached": cached,
+	})
 }
 
 func (s *Server) handleProjectAIAnalyze(w http.ResponseWriter, r *http.Request) {

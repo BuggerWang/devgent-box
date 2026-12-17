@@ -397,6 +397,7 @@ func (s *Server) handleUpsertWorkspaceBinding(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, saved)
 }
 
@@ -405,6 +406,7 @@ func (s *Server) handleDeleteWorkspaceBinding(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -541,6 +543,7 @@ func (s *Server) handleCreateDatabase(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -560,7 +563,7 @@ func (s *Server) handleUpdateDatabase(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.store.ClearDBMetadataCache(updated.ID)
+	s.invalidateDatabaseAndNotify(updated.ID)
 	if updated.Kind != "redis" {
 		id := updated.ID
 		go func() {
@@ -855,7 +858,9 @@ func (s *Server) handleUpdateDatabaseNote(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleDeleteDatabase(w http.ResponseWriter, r *http.Request) {
-	_ = s.store.DeleteDatabase(r.PathValue("id"))
+	id := r.PathValue("id")
+	_ = s.store.DeleteDatabase(id)
+	s.invalidateDatabaseAndNotify(id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -890,6 +895,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -909,7 +915,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.ssh.InvalidateHost(in.ID)
+	s.invalidateServerCascadeAndNotify(in.ID)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -935,16 +941,14 @@ func (s *Server) handleSetEphemeral(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	st := s.ephemeral.Set(id, in.Secret, time.Duration(in.TTLMinutes)*time.Minute)
-	s.ssh.InvalidateHost(id)
-	s.db.InvalidateDB(id)
+	s.invalidateEphemeralCascade(id)
 	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleDeleteEphemeral(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.ephemeral.Delete(id)
-	s.ssh.InvalidateHost(id)
-	s.db.InvalidateDB(id)
+	s.invalidateEphemeralCascade(id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -1082,6 +1086,7 @@ func (s *Server) handleServerSFTPRead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateServerMeta(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
 	var in struct {
 		Fingerprint  string   `json:"fingerprint"`
 		Note         string   `json:"note"`
@@ -1091,15 +1096,29 @@ func (s *Server) handleUpdateServerMeta(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if err := s.store.UpdateSSHHostMeta(r.PathValue("id"), in.Fingerprint, in.Note, in.AllowedRoots); err != nil {
+	if err := s.store.UpdateSSHHostMeta(id, in.Fingerprint, in.Note, in.AllowedRoots); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateServerCascadeAndNotify(id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
-	_ = s.store.DeleteSSHHost(r.PathValue("id"))
+	id := r.PathValue("id")
+	// Capture cascade host set before deleting the row so child JumpHostID links are still visible
+	var affected []string
+	if s.ssh != nil {
+		affected = s.ssh.InvalidateHostCascade(id)
+	}
+	_ = s.store.DeleteSSHHost(id)
+	if s.db != nil && len(affected) > 0 {
+		s.db.InvalidateByTunnelHosts(affected)
+	}
+	if s.search != nil && len(affected) > 0 {
+		s.search.InvalidateByTunnelHosts(affected)
+	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

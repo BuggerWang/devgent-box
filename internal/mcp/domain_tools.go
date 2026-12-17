@@ -31,6 +31,7 @@ func (s *Server) registerDomainAggregatorTools() {
 		InputSchema: objSchemaReq(map[string]any{
 			"action":     prop("string", "schema | switch | describe | query | explain | execute | redis_scan"),
 			"cwd":        prop("string", "Optional project directory for default bound DB"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":      prop("string", "Optional database/Redis alias"),
 			"database":   prop("string", "Optional target database name"),
 			"schema":     prop("string", "Optional schema name"),
@@ -70,6 +71,7 @@ func (s *Server) registerDomainAggregatorTools() {
 		InputSchema: objSchemaReq(map[string]any{
 			"action": prop("string", "indices | mapping | query"),
 			"cwd":    prop("string", "Optional project directory"),
+			"env":    prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":  prop("string", "Optional search cluster alias"),
 			"index":  prop("string", "Index or Solr core name"),
 			"query":  prop("string", "Search query string or JSON DSL"),
@@ -97,6 +99,7 @@ func (s *Server) registerDomainAggregatorTools() {
 		InputSchema: objSchemaReq(map[string]any{
 			"action":     prop("string", "hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | upload | write_file | exec | job_status | service_logs"),
 			"cwd":        prop("string", "Optional project directory"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"host":       prop("string", "Optional SSH host alias"),
 			"container":  prop("string", "Docker container name (for docker_logs)"),
 			"path":       prop("string", "Remote file or directory path inside allowedRoots"),

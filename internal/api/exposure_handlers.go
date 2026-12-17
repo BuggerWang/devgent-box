@@ -106,6 +106,7 @@ func (s *Server) handleUpdateMCPExposure(w http.ResponseWriter, r *http.Request)
 	if in.SyncSkills && s.linker != nil {
 		synced, _ = s.linker.SyncAllLinkedSkills(s.renderDynamicSkill(), s.customAgentSpecs())
 	}
+	s.notifyMCPCatalogChanged()
 	summary := s.mcpServer.ExposureSummary(defaultFullReadScopes(), "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"exposure":      summary,

@@ -96,7 +96,7 @@ func (s *Server) detectAssets() assetAvailability {
 // toolDomain classifies every built-in tool for asset pruning, kit filtering, and hub_search_tools.
 func toolDomain(name string) string {
 	switch name {
-	case "project_context", "result_slice", "project_runbooks", "project_handoff", "project_plan", "project_save_analysis":
+	case "project_context", "env_compare", "result_slice", "project_runbooks", "project_handoff", "project_plan", "project_save_analysis":
 		return "core"
 	case "code_search", "code_graph", "code_context_pack", "repo_history", "repo_diff", "repo_risk_radar":
 		return "code"
@@ -317,7 +317,7 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 
 	if mode == "compact" && (kit == "" || kit == "all") {
 		assets := s.detectAssets()
-		compactNames := []string{"project_context", "code_search", "code_graph", "code_context_pack", "repo", "project_plan", "project_handoff", "result_slice"}
+		compactNames := []string{"project_context", "env_compare", "code_search", "code_graph", "code_context_pack", "repo", "project_plan", "project_handoff", "result_slice"}
 		if assets.HasSQL || assets.HasRedis {
 			compactNames = append(compactNames, "db")
 		}
@@ -686,9 +686,11 @@ func (s *Server) registerRouterMetaTools() {
 					return ToolResult{}, fmt.Errorf("token scope does not permit tool %q", targetName)
 				}
 				return spec.Handle(ctx, ToolCallContext{
-					Token:     c.Token,
-					Workspace: c.Workspace,
-					Args:      subArgs,
+					Token:      c.Token,
+					Workspace:  c.Workspace,
+					Args:       subArgs,
+					ClientName: c.ClientName,
+					SessionID:  c.SessionID,
 				})
 			}
 
