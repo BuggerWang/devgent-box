@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BuggerWang/devgent-box/internal/engine/toolchain"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
 )
@@ -20,16 +21,18 @@ import (
 const maxLogLinesPerService = 2000
 
 type ServiceRuntime struct {
-	ServiceID   string `json:"service_id"`
-	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
-	Status      string `json:"status"` // stopped | running | exited
-	PID         int    `json:"pid"`
-	ExitCode    int    `json:"exit_code"`
-	StartedAt   string `json:"started_at,omitempty"`
-	StoppedAt   string `json:"stopped_at,omitempty"`
-	EnvInjected int    `json:"env_injected"`
-	LogLines    int    `json:"log_lines"`
+	ServiceID   string   `json:"service_id"`
+	WorkspaceID string   `json:"workspace_id"`
+	Name        string   `json:"name"`
+	Status      string   `json:"status"` // stopped | running | exited
+	PID         int      `json:"pid"`
+	ExitCode    int      `json:"exit_code"`
+	StartedAt   string   `json:"started_at,omitempty"`
+	StoppedAt   string   `json:"stopped_at,omitempty"`
+	EnvSlug     string   `json:"env_slug,omitempty"`
+	Toolchains  []string `json:"toolchains,omitempty"`
+	EnvInjected int      `json:"env_injected"`
+	LogLines    int      `json:"log_lines"`
 }
 
 type LogLine struct {
@@ -39,17 +42,19 @@ type LogLine struct {
 }
 
 type procInstance struct {
-	mu            sync.Mutex
-	service       store.ProjectService
-	cmd           *exec.Cmd
-	status        string
-	pid           int
-	exitCode      int
-	startedAt     string
-	stoppedAt     string
-	envInjected   int
-	secretValues  []string // exact secret values scrubbed from logs in real time
-	logs          []LogLine
+	mu           sync.Mutex
+	service      store.ProjectService
+	cmd          *exec.Cmd
+	status       string
+	pid          int
+	exitCode     int
+	startedAt    string
+	stoppedAt    string
+	envSlug      string
+	toolchains   []string
+	envInjected  int
+	secretValues []string // exact secret values scrubbed from logs in real time
+	logs         []LogLine
 }
 
 func (p *procInstance) appendLog(stream, text string) {
@@ -76,6 +81,10 @@ func (p *procInstance) appendLog(stream, text string) {
 func (p *procInstance) snapshot() ServiceRuntime {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	var tcs []string
+	if len(p.toolchains) > 0 {
+		tcs = append([]string(nil), p.toolchains...)
+	}
 	return ServiceRuntime{
 		ServiceID:   p.service.ID,
 		WorkspaceID: p.service.WorkspaceID,
@@ -85,6 +94,8 @@ func (p *procInstance) snapshot() ServiceRuntime {
 		ExitCode:    p.exitCode,
 		StartedAt:   p.startedAt,
 		StoppedAt:   p.stoppedAt,
+		EnvSlug:     p.envSlug,
+		Toolchains:  tcs,
 		EnvInjected: p.envInjected,
 		LogLines:    len(p.logs),
 	}
@@ -119,8 +130,13 @@ func NewManager(st *store.Store) *Manager {
 	}
 }
 
-// Start launches a configured project service with vault .env secrets injected strictly into process memory.
+// Start launches a configured project service from the human Web Console (humanApproved=true).
 func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
+	return m.StartInEnv(svc, "", true)
+}
+
+// StartInEnv launches a project service bound to the resolved environment's guardrails, toolchains, and .env secrets.
+func (m *Manager) StartInEnv(svc store.ProjectService, envOverride string, humanApproved bool) (ServiceRuntime, error) {
 	if strings.TrimSpace(svc.Command) == "" {
 		return ServiceRuntime{}, errors.New("service command is empty")
 	}
@@ -129,13 +145,61 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 		return ServiceRuntime{}, errors.New("workspace not found")
 	}
 
+	// Resolve target environment (explicit override > active workspace environment > service.EnvName)
+	targetEnvKey := strings.TrimSpace(envOverride)
+	resolvedEnv, _ := m.store.ResolveWorkspaceEnvironment(svc.WorkspaceID, targetEnvKey)
+	if resolvedEnv == nil && strings.TrimSpace(svc.EnvName) != "" {
+		resolvedEnv, _ = m.store.ResolveWorkspaceEnvironment(svc.WorkspaceID, svc.EnvName)
+	}
+
+	effectiveSubDir := strings.TrimSpace(svc.WorkDir)
+	envSlug := strings.TrimSpace(svc.EnvName)
+	var tcSpecs []toolchain.Spec
+	var tcAliases []string
+	var envGroups []string
+
+	if resolvedEnv != nil {
+		envSlug = resolvedEnv.Slug
+		gate := resolvedEnv.EffectivePolicy.ProcessLifecycle
+		// Check service-specific workload mount override if mounted
+		for _, mnt := range resolvedEnv.Mounts {
+			if !mnt.Enabled {
+				continue
+			}
+			if mnt.SlotKind == "workload" && mnt.TargetType == "local_service" && mnt.TargetID == svc.ID {
+				gate = mnt.EffectiveGuardrail.ProcessLifecycle
+				if mnt.Config.WorkDir != "" {
+					effectiveSubDir = strings.TrimSpace(mnt.Config.WorkDir)
+				}
+			}
+			if mnt.SlotKind == "toolchain" && mnt.TargetType == "toolchain" {
+				if tcRec, gErr := m.store.GetToolchain(mnt.TargetID); gErr == nil && tcRec != nil {
+					tcSpecs = append(tcSpecs, tcRec.ToSpec())
+					tcAliases = append(tcAliases, tcRec.Alias)
+				}
+			}
+			if mnt.SlotKind == "env_group" && mnt.TargetType == "env_vault" && mnt.TargetID != "" {
+				envGroups = append(envGroups, mnt.TargetID)
+			}
+		}
+
+		if gate.Normalize() == policy.GateDeny {
+			return ServiceRuntime{}, fmt.Errorf("当前环境 %q 护栏策略禁止启停本地进程 (process_lifecycle=deny)，请切换至开发/联调环境后再启动", resolvedEnv.Name)
+		}
+		if !humanApproved {
+			if gErr := policy.CheckGate(gate, "process_lifecycle", resolvedEnv.Slug); gErr != nil {
+				return ServiceRuntime{}, gErr
+			}
+		}
+	}
+
 	workDir := ws.Path
-	if sub := strings.TrimSpace(svc.WorkDir); sub != "" {
-		candidate := filepath.Clean(filepath.Join(ws.Path, sub))
+	if effectiveSubDir != "" {
+		candidate := filepath.Clean(filepath.Join(ws.Path, effectiveSubDir))
 		// Prevent directory escape outside workspace root
 		rel, rErr := filepath.Rel(ws.Path, candidate)
 		if rErr != nil || strings.HasPrefix(rel, "..") {
-			return ServiceRuntime{}, fmt.Errorf("work_dir %q escapes workspace root", sub)
+			return ServiceRuntime{}, fmt.Errorf("work_dir %q escapes workspace root", effectiveSubDir)
 		}
 		workDir = candidate
 	}
@@ -155,14 +219,28 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 	}
 	m.mu.Unlock()
 
-	// Load .env secrets strictly into child process memory (zero plaintext files on disk)
-	envVars, _ := m.store.ListEnvVars(svc.WorkspaceID, svc.EnvName, true)
-	childEnv := os.Environ()
+	// 1. Inject mounted multi-language toolchains (PATH, CONDA_PREFIX, VIRTUAL_ENV, JAVA_HOME, GOROOT)
+	childEnv := toolchain.ApplyToolchainsToEnv(os.Environ(), tcSpecs)
+
+	// 2. Load .env secrets strictly into child process memory (zero plaintext files on disk)
+	if len(envGroups) == 0 && strings.TrimSpace(svc.EnvName) != "" {
+		envGroups = []string{strings.TrimSpace(svc.EnvName)}
+	}
 	secretVals := make([]string, 0)
-	for _, ev := range envVars {
-		childEnv = append(childEnv, fmt.Sprintf("%s=%s", ev.VarKey, ev.Value))
-		if ev.IsSecret && len(ev.Value) >= 6 {
-			secretVals = append(secretVals, ev.Value)
+	injectedCount := 0
+	seenGroups := map[string]bool{}
+	for _, grp := range envGroups {
+		if seenGroups[grp] {
+			continue
+		}
+		seenGroups[grp] = true
+		envVars, _ := m.store.ListEnvVars(svc.WorkspaceID, grp, true)
+		for _, ev := range envVars {
+			childEnv = append(childEnv, fmt.Sprintf("%s=%s", ev.VarKey, ev.Value))
+			injectedCount++
+			if ev.IsSecret && len(ev.Value) >= 6 {
+				secretVals = append(secretVals, ev.Value)
+			}
 		}
 	}
 
@@ -195,11 +273,17 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 		status:       "running",
 		pid:          cmd.Process.Pid,
 		startedAt:    time.Now().UTC().Format(time.RFC3339),
-		envInjected:  len(envVars),
+		envSlug:      envSlug,
+		toolchains:   tcAliases,
+		envInjected:  injectedCount,
 		secretValues: secretVals,
 		logs:         make([]LogLine, 0, 128),
 	}
-	inst.appendLog("system", fmt.Sprintf("Started PID %d in %s (env=%s, %d vars injected into memory)", inst.pid, workDir, svc.EnvName, len(envVars)))
+	tcNote := ""
+	if len(tcAliases) > 0 {
+		tcNote = fmt.Sprintf(", toolchains=[%s]", strings.Join(tcAliases, ", "))
+	}
+	inst.appendLog("system", fmt.Sprintf("Started PID %d in %s (env=%s%s, %d vars injected into memory)", inst.pid, workDir, envSlug, tcNote, injectedCount))
 
 	m.mu.Lock()
 	m.procs[svc.ID] = inst
