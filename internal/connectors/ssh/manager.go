@@ -176,20 +176,51 @@ func (m *Manager) reapIdleLoop() {
 	}
 }
 
-// InvalidateHost closes and evicts any pooled SSH connection for hostID (e.g. after edit, delete, or ephemeral token change).
+// InvalidateHost closes and evicts any pooled SSH connection for hostID (and any jump-host children).
 func (m *Manager) InvalidateHost(hostID string) {
+	_ = m.InvalidateHostCascade(hostID)
+}
+
+// InvalidateHostCascade evicts hostID plus any descendant SSH hosts whose JumpHostID
+// transitively chains through hostID, returning all affected host IDs so downstream
+// DB/Redis/Search tunnel pools can evict stale sockets atomically.
+func (m *Manager) InvalidateHostCascade(hostID string) []string {
 	if hostID == "" {
-		return
+		return nil
 	}
+	affected := map[string]bool{hostID: true}
+	if m.store != nil {
+		if hosts, err := m.store.ListSSHHosts(""); err == nil {
+			changed := true
+			for changed {
+				changed = false
+				for _, h := range hosts {
+					if h.JumpHostID != "" && affected[h.JumpHostID] && !affected[h.ID] {
+						affected[h.ID] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+
+	out := make([]string, 0, len(affected))
 	m.poolMu.Lock()
-	if entry, ok := m.pool[hostID]; ok {
-		_ = entry.handle.forceClose()
-		delete(m.pool, hostID)
+	for id := range affected {
+		out = append(out, id)
+		if entry, ok := m.pool[id]; ok {
+			_ = entry.handle.forceClose()
+			delete(m.pool, id)
+		}
 	}
 	m.poolMu.Unlock()
+
 	m.mu.Lock()
-	delete(m.metricLast, hostID)
+	for id := range affected {
+		delete(m.metricLast, id)
+	}
 	m.mu.Unlock()
+	return out
 }
 
 func (m *Manager) acquireSlot(ctx context.Context, hostKey string) (func(), error) {
