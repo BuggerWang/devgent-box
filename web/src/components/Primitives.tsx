@@ -1,12 +1,87 @@
-import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 
-export const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 480, damping: 36, mass: 0.78 };
-export const SPRING_GENTLE = { type: 'spring' as const, stiffness: 340, damping: 32 };
+export const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 520, damping: 38, mass: 0.72 };
+export const SPRING_GENTLE = { type: 'spring' as const, stiffness: 360, damping: 34, mass: 0.9 };
+export const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
+
+export interface FloatingPos {
+  left: number;
+  width?: number;
+  minWidth?: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+  placement: 'top' | 'bottom';
+}
+
+export function useFloatingPosition(
+  open: boolean,
+  anchorRef: React.RefObject<HTMLElement | null>,
+  opts: {
+    align?: 'left' | 'right';
+    matchWidth?: boolean;
+    minWidth?: number;
+    preferredMaxHeight?: number;
+    gap?: number;
+  } = {},
+): FloatingPos | null {
+  const { align = 'left', matchWidth = true, minWidth = 180, preferredMaxHeight = 280, gap = 6 } = opts;
+  const [pos, setPos] = useState<FloatingPos | null>(null);
+
+  const compute = useCallback(() => {
+    const el = anchorRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 10;
+
+    const spaceBelow = vh - rect.bottom - margin - gap;
+    const spaceAbove = rect.top - margin - gap;
+    const flipUp = spaceBelow < Math.min(preferredMaxHeight, 220) && spaceAbove > spaceBelow;
+    const placement: 'top' | 'bottom' = flipUp ? 'top' : 'bottom';
+    const availH = flipUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(132, Math.min(preferredMaxHeight, Math.floor(availH)));
+
+    const desiredW = matchWidth ? Math.max(rect.width, minWidth) : minWidth;
+    const clampedW = Math.min(desiredW, vw - margin * 2);
+    let left = align === 'right' ? rect.right - clampedW : rect.left;
+    left = Math.max(margin, Math.min(left, vw - margin - clampedW));
+
+    setPos({
+      left,
+      width: matchWidth ? clampedW : undefined,
+      minWidth: matchWidth ? undefined : clampedW,
+      top: flipUp ? undefined : rect.bottom + gap,
+      bottom: flipUp ? vh - rect.top + gap : undefined,
+      maxHeight,
+      placement,
+    });
+  }, [anchorRef, align, matchWidth, minWidth, preferredMaxHeight, gap]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    compute();
+    const onReflow = () => compute();
+    window.addEventListener('resize', onReflow);
+    window.addEventListener('scroll', onReflow, true);
+    return () => {
+      window.removeEventListener('resize', onReflow);
+      window.removeEventListener('scroll', onReflow, true);
+    };
+  }, [open, compute]);
+
+  return pos;
+}
 
 // --- Accessible Radix Tooltip (shadcn/ui standard) ---
 
@@ -187,7 +262,7 @@ export function ConfirmAction({
   );
 }
 
-// --- Spring AetherSelect Dropdown ---
+// --- Portal Viewport-Aware Spring AetherSelect Dropdown ---
 
 export interface SelectOption {
   value: string;
@@ -202,7 +277,12 @@ export function AetherSelect({
   onChange,
   placeholder = '请选择',
   leadingDot,
+  leadingIcon,
   footerAction,
+  size = 'md',
+  align = 'left',
+  menuMinWidth,
+  ariaLabel,
   className = '',
 }: {
   value: string;
@@ -210,31 +290,46 @@ export function AetherSelect({
   onChange: (val: string) => void;
   placeholder?: string;
   leadingDot?: boolean;
+  leadingIcon?: React.ReactNode;
   footerAction?: { label: string; onClick: () => void };
+  size?: 'sm' | 'md';
+  align?: 'left' | 'right';
+  menuMinWidth?: number;
+  ariaLabel?: string;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [focusIdx, setFocusIdx] = useState(-1);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const selected = options.find((o) => o.value === value);
+  const pos = useFloatingPosition(open, triggerRef, {
+    align,
+    matchWidth: !menuMinWidth,
+    minWidth: menuMinWidth ?? (size === 'sm' ? 164 : 200),
+    preferredMaxHeight: 280,
+  });
 
   useEffect(() => {
     if (!open) return;
     setFocusIdx(options.findIndex((o) => o.value === value));
     const onOutside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         setFocusIdx((i) => Math.min(options.length - 1, i + 1));
-      }
-      if (e.key === 'ArrowUp') {
+      } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setFocusIdx((i) => Math.max(0, i - 1));
-      }
-      if (e.key === 'Enter' && focusIdx >= 0 && options[focusIdx]) {
+      } else if (e.key === 'Enter' && focusIdx >= 0 && options[focusIdx]) {
         e.preventDefault();
         onChange(options[focusIdx].value);
         setOpen(false);
@@ -248,92 +343,131 @@ export function AetherSelect({
     };
   }, [open, focusIdx, options, value, onChange]);
 
+  const isSm = size === 'sm';
+
   return (
-    <div ref={rootRef} className={`relative ${className}`}>
+    <div className={cn('relative', isSm ? 'inline-block' : 'w-full', className)}>
       <motion.button
+        ref={triggerRef}
         type="button"
-        whileTap={{ scale: 0.99 }}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        whileTap={{ scale: 0.985 }}
         onClick={() => setOpen((o) => !o)}
-        className={`w-full px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition cursor-pointer ${
+        className={cn(
+          'w-full rounded-xl border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
+          isSm ? 'px-2.5 py-1.5 gap-2 text-[13px]' : 'px-3.5 py-2.5 gap-2.5 text-[14px]',
           open
-            ? 'border-[var(--accent-cyan)] ring-2 ring-sky-500/15 bg-[var(--bg-surface-solid)]'
-            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]'
-        }`}
+            ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-soft)] bg-[var(--bg-surface-solid)]'
+            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]',
+        )}
       >
         <span className="flex items-center gap-2 min-w-0">
+          {leadingIcon && <span className="shrink-0 flex items-center">{leadingIcon}</span>}
           {leadingDot && <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />}
-          <span className={`truncate text-[14px] ${selected ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-muted)]'}`}>
+          <span
+            className={cn(
+              'truncate',
+              selected ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-muted)]',
+            )}
+          >
             {selected ? selected.label : placeholder}
           </span>
         </span>
-        <span className="flex items-center gap-2 shrink-0">
+        <span className="flex items-center gap-1.5 shrink-0">
           {selected?.badge && (
-            <span className="text-[11px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-[var(--text-sub)]">
+            <span className="text-[10.5px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-[var(--text-sub)]">
               {selected.badge}
             </span>
           )}
-          <ChevronDown className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${open ? 'rotate-180 text-[var(--text-main)]' : ''}`} />
+          <ChevronDown
+            className={cn(
+              'text-[var(--text-muted)] transition-transform duration-200',
+              isSm ? 'w-3.5 h-3.5' : 'w-4 h-4',
+              open && 'rotate-180 text-[var(--text-main)]',
+            )}
+          />
         </span>
       </motion.button>
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute left-0 right-0 mt-2 z-50 rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] p-1.5 max-h-64 overflow-y-auto"
-            style={{ boxShadow: 'var(--popover-shadow)' }}
-          >
-            {options.map((opt, idx) => {
-              const active = opt.value === value;
-              const focused = idx === focusIdx;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onMouseEnter={() => setFocusIdx(idx)}
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-2 transition cursor-pointer ${
-                    active || focused ? 'bg-[var(--pill-bg)] text-[var(--text-main)]' : 'text-[var(--text-sub)]'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-medium truncate flex items-center gap-2">
-                      <span className="truncate">{opt.label}</span>
-                      {opt.badge && (
-                        <span className="text-[11px] font-mono-num uppercase px-1.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-                          {opt.badge}
-                        </span>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && pos && (
+              <motion.div
+                ref={menuRef}
+                role="listbox"
+                initial={{ opacity: 0, y: pos.placement === 'top' ? 6 : -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: pos.placement === 'top' ? 4 : -4, scale: 0.98 }}
+                transition={{ duration: 0.15, ease: EASE_OUT_EXPO }}
+                style={{
+                  position: 'fixed',
+                  left: pos.left,
+                  width: pos.width,
+                  minWidth: pos.minWidth,
+                  top: pos.top,
+                  bottom: pos.bottom,
+                  maxHeight: pos.maxHeight,
+                  transformOrigin: pos.placement === 'top' ? 'bottom center' : 'top center',
+                  boxShadow: 'var(--popover-shadow)',
+                }}
+                className="z-[80] rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] p-1.5 overflow-y-auto"
+              >
+                {options.map((opt, idx) => {
+                  const active = opt.value === value;
+                  const focused = idx === focusIdx;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onMouseEnter={() => setFocusIdx(idx)}
+                      onClick={() => {
+                        onChange(opt.value);
+                        setOpen(false);
+                      }}
+                      className={cn(
+                        'w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors duration-100 cursor-pointer',
+                        active || focused ? 'bg-[var(--pill-bg)] text-[var(--text-main)]' : 'text-[var(--text-sub)]',
                       )}
-                    </div>
-                    {opt.description && <div className="text-[12px] text-[var(--text-muted)] truncate mt-0.5">{opt.description}</div>}
+                    >
+                      <div className="min-w-0">
+                        <div className={cn('font-medium truncate flex items-center gap-2', isSm ? 'text-[13px]' : 'text-[13.5px]')}>
+                          <span className="truncate">{opt.label}</span>
+                          {opt.badge && (
+                            <span className="text-[10.5px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                              {opt.badge}
+                            </span>
+                          )}
+                        </div>
+                        {opt.description && <div className="text-[11.5px] font-code text-[var(--text-muted)] truncate mt-0.5">{opt.description}</div>}
+                      </div>
+                      {active && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />}
+                    </button>
+                  );
+                })}
+                {footerAction && (
+                  <div className="mt-1 pt-1 border-t border-[var(--border-subtle)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        footerAction.onClick();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                    >
+                      {footerAction.label}
+                    </button>
                   </div>
-                  {active && <Check className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />}
-                </button>
-              );
-            })}
-            {footerAction && (
-              <div className="mt-1 pt-1 border-t border-[var(--border-subtle)]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    footerAction.onClick();
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-lg text-[13.5px] font-medium text-[var(--accent-cyan)] hover:bg-[var(--bg-hover)] transition cursor-pointer"
-                >
-                  {footerAction.label}
-                </button>
-              </div>
+                )}
+              </motion.div>
             )}
-          </motion.div>
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
     </div>
   );
 }
@@ -343,44 +477,64 @@ export function AetherSelect({
 export function AetherSwitch({
   checked,
   onChange,
+  size = 'md',
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
+  size?: 'sm' | 'md';
 }) {
+  const isSm = size === 'sm';
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 border transition-colors cursor-pointer ${
-        checked ? 'bg-[var(--accent-primary)] border-transparent justify-end' : 'bg-[var(--bg-elevated)] border-[var(--border-bright)] justify-start'
-      }`}
+      className={cn(
+        'relative inline-flex shrink-0 items-center rounded-full p-0.5 border transition-colors duration-150 cursor-pointer',
+        isSm ? 'h-5 w-9' : 'h-6 w-11',
+        checked ? 'bg-[var(--accent-primary)] border-transparent justify-end' : 'bg-[var(--bg-elevated)] border-[var(--border-bright)] justify-start',
+      )}
     >
       <motion.span
         layout
         transition={SPRING_SNAPPY}
-        className={`block h-4.5 w-4.5 rounded-full shadow-sm ${checked ? 'bg-white' : 'bg-[var(--text-sub)]'}`}
+        className={cn('block rounded-full shadow-sm', isSm ? 'h-3.5 w-3.5' : 'h-4.5 w-4.5', checked ? 'bg-white' : 'bg-[var(--text-sub)]')}
       />
     </button>
   );
 }
 
-// --- GlassCard ---
+// --- GlassCard (with optional zero-rerender CSS cursor spotlight) ---
 
 export function GlassCard({
   children,
   className = '',
   style,
   onClick,
+  spotlight = false,
 }: {
   children: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
   onClick?: () => void;
+  spotlight?: boolean;
 }) {
+  const handleMouseMove = spotlight
+    ? (e: React.MouseEvent<HTMLDivElement>) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+        e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+      }
+    : undefined;
+
   return (
-    <div onClick={onClick} style={style} className={`glass-card rounded-2xl ${className}`}>
+    <div
+      onClick={onClick}
+      onMouseMove={handleMouseMove}
+      style={style}
+      className={cn('glass-card rounded-2xl', spotlight && 'spotlight-card', className)}
+    >
       {children}
     </div>
   );
@@ -486,7 +640,7 @@ export function SparkAreaChart({
   );
 }
 
-// --- Bidirectional Animated SlideDrawer (AnimatePresence) ---
+// --- Portal Bidirectional Animated SlideDrawer (AnimatePresence) ---
 
 export function SlideDrawer({
   open,
@@ -501,57 +655,74 @@ export function SlideDrawer({
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeRef.current();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open]);
 
-  return (
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex justify-end"
+          transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+          className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-[3px] flex justify-end"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
-            transition={SPRING_GENTLE}
-            className="w-full max-w-lg h-full bg-[var(--bg-surface-solid)] border-l border-[var(--border-subtle)] p-7 flex flex-col justify-between overflow-y-auto shadow-2xl"
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+            className="w-full max-w-lg h-full bg-[var(--bg-surface-solid)] border-l border-[var(--border-bright)] flex flex-col overflow-hidden"
+            style={{ boxShadow: 'var(--popover-shadow)' }}
           >
-            <div className="space-y-5">
-              <div className="flex items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
-                <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
-                <motion.button
-                  whileTap={{ scale: 0.94 }}
-                  onClick={onClose}
-                  className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] flex items-center justify-center text-[var(--text-sub)] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </motion.button>
-              </div>
-              {children}
+            <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 shrink-0">
+              <h2 id={titleId} className="text-[16.5px] font-semibold tracking-tight truncate">{title}</h2>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                aria-label="关闭"
+                onClick={onClose}
+                className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] hover:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </motion.button>
             </div>
-            {footer && <div className="pt-5 mt-6 border-t border-[var(--border-subtle)]">{footer}</div>}
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-4">{children}</div>
+            {footer && (
+              <div className="px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/35 shrink-0">
+                {footer}
+              </div>
+            )}
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 
-// --- Centered Modal Dialog (For lightweight forms & focused dialogs without wasted drawer height) ---
+// --- Portal Centered Modal Dialog ---
 
 export function CenterModal({
   open,
@@ -570,62 +741,100 @@ export function CenterModal({
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const focusable = () => Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ) ?? []);
+    const frame = requestAnimationFrame(() => focusable()[0]?.focus());
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = focusable();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      cancelAnimationFrame(frame);
+      opener?.focus();
+    };
+  }, [open]);
 
   const widthClass =
     size === 'sm' ? 'max-w-md' : size === 'lg' ? 'max-w-2xl' : size === 'xl' ? 'max-w-3xl' : 'max-w-lg';
 
-  return (
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6"
+          transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+          className="fixed inset-0 z-[60] bg-black/52 backdrop-blur-[3px] flex items-center justify-center p-4 sm:p-6"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            initial={{ opacity: 0, scale: 0.965, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={SPRING_SNAPPY}
-            className={`w-full ${widthClass} max-h-[86vh] rounded-2xl bg-[var(--bg-surface-solid)] border border-[var(--border-bright)] shadow-2xl flex flex-col overflow-hidden`}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+            className={`w-full ${widthClass} max-h-[86vh] rounded-2xl bg-[var(--bg-surface-solid)] border border-[var(--border-bright)] flex flex-col overflow-hidden`}
+            style={{ boxShadow: 'var(--popover-shadow)' }}
           >
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 shrink-0">
               <div className="min-w-0">
-                <h2 className="text-[18px] font-semibold tracking-tight truncate">{title}</h2>
-                {subtitle && <div className="text-[13.5px] text-[var(--text-muted)] mt-0.5 truncate">{subtitle}</div>}
+                <h2 id={titleId} className="text-[17px] font-semibold tracking-tight truncate">{title}</h2>
+                {subtitle && <div className="text-[13px] text-[var(--text-muted)] mt-0.5 truncate">{subtitle}</div>}
               </div>
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.94 }}
+                aria-label="关闭"
                 onClick={onClose}
-                className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] flex items-center justify-center text-[var(--text-sub)] cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] hover:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </motion.button>
             </div>
             <div className="px-6 py-5 overflow-y-auto space-y-4">{children}</div>
             {footer && (
-              <div className="px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 shrink-0">
+              <div className="px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/35 shrink-0">
                 {footer}
               </div>
             )}
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 
@@ -642,6 +851,7 @@ export function SegmentedTabs<T extends string>({
   tone?: 'cyan' | 'rose';
 }) {
   const groupId = useId();
+  const labelsSig = items.map((i) => i.label).join('|');
   return (
     <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
       {items.map((it) => {
@@ -651,13 +861,15 @@ export function SegmentedTabs<T extends string>({
             key={it.id}
             type="button"
             onClick={() => onChange(it.id)}
-            className={`relative px-4 py-1.5 rounded-lg text-[14px] font-medium transition-colors cursor-pointer ${
+            className={`relative px-4 py-1.5 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               active ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-sub)]'
             }`}
           >
             {active && (
               <motion.span
+                layout
                 layoutId={`seg-pill-${groupId}`}
+                layoutDependency={`${value}:${labelsSig}`}
                 transition={SPRING_SNAPPY}
                 className="absolute inset-0 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
               />
@@ -702,14 +914,23 @@ export function SearchableCombobox({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [focusIdx, setFocusIdx] = useState(0);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const pos = useFloatingPosition(open, triggerRef, {
+    align: 'left',
+    matchWidth: true,
+    minWidth: 240,
+    preferredMaxHeight: 330,
+  });
 
   useEffect(() => {
     if (!open) return;
     setTimeout(() => inputRef.current?.focus(), 20);
     const onOutside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     window.addEventListener('mousedown', onOutside);
     return () => window.removeEventListener('mousedown', onOutside);
@@ -740,15 +961,16 @@ export function SearchableCombobox({
   };
 
   return (
-    <div ref={rootRef} className={`relative ${className}`}>
+    <div className={`relative ${className}`}>
       <div className="flex items-center gap-2">
         <motion.button
+          ref={triggerRef}
           type="button"
           whileTap={{ scale: 0.99 }}
           onClick={() => setOpen((o) => !o)}
-          className={`flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2.5 transition cursor-pointer ${
+          className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer ${
             open
-              ? 'border-[var(--accent-cyan)] ring-2 ring-sky-500/15 bg-[var(--bg-surface-solid)]'
+              ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-soft)] bg-[var(--bg-surface-solid)]'
               : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]'
           }`}
         >
@@ -772,8 +994,8 @@ export function SearchableCombobox({
             type="button"
             whileTap={{ scale: 0.94 }}
             onClick={onRefresh}
-            title="从数据库强制刷新 Schema 缓存"
-            className="h-[38px] px-3 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--accent-cyan)] flex items-center gap-1.5 text-[12.5px] font-mono-num cursor-pointer transition"
+            title="强制刷新缓存"
+            className="h-[38px] px-3 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--accent-cyan)] flex items-center gap-1.5 text-[12.5px] font-mono-num cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             刷新
@@ -781,76 +1003,89 @@ export function SearchableCombobox({
         )}
       </div>
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute left-0 right-0 mt-2 z-50 rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden"
-            style={{ boxShadow: 'var(--popover-shadow)' }}
-          >
-            <div className="p-2 border-b border-[var(--border-subtle)] flex items-center gap-2">
-              <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0 ml-1" />
-              <input
-                ref={inputRef}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={searchPlaceholder}
-                className="w-full bg-transparent text-[13.5px] font-mono-num text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer p-0.5"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            <div className="max-h-64 overflow-y-auto p-1.5">
-              {options.length === 0 ? (
-                <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">
-                  {loading ? '加载中...' : '未匹配到 Schema'}
-                </div>
-              ) : (
-                options.map((s, idx) => {
-                  const isAct = s === value;
-                  const isFocused = idx === focusIdx;
-                  return (
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && pos && (
+              <motion.div
+                ref={menuRef}
+                initial={{ opacity: 0, y: pos.placement === 'top' ? 6 : -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: pos.placement === 'top' ? 4 : -4, scale: 0.98 }}
+                transition={{ duration: 0.15, ease: EASE_OUT_EXPO }}
+                style={{
+                  position: 'fixed',
+                  left: pos.left,
+                  width: pos.width,
+                  top: pos.top,
+                  bottom: pos.bottom,
+                  transformOrigin: pos.placement === 'top' ? 'bottom center' : 'top center',
+                  boxShadow: 'var(--popover-shadow)',
+                }}
+                className="z-[80] rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden flex flex-col"
+              >
+                <div className="p-2 border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0">
+                  <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0 ml-1" />
+                  <input
+                    ref={inputRef}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder={searchPlaceholder}
+                    className="w-full bg-transparent text-[13.5px] font-mono-num text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
+                  />
+                  {query && (
                     <button
-                      key={s}
                       type="button"
-                      onMouseEnter={() => setFocusIdx(idx)}
-                      onClick={() => {
-                        onSelect(s);
-                        setOpen(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-2 font-mono-num text-[13.5px] transition cursor-pointer ${
-                        isAct || isFocused ? 'bg-[var(--pill-bg)] text-[var(--text-main)]' : 'text-[var(--text-sub)]'
-                      }`}
+                      onClick={() => setQuery('')}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer p-0.5"
                     >
-                      <span className="truncate">{s}</span>
-                      {isAct && <Check className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />}
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  );
-                })
-              )}
-            </div>
+                  )}
+                </div>
 
-            <div className="px-3 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-              <span>
-                显示 {options.length} / 匹配 {matchedCount.toLocaleString()}（共 {totalCount.toLocaleString()}）
-              </span>
-              <span>↑↓ 选择 · ↵ 确认</span>
-            </div>
-          </motion.div>
+                <div className="overflow-y-auto p-1.5" style={{ maxHeight: Math.max(120, pos.maxHeight - 82) }}>
+                  {options.length === 0 ? (
+                    <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">
+                      {loading ? '加载中...' : '未匹配到条目'}
+                    </div>
+                  ) : (
+                    options.map((s, idx) => {
+                      const isAct = s === value;
+                      const isFocused = idx === focusIdx;
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          onMouseEnter={() => setFocusIdx(idx)}
+                          onClick={() => {
+                            onSelect(s);
+                            setOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-2 font-mono-num text-[13.5px] transition-colors cursor-pointer ${
+                            isAct || isFocused ? 'bg-[var(--pill-bg)] text-[var(--text-main)]' : 'text-[var(--text-sub)]'
+                          }`}
+                        >
+                          <span className="truncate">{s}</span>
+                          {isAct && <Check className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="px-3 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)] shrink-0">
+                  <span>
+                    {options.length} / {matchedCount.toLocaleString()}（共 {totalCount.toLocaleString()}）
+                  </span>
+                  <span>↑↓ · ↵</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
     </div>
   );
 }
@@ -895,12 +1130,19 @@ export function StackedActivityChart({
       </div>
 
       <div
-        className="w-full flex items-end gap-[3px] pt-2"
+        className="relative w-full flex items-end gap-[4px] pt-3 pb-0.5"
         style={{ height }}
         onMouseLeave={() => setHoverIdx(null)}
       >
+        {/* Subtle horizontal calibration rules */}
+        <div className="pointer-events-none absolute inset-x-0 top-3 bottom-1 flex flex-col justify-between">
+          <div className="border-t border-dashed border-[var(--border-subtle)]/70" />
+          <div className="border-t border-dashed border-[var(--border-subtle)]/55" />
+          <div className="border-t border-[var(--border-subtle)]/80" />
+        </div>
+
         {buckets.map((b, i) => {
-          const totalPct = b.total > 0 ? Math.max(6, (b.total / maxVal) * 100) : 0;
+          const totalPct = b.total > 0 ? Math.max(8, (b.total / maxVal) * 100) : 0;
           const allowH = b.total > 0 ? (b.allow / b.total) * totalPct : 0;
           const denyH = b.total > 0 ? (b.deny / b.total) * totalPct : 0;
           const errH = b.total > 0 ? (b.error / b.total) * totalPct : 0;
@@ -910,20 +1152,35 @@ export function StackedActivityChart({
             <div
               key={`${b.label}-${i}`}
               onMouseEnter={() => setHoverIdx(i)}
-              className="flex-1 h-full flex flex-col justify-end items-center group cursor-pointer"
+              className="relative z-10 flex-1 h-full flex flex-col justify-end items-center group cursor-pointer"
             >
               <div
-                className={`w-full max-w-[18px] h-full flex flex-col justify-end rounded-t-md overflow-hidden transition-opacity ${
-                  hoverIdx !== null && !isHover ? 'opacity-45' : 'opacity-100'
-                }`}
+                className={`w-full max-w-[20px] h-full flex flex-col justify-end rounded-t-md overflow-hidden transition-[opacity,transform] duration-150 ${
+                  hoverIdx !== null && !isHover ? 'opacity-40' : 'opacity-100'
+                } ${isHover && b.total > 0 ? 'scale-y-[1.03] origin-bottom' : ''}`}
               >
                 {b.total === 0 ? (
-                  <div className="w-full h-[3px] rounded-full bg-[var(--border-subtle)]" />
+                  <div className="w-full h-[3px] rounded-full bg-[var(--border-subtle)]/80" />
                 ) : (
                   <>
-                    {errH > 0 && <div style={{ height: `${errH}%` }} className="w-full bg-amber-500/90" />}
-                    {denyH > 0 && <div style={{ height: `${denyH}%` }} className="w-full bg-rose-500/90" />}
-                    {allowH > 0 && <div style={{ height: `${allowH}%` }} className="w-full bg-emerald-500/85" />}
+                    {errH > 0 && (
+                      <div
+                        style={{ height: `${errH}%` }}
+                        className="w-full bg-gradient-to-b from-amber-400 to-amber-500/85"
+                      />
+                    )}
+                    {denyH > 0 && (
+                      <div
+                        style={{ height: `${denyH}%` }}
+                        className="w-full bg-gradient-to-b from-rose-400 to-rose-500/85"
+                      />
+                    )}
+                    {allowH > 0 && (
+                      <div
+                        style={{ height: `${allowH}%` }}
+                        className="w-full bg-gradient-to-b from-emerald-400 to-emerald-600/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]"
+                      />
+                    )}
                   </>
                 )}
               </div>
@@ -1303,15 +1560,21 @@ export function ChoicePills<T extends string>({
   value,
   onChange,
   options,
+  cols,
   className = '',
 }: {
   value: T;
   onChange: (val: T) => void;
   options: { value: T; label: string; badge?: string }[];
+  cols?: number;
   className?: string;
 }) {
+  const autoMultiRow = !cols && options.length > 4;
   return (
-    <div className={cn('grid gap-2', className)} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+    <div
+      className={cn('grid gap-2', autoMultiRow && 'grid-cols-2 sm:grid-cols-4', className)}
+      style={autoMultiRow ? undefined : { gridTemplateColumns: `repeat(${cols ?? options.length}, minmax(0, 1fr))` }}
+    >
       {options.map((opt) => {
         const active = opt.value === value;
         return (
@@ -1320,7 +1583,7 @@ export function ChoicePills<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              'px-3 py-2 rounded-xl border text-[13px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer',
+              'px-2.5 py-2 rounded-xl border text-[13px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer',
               active
                 ? 'border-[var(--accent-cyan)] bg-sky-500/12 text-[var(--text-main)] shadow-[0_0_0_1px_rgba(14,165,233,0.18)]'
                 : 'border-[var(--border-subtle)] bg-[var(--input-bg)] text-[var(--text-sub)] hover:border-[var(--border-bright)] hover:text-[var(--text-main)]',
@@ -1329,7 +1592,7 @@ export function ChoicePills<T extends string>({
             <span className="truncate">{opt.label}</span>
             {opt.badge && (
               <span className={cn(
-                'text-[10px] font-mono-num uppercase px-1.5 py-0.5 rounded',
+                'text-[10px] font-mono-num uppercase px-1.5 py-0.5 rounded shrink-0',
                 active ? 'bg-sky-500/20 text-[var(--accent-cyan)]' : 'bg-[var(--pill-bg)] text-[var(--text-muted)]',
               )}>
                 {opt.badge}

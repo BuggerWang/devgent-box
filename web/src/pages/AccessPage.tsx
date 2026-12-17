@@ -1,5 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Bot, CheckCircle2, ChevronDown, Copy, Layers, Link2, Plus, Radio, RefreshCw, Sparkles, Terminal, Unlink } from 'lucide-react';
+import { useRef, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowRightLeft,
+  ArrowUpRight,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  Layers,
+  Link2,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Terminal,
+  Unlink,
+} from 'lucide-react';
 import {
   api,
   type AgentClientStatus,
@@ -13,6 +28,7 @@ import {
 import {
   AetherSelect,
   AetherSwitch,
+  AppTooltip,
   CenterModal,
   ConfirmAction,
   GlassCard,
@@ -25,14 +41,41 @@ import {
   useToast,
 } from '../components/Primitives';
 
+export type AccessSubTab = 'clients' | 'tokens' | 'audit';
+
 function fmtTok(n: number): string {
   if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
   return `${n}`;
 }
 
-export function AccessPage({ workspaceId }: { workspaceId: string }) {
+function matchRuntimeAgent(client: AgentClientStatus, agents: AgentRuntimeSummary[]): AgentRuntimeSummary | undefined {
+  const keys = [client.id, client.name]
+    .map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean);
+  return agents.find((ag) => {
+    const cName = (ag.client_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const tName = (ag.token_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return keys.some((k) => (cName && (cName.includes(k) || k.includes(cName))) || (tName && tName.includes(k)));
+  });
+}
+
+export function AccessPage({
+  workspaceId,
+  initialSubTab,
+  onNavigate,
+}: {
+  workspaceId: string;
+  initialSubTab?: AccessSubTab;
+  onNavigate?: (target: string) => void;
+}) {
   const toast = useToast();
+  const [subTab, setSubTab] = useState<AccessSubTab>(initialSubTab ?? 'clients');
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [gateway, setGateway] = useState('检查中…');
+  const [credential, setCredential] = useState('');
+  const [auth, setAuth] = useState('');
+  const checkId = useRef(0);
   const [tokens, setTokens] = useState<TokenRecord[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
   const [clients, setClients] = useState<AgentClientStatus[]>([]);
@@ -46,6 +89,11 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
   const [syncSkill, setSyncSkill] = useState(true);
   const [linkingId, setLinkingId] = useState('');
   const [linkingAll, setLinkingAll] = useState(false);
+  const [lastAdopted, setLastAdopted] = useState('');
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Local Client Asset Inventory Modal (MCP Servers + Skills + One-Click Gateway Adoption)
   const [invOpen, setInvOpen] = useState(false);
@@ -55,6 +103,7 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
   const [adoptingName, setAdoptingName] = useState('');
 
   const openClientInventory = async (c: AgentClientStatus) => {
+    setInvData(null);
     setInvOpen(true);
     setInvLoading(true);
     setInvTab('mcps');
@@ -100,6 +149,35 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
     env_schema: true,
   });
 
+  const checkGateway = async (token = '') => {
+    const seq = ++checkId.current;
+    setGateway('检查中…');
+    setAuth('');
+    try {
+      const health = await fetch('/api/health', { cache: 'no-store', redirect: 'error' });
+      if (!health.ok || (await health.json()).status !== 'ok') throw new Error();
+      if (seq !== checkId.current) return;
+      setGateway('可达');
+      if (!token) return;
+      setCredential('');
+      setAuth('正在验证…');
+      const response = await fetch('/mcp', {
+        method: 'POST', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      const passed = response.ok && (await response.json()).result != null;
+      if (seq !== checkId.current) return;
+      if (response.status === 401) setAuth('凭据无效或已吊销，请重新接入');
+      else setAuth(passed ? '凭据有效' : 'MCP 验证失败，请重试');
+    } catch {
+      if (seq !== checkId.current) return;
+      setGateway((state) => state === '检查中…' ? '无法连接' : state);
+      if (token) setAuth('无法验证凭据');
+    }
+  };
+
+  const recentSuccess = audits.find((item) => item.status === 'allow' && item.client_name && item.client_name.toLowerCase() !== 'playground');
   const load = async () => {
     const [t, a, sk, cl, rt, exp] = await Promise.all([
       api.listTokens(workspaceId),
@@ -151,14 +229,20 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
   };
 
   useEffect(() => {
-    load();
+    setFreshToken('');
+    setCredential('');
+    checkGateway();
+    load().catch(() => toast('读取接入信息失败，请刷新', 'err'));
     const es = new EventSource('/api/events');
     const refreshRuntime = () => {
       api.agentRuntime(workspaceId).then(setRuntimeAgents).catch(() => {});
     };
     es.addEventListener('agent_connected', refreshRuntime);
     es.addEventListener('audit', refreshRuntime);
-    return () => es.close();
+    return () => {
+      checkId.current++;
+      es.close();
+    };
   }, [workspaceId]);
 
   const sortedClients = useMemo(() => {
@@ -182,8 +266,12 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
   );
 
   const copy = async (txt: string, msg: string) => {
-    await navigator.clipboard.writeText(txt).catch(() => {});
-    toast(msg);
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast(msg);
+    } catch {
+      toast('复制失败，请检查剪贴板权限', 'err');
+    }
   };
 
   const issueToken = async () => {
@@ -208,7 +296,7 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
       if (res.issued_token) {
         api.listTokens(workspaceId).then(setTokens).catch(() => {});
       }
-      toast(`已无损接入 ${client.name}${syncSkill ? ' 并同步 SKILL.md' : ''}`);
+      toast(`已配置 ${client.name}${syncSkill ? ' 并同步 SKILL.md' : ''}`);
     } catch (e: any) {
       toast(e.message, 'err');
     } finally {
@@ -229,611 +317,695 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
     }
   };
 
+  const linkedCount = clients.filter((c) => c.linked).length;
+  const activeTokenCount = tokens.filter((t) => !t.revoked).length;
+  const onlineAgentCount = runtimeAgents.filter((a) => a.online).length;
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-5 stagger-in">
-      {/* Live Runtime Connected & Active Agents (Auto-identified via MCP initialize clientInfo & sessions) */}
-      <GlassCard className="p-6 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div className="flex items-center gap-2.5">
-            <Radio className="w-4 h-4 text-emerald-400" />
-            <span className="text-[15.5px] font-semibold">活跃 Agent</span>
-          </div>
-          <span className="text-[12.5px] font-mono-num text-[var(--text-muted)]">
-            {runtimeAgents.filter((a) => a.online).length} 在线 · {runtimeAgents.length} 近 7 天
-          </span>
-        </div>
+    <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
+      {/* Compact Single-Row Sub-Navigation + On-Demand Diagnostics Trigger */}
+      <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap">
+        <SegmentedTabs
+          value={subTab}
+          onChange={setSubTab}
+          items={[
+            { id: 'clients', label: `客户端与策略${linkedCount > 0 ? ` (${linkedCount})` : ''}` },
+            { id: 'tokens', label: `Token 权限${activeTokenCount > 0 ? ` (${activeTokenCount})` : ''}` },
+            { id: 'audit', label: `审计账本${audits.length > 0 ? ` (${audits.length})` : ''}` },
+          ]}
+        />
 
-        {runtimeAgents.length === 0 ? (
-          <div className="py-5 px-4 rounded-xl border border-dashed border-[var(--border-subtle)] text-center text-[13px] text-[var(--text-muted)]">
-            暂无在线 Agent
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-            {runtimeAgents.map((ag) => (
-              <div
-                key={`${ag.client_name}-${ag.token_name}`}
-                className={`p-4 rounded-xl border space-y-2.5 ${
-                  ag.online ? 'border-emerald-500/35 bg-emerald-500/[0.04]' : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Bot className={`w-4 h-4 shrink-0 ${ag.online ? 'text-emerald-400' : 'text-[var(--text-muted)]'}`} />
-                    <span className="text-[15px] font-semibold truncate">{ag.client_name}</span>
-                    {ag.client_version && (
-                      <span className="text-[12.5px] font-mono-num text-[var(--text-muted)]">
-                        v{ag.client_version.replace(/^v/i, '')}
-                      </span>
-                    )}
-                  </div>
-                  <span
-                    className={`text-[12px] font-medium px-2 py-0.5 rounded-md shrink-0 ${
-                      ag.online ? 'bg-emerald-500/15 text-emerald-400' : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {ag.online ? '在线' : '空闲'}
-                  </span>
-                </div>
-
-                <div className="text-[13px] text-[var(--text-muted)] truncate">
-                  Token: <span className="text-[var(--text-sub)] font-code">{ag.token_name}</span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-1 text-[13px] font-mono-num">
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)]/70">
-                    <div className="text-[12px] text-[var(--text-muted)]">调用</div>
-                    <div className="text-[15px] font-semibold text-[var(--text-main)] mt-0.5">{ag.calls}</div>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)]/70">
-                    <div className="text-[12px] text-[var(--text-muted)]">拦截</div>
-                    <div className={`text-[15px] font-semibold mt-0.5 ${ag.deny_calls > 0 ? 'text-rose-400' : 'text-[var(--text-main)]'}`}>{ag.deny_calls}</div>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)]/70">
-                    <div className="text-[12px] text-[var(--text-muted)]">载荷</div>
-                    <div className="text-[15px] font-semibold text-sky-400 mt-0.5">{fmtTok(ag.est_tokens)}</div>
-                  </div>
-                </div>
-
-                {ag.last_tool && (
-                  <div className="text-[12.5px] text-[var(--text-muted)] truncate pt-1.5 border-t border-[var(--border-subtle)]">
-                    最近: <span className="text-[var(--accent-cyan)] font-code">{ag.last_tool}</span>
-                    {ag.last_target ? ` · ${ag.last_target}` : ''}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </GlassCard>
-
-      {/* MCP Exposure Strategy & Schema Token Budget */}
-      {exposure && (
-        <GlassCard className="p-5 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <Sparkles className="w-4 h-4 text-[var(--accent-primary)]" />
-              <span className="text-[15px] font-semibold">MCP 暴露策略与 Token 预算</span>
-              {exposure.saved_schema_tokens > 0 && exposure.full_schema_tokens > 0 && (
-                <span className="text-[11.5px] font-mono-num px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
-                  已省 {Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)}% Schema Token
-                </span>
-              )}
-            </div>
-
-            <div className="inline-flex items-center p-1 rounded-xl bg-[var(--pill-bg)] border border-[var(--border-subtle)] gap-0.5">
-              {(
-                [
-                  { id: 'adaptive', label: '智能裁剪' },
-                  { id: 'compact', label: '领域聚合 (推荐)' },
-                  { id: 'router', label: '极简路由 (5 工具)' },
-                  { id: 'full', label: '全量直出' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={savingExposure}
-                  onClick={() => switchExposureMode(opt.id)}
-                  className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium transition cursor-pointer disabled:opacity-60 ${
-                    exposure.mode === opt.id
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]/40 flex items-center justify-between">
-              <div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">当前暴露工具</div>
-                <div className="text-[16px] font-mono-num font-semibold text-[var(--text-main)] mt-0.5">
-                  {exposure.exposed_count}{' '}
-                  <span className="text-[12px] font-normal text-[var(--text-muted)]">/ {exposure.total_available}</span>
-                </div>
-              </div>
-              {exposure.pruned_count > 0 && (
-                <span className="text-[11.5px] font-mono-num px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-sub)]">
-                  自动隐藏 {exposure.pruned_count} 个
-                </span>
-              )}
-            </div>
-
-            <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]/40 flex items-center justify-between">
-              <div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">常驻 Schema 预估</div>
-                <div className="text-[16px] font-mono-num font-semibold text-[var(--accent-primary)] mt-0.5">
-                  ~{fmtTok(exposure.est_schema_tokens)}{' '}
-                  <span className="text-[12px] font-normal text-[var(--text-muted)]">tokens</span>
-                </div>
-              </div>
-              {exposure.saved_schema_tokens > 0 && (
-                <span className="text-[11.5px] font-mono-num text-emerald-500">
-                  省 ~{fmtTok(exposure.saved_schema_tokens)}
-                </span>
-              )}
-            </div>
-
-            <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]/40 flex flex-col justify-center gap-1">
-              <div className="text-[11.5px] text-[var(--text-muted)]">已激活能力域（同步注入握手引导）</div>
-              <div className="flex flex-wrap gap-1">
-                {exposure.active_domains.map((d) => (
-                  <span key={d} className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-sub)]">
-                    {d}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end pt-1 text-[12px]">
+        <div className="flex items-center gap-2">
+          {onlineAgentCount > 0 && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/8 text-[12px] font-mono-num text-emerald-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              {onlineAgentCount} Agent 在线
+            </span>
+          )}
+          <AppTooltip content="测试本机网关连通性与 Token 鉴权" side="bottom">
             <button
               type="button"
-              onClick={() => setShowExposedTools((v) => !v)}
-              className="text-[var(--accent-primary)] hover:underline cursor-pointer shrink-0"
+              onClick={() => {
+                checkGateway();
+                setDiagOpen(true);
+              }}
+              className="btn-press px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-2 transition-colors cursor-pointer"
             >
-              {showExposedTools ? '收起暴露清单' : `查看已暴露工具 (${exposure.exposed_tools.length})`}
+              <span className={`w-2 h-2 rounded-full ${gateway.includes('可达') ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+              <span>连接诊断</span>
             </button>
-          </div>
+          </AppTooltip>
+        </div>
+      </div>
 
-          {showExposedTools && (
-            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[var(--border-subtle)]/70">
-              {exposure.exposed_tools.map((name) => (
-                <span
-                  key={name}
-                  className="font-code text-[11.5px] px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-sub)]"
-                >
-                  {name}
-                </span>
-              ))}
-            </div>
-          )}
-        </GlassCard>
-      )}
-
-      {/* Multi-Agent Auto-Discovery & Surgical Linker (17+ Built-in + Heuristic Auto-Sniff + Custom) */}
-      <GlassCard className="p-6 space-y-4">
-        {(() => {
-          const detectedClients = sortedClients.filter((c) => c.detected || c.linked || c.source === 'custom' || c.source === 'discovered');
-          const uninstalledClients = sortedClients.filter((c) => !c.detected && !c.linked && c.source !== 'custom' && c.source !== 'discovered');
-          const unlinkedDetectedCount = detectedClients.filter((c) => c.detected && !c.linked).length;
-
-          const renderClientCard = (c: AgentClientStatus) => {
-            const busy = linkingId === c.id;
-            return (
-                <div
-                key={c.id}
-                className={`p-4 rounded-xl border flex flex-col justify-between gap-3 transition-colors ${
-                  c.linked
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-base)] hover:border-[var(--border-bright)]'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[15.5px] font-semibold truncate text-[var(--text-main)]">
-                      {c.name}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {c.source === 'custom' && (
-                        <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-400 font-medium">自定义</span>
-                      )}
-                      <span className="text-[11.5px] uppercase text-[var(--text-muted)]">
-                        {c.format}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-[12.5px] font-code text-[var(--text-muted)] truncate" title={c.config_path}>
-                    {c.config_path}
-                  </div>
-                  <div className="flex items-center gap-2 text-[13px] font-medium">
-                    {c.linked ? (
-                      <span className="inline-flex items-center gap-1.5 text-emerald-400">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> 已接入
-                      </span>
-                    ) : c.detected ? (
-                      <span className="text-[var(--text-sub)]">已检测</span>
-                    ) : (
-                      <span className="text-[var(--text-muted)]">未安装</span>
-                    )}
-                    {c.skill_installed && (
-                      <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-sub)] ml-auto">Skill</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 pt-1">
-                  {c.linked ? (
-                    <>
-                      <button
-                        disabled={busy}
-                        onClick={() => handleLink(c)}
-                        className="btn-press flex-1 py-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[13.5px] font-medium text-[var(--text-main)] cursor-pointer disabled:opacity-50"
-                      >
-                        更新配置
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => handleUnlink(c)}
-                        className="btn-press px-2.5 py-2 rounded-lg border border-rose-500/35 bg-[var(--bg-surface-solid)] text-rose-400 hover:bg-rose-500/10 text-[13.5px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        title="断开接入"
-                      >
-                        <Unlink className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleLink(c)}
-                      className="btn-press flex-1 py-2 rounded-lg border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[var(--text-main)] text-[13.5px] font-medium flex items-center justify-center gap-1.5 shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      <Link2 className="w-3.5 h-3.5 text-[var(--text-sub)]" />
-                      {busy ? '写入中...' : '一键接入'}
-                    </button>
-                  )}
-                  {c.detected && (
-                    <button
-                      type="button"
-                      onClick={() => openClientInventory(c)}
-                      className="btn-press px-2.5 py-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[var(--text-sub)] hover:text-[var(--text-main)] text-[12.5px] flex items-center gap-1 cursor-pointer"
-                      title="管理该客户端的 MCP 与 Skills 资产"
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  {c.source === 'custom' && (
-                    <ConfirmAction
-                      onConfirm={async () => {
-                        await api.deleteCustomAgent(c.id);
-                        toast('已删除自定义客户端');
-                        await load();
-                      }}
-                    />
-                  )}
-                </div>
-              </div>
-            );
-          };
-
-          return (
-            <>
-              <div className="flex items-center justify-between flex-wrap gap-3">
+      {/* TAB 1: Clients & Exposure Strategy */}
+      {subTab === 'clients' && (
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
+          {/* Compact MCP Exposure Strategy Strip (Zero Nested Card Cages) */}
+          {exposure && (
+            <GlassCard spotlight className="telemetry-deck p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <Terminal className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span className="text-[15.5px] font-semibold">本机客户端 ({detectedClients.length})</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await load();
-                      toast('已刷新本机客户端');
-                    }}
-                    className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--text-sub)] flex items-center gap-1 cursor-pointer transition"
-                  >
-                    <RefreshCw className="w-3 h-3" /> 刷新
-                  </button>
-                </div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <div className="flex items-center gap-2 text-[13px] text-[var(--text-sub)]">
-                    <span>同步 Skill</span>
-                    <AetherSwitch checked={syncSkill} onChange={setSyncSkill} />
-                  </div>
-                  <SecondaryButton
-                    disabled={syncingSkills}
-                    onClick={handleSyncAllSkills}
-                    className="py-1.5 px-3 text-[13px]"
-                  >
-                    <Sparkles className={`w-3.5 h-3.5 ${syncingSkills ? 'animate-spin' : ''}`} />
-                    {syncingSkills ? '同步中...' : '刷新全部 Skill'}
-                  </SecondaryButton>
-                  {unlinkedDetectedCount > 0 && (
-                    <PrimaryButton
-                      disabled={linkingAll}
-                      onClick={async () => {
-                        setLinkingAll(true);
-                        try {
-                          const res = await api.linkAllDetectedAgents({ workspace_id: workspaceId, sync_skill: syncSkill });
-                          toast(`已接入 ${res.linked.length} 个客户端`);
-                          await load();
-                        } catch (e: any) {
-                          toast(e.message, 'err');
-                        } finally {
-                          setLinkingAll(false);
-                        }
-                      }}
-                      className="py-1.5 px-3.5 text-[13.5px]"
-                    >
-                      <Link2 className="w-3.5 h-3.5" />
-                      {linkingAll ? '接入中...' : `全部接入 (${unlinkedDetectedCount})`}
-                    </PrimaryButton>
+                  <Sparkles className="w-4 h-4 text-[var(--accent-primary)]" />
+                  <span className="text-[14.5px] font-semibold">MCP 暴露策略</span>
+                  {exposure.saved_schema_tokens > 0 && exposure.full_schema_tokens > 0 && (
+                    <span className="text-[11.5px] font-mono-num px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
+                      省 {Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)}% Schema Token
+                    </span>
                   )}
-                  <SecondaryButton onClick={() => setCustomModalOpen(true)} className="py-1.5 px-3.5 text-[13.5px]">
-                    <Plus className="w-3.5 h-3.5" /> 自定义
-                  </SecondaryButton>
                 </div>
+
+                <SegmentedTabs
+                  value={exposure.mode}
+                  onChange={(m) => switchExposureMode(m)}
+                  items={[
+                    { id: 'adaptive', label: '智能裁剪' },
+                    { id: 'compact', label: '领域聚合' },
+                    { id: 'router', label: '极简路由' },
+                    { id: 'full', label: '全量直出' },
+                  ]}
+                />
               </div>
 
-              {detectedClients.length === 0 ? (
-                <div className="py-8 text-center text-[13px] text-[var(--text-muted)]">
-                  未检测到本机客户端
+              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-4 flex-wrap text-[12.5px]">
+                <div className="flex items-center gap-5 flex-wrap font-mono-num text-[var(--text-sub)]">
+                  <span>
+                    暴露工具 <strong className="text-[var(--text-main)]">{exposure.exposed_count}</strong>/{exposure.total_available}
+                    {exposure.pruned_count > 0 && (
+                      <span className="text-[var(--text-muted)] ml-1">（隐藏 {exposure.pruned_count}）</span>
+                    )}
+                  </span>
+                  <span>
+                    常驻预估 <strong className="text-[var(--accent-primary)]">~{fmtTok(exposure.est_schema_tokens)} tok</strong>
+                    {exposure.saved_schema_tokens > 0 && (
+                      <span className="text-emerald-500 ml-1">省 ~{fmtTok(exposure.saved_schema_tokens)}</span>
+                    )}
+                  </span>
+                  <span className="hidden md:inline-flex items-center gap-1.5 font-sans">
+                    <span className="text-[var(--text-muted)]">已激活：</span>
+                    {exposure.active_domains.slice(0, 6).map((d) => (
+                      <span key={d} className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-sub)]">
+                        {d}
+                      </span>
+                    ))}
+                    {exposure.active_domains.length > 6 && (
+                      <span className="text-[11px] text-[var(--text-muted)]">+{exposure.active_domains.length - 6}</span>
+                    )}
+                  </span>
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-                  {detectedClients.map(renderClientCard)}
+                <button
+                  type="button"
+                  onClick={() => setShowExposedTools((v) => !v)}
+                  className="text-[12px] text-[var(--accent-primary)] hover:underline cursor-pointer shrink-0"
+                >
+                  {showExposedTools ? '收起工具清单' : `查看已暴露 (${exposure.exposed_tools.length})`}
+                </button>
+              </div>
+
+              {showExposedTools && (
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[var(--border-subtle)]/70">
+                  {exposure.exposed_tools.map((name) => (
+                    <span
+                      key={name}
+                      className="font-code text-[11.5px] px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-sub)]"
+                    >
+                      {name}
+                    </span>
+                  ))}
                 </div>
               )}
-
-              {uninstalledClients.length > 0 && (
-                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowUninstalled((v) => !v)}
-                    className="flex items-center gap-2 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer transition"
-                  >
-                    <ChevronDown className={`w-4 h-4 transition-transform ${showUninstalled ? 'rotate-180' : ''}`} />
-                    {showUninstalled ? '收起' : '更多'}支持客户端 ({uninstalledClients.length})
-                  </button>
-                  {showUninstalled && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-                      {uninstalledClients.map(renderClientCard)}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          );
-        })()}
-      </GlassCard>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <GlassCard className="lg:col-span-6 p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[15.5px] font-semibold">Scoped Tokens</span>
-            <PrimaryButton onClick={() => setDrawerOpen(true)} className="px-3.5 py-1.5 text-[13px]">
-              <Plus className="w-4 h-4" /> 签发
-            </PrimaryButton>
-          </div>
-
-          {freshToken && (
-            <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/8 space-y-1">
-              <div className="text-[12.5px] font-semibold text-emerald-400">Token 明文（仅显示一次）</div>
-              <div className="font-mono-num text-[13px] break-all select-all">{freshToken}</div>
-            </div>
+            </GlassCard>
           )}
 
-          {(() => {
-            const activeTokens = tokens.filter((t) => !t.revoked);
-            const revokedTokens = tokens.filter((t) => t.revoked);
-            const renderTokenCard = (t: TokenRecord) => (
-              <div
-                key={t.id}
-                className={`p-4 rounded-xl border space-y-2 ${
-                  t.revoked ? 'border-[var(--border-subtle)] opacity-55' : 'border-[var(--border-bright)]/55 bg-[var(--bg-elevated)]/45'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="text-[14px] font-semibold font-mono-num">{t.name}</span>
-                    <span className="ml-2 text-[12px] font-mono-num text-[var(--text-muted)]">{t.token_prefix}</span>
+          {/* Multi-Agent Auto-Discovery & Surgical Linker (with Fused Runtime Telemetry) */}
+          <GlassCard className="p-5 space-y-4">
+            {(() => {
+              const detectedClients = sortedClients.filter((c) => c.detected || c.linked || c.source === 'custom' || c.source === 'discovered');
+              const uninstalledClients = sortedClients.filter((c) => !c.detected && !c.linked && c.source !== 'custom' && c.source !== 'discovered');
+              const unlinkedDetectedCount = detectedClients.filter((c) => c.detected && !c.linked).length;
+              const matchedRuntimeKeys = new Set<string>();
+
+              const renderClientCard = (c: AgentClientStatus) => {
+                const busy = linkingId === c.id;
+                const rt = matchRuntimeAgent(c, runtimeAgents);
+                if (rt) matchedRuntimeKeys.add(`${rt.client_name}-${rt.token_name}`);
+
+                return (
+                  <div
+                    key={c.id}
+                    className={`p-4 rounded-xl border flex flex-col justify-between gap-3 transition-colors ${
+                      c.linked
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/70'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-base)]/75 hover:border-[var(--border-bright)]'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[15px] font-semibold truncate text-[var(--text-main)] flex items-center gap-1.5">
+                          {rt?.online && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
+                          <span className="truncate">{c.name}</span>
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {c.source === 'custom' && (
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-400 font-medium">自定义</span>
+                          )}
+                          <span className="text-[11px] uppercase text-[var(--text-muted)] font-code">
+                            {c.format}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-[12px] font-code text-[var(--text-muted)] truncate" title={c.config_path}>
+                        {c.config_path}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                        {c.linked ? (
+                          <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> 已接入
+                          </span>
+                        ) : c.detected ? (
+                          <span className="text-[var(--text-sub)]">已检测</span>
+                        ) : (
+                          <span className="text-[var(--text-muted)]">未安装</span>
+                        )}
+                        <div className="flex items-center gap-1.5">
+                          {rt && (
+                            <span className="text-[11px] font-mono-num text-[var(--text-sub)]" title={`近 7 天调用 ${rt.calls} 次 · 载荷 ${fmtTok(rt.est_tokens)} tok`}>
+                              {rt.calls} 次 · {fmtTok(rt.est_tokens)}
+                            </span>
+                          )}
+                          {c.skill_installed && (
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-sub)]">Skill</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {c.linked ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleLink(c)}
+                            className="btn-press flex-1 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[13px] font-medium text-[var(--text-main)] cursor-pointer disabled:opacity-50"
+                          >
+                            更新配置
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleUnlink(c)}
+                            className="btn-press px-2.5 py-1.5 rounded-lg border border-rose-500/35 bg-[var(--bg-surface-solid)] text-rose-400 hover:bg-rose-500/10 text-[13px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="断开接入"
+                          >
+                            <Unlink className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleLink(c)}
+                          className="btn-press flex-1 py-1.5 rounded-lg border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[var(--text-main)] text-[13px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Link2 className="w-3.5 h-3.5 text-[var(--text-sub)]" />
+                          {busy ? '写入中...' : '一键接入'}
+                        </button>
+                      )}
+                      {c.detected && (
+                        <button
+                          type="button"
+                          onClick={() => openClientInventory(c)}
+                          className="btn-press px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[var(--text-sub)] hover:text-[var(--text-main)] text-[12px] flex items-center gap-1 cursor-pointer"
+                          title="管理该客户端的 MCP 与 Skills 资产"
+                          aria-label="管理 MCP 与 Skills"
+                        >
+                          <Layers className="w-3.5 h-3.5" />
+                          <span className="whitespace-nowrap">资产</span>
+                        </button>
+                      )}
+                      {c.source === 'custom' && (
+                        <ConfirmAction
+                          onConfirm={async () => {
+                            await api.deleteCustomAgent(c.id);
+                            toast('已删除自定义客户端');
+                            await load();
+                          }}
+                        />
+                      )}
+                    </div>
                   </div>
-                  {t.revoked ? (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[12px] font-mono-num text-[var(--text-muted)]">已吊销</span>
+                );
+              };
+
+              const renderedDetected = detectedClients.map(renderClientCard);
+              const unmatchedRuntime = runtimeAgents.filter((ag) => !matchedRuntimeKeys.has(`${ag.client_name}-${ag.token_name}`));
+
+              return (
+                <>
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <Terminal className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <span className="text-[15px] font-semibold">本机客户端 ({detectedClients.length})</span>
                       <button
                         type="button"
                         onClick={async () => {
-                          await api.deleteToken(t.id);
-                          load();
-                          toast(`已删除 ${t.name}`);
+                          await load();
+                          toast('已刷新本机客户端');
                         }}
-                        className="text-[12px] text-rose-400 hover:underline cursor-pointer"
+                        className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--text-sub)] flex items-center gap-1 cursor-pointer transition-colors"
                       >
-                        删除
+                        <RefreshCw className="w-3 h-3" /> 刷新
                       </button>
                     </div>
-                  ) : (
-                    <ConfirmAction
-                      iconOnly={false}
-                      label="吊销"
-                      className="text-[12.5px] font-mono-num text-rose-400"
-                      onConfirm={async () => {
-                        await api.revokeToken(t.id);
-                        load();
-                        toast(`已吊销 ${t.name}`);
-                      }}
-                    />
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5 text-[12px] font-mono-num">
-                  {t.scopes.repo_read && <span className="px-2 py-0.5 rounded bg-indigo-500/12 text-indigo-400">SCM</span>}
-                  {t.scopes.db_aliases?.length > 0 && <span className="px-2 py-0.5 rounded bg-sky-500/12 text-sky-400">DB</span>}
-                  {t.scopes.redis_aliases?.length > 0 && <span className="px-2 py-0.5 rounded bg-rose-500/12 text-rose-400">Redis</span>}
-                  {t.scopes.ssh_aliases?.length > 0 && <span className="px-2 py-0.5 rounded bg-emerald-500/12 text-emerald-400">SSH{t.scopes.docker_read ? '+Docker' : ''}</span>}
-                  {t.scopes.env_schema && <span className="px-2 py-0.5 rounded bg-amber-500/12 text-amber-400">.env</span>}
-                </div>
-              </div>
-            );
-
-            return (
-              <div className="space-y-2.5">
-                {activeTokens.length === 0 ? (
-                  <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">暂无活跃令牌</div>
-                ) : (
-                  activeTokens.map(renderTokenCard)
-                )}
-                {revokedTokens.length > 0 && (
-                  <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowRevokedTokens((v) => !v)}
-                      className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer transition"
-                    >
-                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showRevokedTokens ? 'rotate-180' : ''}`} />
-                      {showRevokedTokens ? '收起' : '查看'}已吊销令牌 ({revokedTokens.length})
-                    </button>
-                    {showRevokedTokens && revokedTokens.map(renderTokenCard)}
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-sub)]">
+                        <span>同步 Skill</span>
+                        <AetherSwitch size="sm" checked={syncSkill} onChange={setSyncSkill} />
+                      </div>
+                      <SecondaryButton
+                        disabled={syncingSkills}
+                        onClick={handleSyncAllSkills}
+                        className="py-1.5 px-3 text-[12.5px]"
+                      >
+                        <Sparkles className={`w-3.5 h-3.5 ${syncingSkills ? 'animate-spin' : ''}`} />
+                        {syncingSkills ? '同步中...' : '刷新全部 Skill'}
+                      </SecondaryButton>
+                      {unlinkedDetectedCount > 0 && (
+                        <PrimaryButton
+                          disabled={linkingAll}
+                          onClick={async () => {
+                            setLinkingAll(true);
+                            try {
+                              const res = await api.linkAllDetectedAgents({ workspace_id: workspaceId, sync_skill: syncSkill });
+                              toast(`已接入 ${res.linked.length} 个客户端`);
+                              await load();
+                            } catch (e: any) {
+                              toast(e.message, 'err');
+                            } finally {
+                              setLinkingAll(false);
+                            }
+                          }}
+                          className="py-1.5 px-3.5 text-[13px]"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          {linkingAll ? '接入中...' : `全部接入 (${unlinkedDetectedCount})`}
+                        </PrimaryButton>
+                      )}
+                      <SecondaryButton onClick={() => setCustomModalOpen(true)} className="py-1.5 px-3 text-[12.5px]">
+                        <Plus className="w-3.5 h-3.5" /> 自定义
+                      </SecondaryButton>
+                    </div>
                   </div>
-                )}
-              </div>
-            );
-          })()}
-        </GlassCard>
 
-        <GlassCard className="lg:col-span-6 p-6 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-[15.5px] font-semibold">手动配置</span>
-              <span className="text-[12px] font-mono-num text-[var(--accent-cyan)]">Streamable HTTP</span>
-            </div>
-            <pre className="rounded-xl p-4 text-[13px] font-mono-num leading-relaxed overflow-x-auto" style={{ background: 'var(--terminal-bg)', color: '#cbd5e1' }}>
-              <code>{mcpJSON}</code>
-            </pre>
-          </div>
-          <div className="flex gap-3">
-            <PrimaryButton onClick={() => copy(mcpJSON, '已复制 MCP 配置')} className="flex-1 py-2.5">
-              <Copy className="w-4 h-4" /> 复制 MCP JSON
-            </PrimaryButton>
-            <button onClick={() => copy(skillContent, '已复制 SKILL.md')} className="btn-press flex-1 py-2.5 rounded-xl text-[14px] font-medium border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] flex items-center justify-center gap-2 cursor-pointer">
-              <Copy className="w-4 h-4" /> 复制 Skill
-            </button>
-          </div>
-        </GlassCard>
-      </div>
+                  {detectedClients.length === 0 ? (
+                    <div className="py-8 text-center text-[13px] text-[var(--text-muted)]">
+                      未检测到本机客户端
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                      {renderedDetected}
+                    </div>
+                  )}
 
-      <GlassCard className="p-6 space-y-3">
-        {(() => {
-          const filteredAudits = audits.filter((a) => {
-            if (auditStatus !== 'all' && a.status !== auditStatus) return false;
-            const q = auditFilter.trim().toLowerCase();
-            if (!q) return true;
-            return (
-              (a.client_name || '').toLowerCase().includes(q) ||
-              a.tool_name.toLowerCase().includes(q) ||
-              a.target.toLowerCase().includes(q) ||
-              a.token_name.toLowerCase().includes(q) ||
-              a.privacy_summary.toLowerCase().includes(q)
-            );
-          });
-          const totalAuditPages = Math.max(1, Math.ceil(filteredAudits.length / auditPageSize));
-          const safeAuditPage = Math.min(auditPage, totalAuditPages);
-          const pagedAudits = filteredAudits.slice(
-            (safeAuditPage - 1) * auditPageSize,
-            safeAuditPage * auditPageSize
-          );
-          return (
-            <>
-              <div className="flex items-center justify-between flex-wrap gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[15px] font-semibold">审计日志</span>
-                  <span className="text-[12.5px] font-mono-num text-[var(--text-muted)]">{filteredAudits.length} 条</span>
+                  {unmatchedRuntime.length > 0 && (
+                    <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center gap-2 flex-wrap text-[12px]">
+                      <span className="text-[var(--text-muted)] flex items-center gap-1.5">
+                        <Bot className="w-3.5 h-3.5" /> 其他活跃客户端：
+                      </span>
+                      {unmatchedRuntime.map((ag) => (
+                        <span
+                          key={`${ag.client_name}-${ag.token_name}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 font-mono-num text-[var(--text-sub)]"
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${ag.online ? 'bg-emerald-400' : 'bg-zinc-400'}`} />
+                          <span className="text-[var(--text-main)] font-medium">{ag.client_name}</span>
+                          <span>{ag.calls} 次 · {fmtTok(ag.est_tokens)}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {uninstalledClients.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowUninstalled((v) => !v)}
+                        className="flex items-center gap-2 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer transition-colors"
+                      >
+                        <ChevronDown className={`w-4 h-4 transition-transform ${showUninstalled ? 'rotate-180' : ''}`} />
+                        {showUninstalled ? '收起' : '更多'}支持客户端 ({uninstalledClients.length})
+                      </button>
+                      {showUninstalled && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                          {uninstalledClients.map(renderClientCard)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </GlassCard>
+        </div>
+      )}
+
+      {/* TAB 2: Scoped Tokens & Manual JSON Config */}
+      {subTab === 'tokens' && (
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <GlassCard className="lg:col-span-6 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[15.5px] font-semibold">Scoped Tokens</span>
+                  <div className="text-[12px] text-[var(--text-muted)] mt-1">Agent 写入受资源权限限制，控制台 SQL 编辑器只读。</div>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {(['all', 'allow', 'deny'] as const).map((st) => (
-                    <button
-                      key={st}
-                      onClick={() => {
-                        setAuditStatus(st);
-                        setAuditPage(1);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg border text-[12px] font-mono-num cursor-pointer transition ${
-                        auditStatus === st
-                          ? 'border-[var(--border-bright)] bg-[var(--pill-bg)] text-[var(--text-main)]'
-                          : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
-                      }`}
-                    >
-                      {st === 'all' ? '全部' : st === 'allow' ? '放行' : '拦截'}
-                    </button>
-                  ))}
-                  <input
-                    value={auditFilter}
-                    onChange={(e) => {
-                      setAuditFilter(e.target.value);
-                      setAuditPage(1);
-                    }}
-                    placeholder="筛选 Agent / 工具 / 目标..."
-                    className="field-input py-1 px-3 w-52 text-[12.5px] font-mono-num"
-                  />
+                <PrimaryButton onClick={() => setDrawerOpen(true)} className="px-3.5 py-1.5 text-[13px]">
+                  <Plus className="w-4 h-4" /> 签发
+                </PrimaryButton>
+              </div>
+
+              {freshToken && (
+                <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/8 space-y-1">
+                  <div className="text-[12.5px] font-semibold text-emerald-400">Token 明文（仅显示一次）</div>
+                  <div className="font-mono-num text-[13px] break-all select-all">{freshToken}</div>
                 </div>
-              </div>
-              <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
-                <table className="w-full text-left border-collapse font-mono-num text-[13px]">
-                  <thead className="bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-                    <tr>
-                      <th className="py-3 px-4 border-b border-[var(--border-subtle)]">时间</th>
-                      <th className="py-3 px-4 border-b border-[var(--border-subtle)]">Agent / Token</th>
-                      <th className="py-3 px-4 border-b border-[var(--border-subtle)]">工具 / 目标</th>
-                      <th className="py-3 px-4 border-b border-[var(--border-subtle)]">摘要</th>
-                      <th className="py-3 px-4 border-b border-[var(--border-subtle)]">状态 / 载荷</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)]">
-                    {pagedAudits.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-8 text-center text-[var(--text-muted)]">
-                          暂无匹配审计记录
-                        </td>
-                      </tr>
-                    ) : (
-                      pagedAudits.map((a) => (
-                        <tr key={a.id} onClick={() => setSelectedAudit(a)} className="hover:bg-[var(--bg-hover)] cursor-pointer">
-                          <td className="py-2.5 px-4 text-[var(--text-muted)] whitespace-nowrap">{a.ts.replace('T', ' ').slice(0, 19)}</td>
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            {a.client_name ? (
-                              <span className="text-sky-400 mr-1.5">{a.client_name}</span>
-                            ) : null}
-                            <span className="text-[var(--text-muted)]">{a.token_name}</span>
-                          </td>
-                          <td className="py-2.5 px-4 text-[var(--accent-cyan)] whitespace-nowrap">{a.tool_name}{a.target ? ` · ${a.target}` : ''}</td>
-                          <td className="py-2.5 px-4 text-[var(--text-sub)] max-w-[360px] truncate">{a.privacy_summary}</td>
-                          <td className={`py-2.5 px-4 whitespace-nowrap ${a.status === 'allow' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {a.status.toUpperCase()} · {a.latency_ms}ms{a.est_tokens ? ` · ≈${fmtTok(a.est_tokens)}` : ''}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {filteredAudits.length > 0 && (
-                <PaginationBar
-                  page={safeAuditPage}
-                  pageSize={auditPageSize}
-                  total={filteredAudits.length}
-                  pageSizeOptions={[15, 30, 50]}
-                  onPageChange={setAuditPage}
-                  onPageSizeChange={(sz) => {
-                    setAuditPageSize(sz);
-                    setAuditPage(1);
-                  }}
-                />
               )}
-            </>
-          );
-        })()}
-      </GlassCard>
+
+              {(() => {
+                const activeTokens = tokens.filter((t) => !t.revoked);
+                const revokedTokens = tokens.filter((t) => t.revoked);
+                const renderTokenCard = (t: TokenRecord) => (
+                  <div
+                    key={t.id}
+                    className={`p-4 rounded-xl border space-y-2 ${
+                      t.revoked ? 'border-[var(--border-subtle)] opacity-55' : 'border-[var(--border-bright)]/55 bg-[var(--bg-elevated)]/45'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[14px] font-semibold font-mono-num">{t.name}</span>
+                        <span className="ml-2 text-[12px] font-mono-num text-[var(--text-muted)]">{t.token_prefix}</span>
+                      </div>
+                      {t.revoked ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[12px] font-mono-num text-[var(--text-muted)]">已吊销</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.deleteToken(t.id);
+                              load();
+                              toast(`已删除 ${t.name}`);
+                            }}
+                            className="text-[12px] text-rose-400 hover:underline cursor-pointer"
+                          >
+                            删除
+                          </button>
+                        </div>
+                      ) : (
+                        <ConfirmAction
+                          iconOnly={false}
+                          label="吊销"
+                          className="text-[12.5px] font-mono-num text-rose-400"
+                          onConfirm={async () => {
+                            await api.revokeToken(t.id);
+                            load();
+                            toast(`已吊销 ${t.name}`);
+                          }}
+                        />
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[12px] font-mono-num">
+                      {t.scopes.repo_read && <span className="px-2 py-0.5 rounded bg-indigo-500/12 text-indigo-400">SCM</span>}
+                      {t.scopes.db_aliases?.length > 0 && <span className="px-2 py-0.5 rounded bg-sky-500/12 text-sky-400">DB</span>}
+                      {t.scopes.redis_aliases?.length > 0 && <span className="px-2 py-0.5 rounded bg-rose-500/12 text-rose-400">Redis</span>}
+                      {t.scopes.ssh_aliases?.length > 0 && <span className="px-2 py-0.5 rounded bg-emerald-500/12 text-emerald-400">SSH{t.scopes.docker_read ? '+Docker' : ''}</span>}
+                      {t.scopes.env_schema && <span className="px-2 py-0.5 rounded bg-amber-500/12 text-amber-400">.env</span>}
+                    </div>
+                  </div>
+                );
+
+                return (
+                  <div className="space-y-2.5">
+                    {activeTokens.length === 0 ? (
+                      <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">暂无活跃令牌</div>
+                    ) : (
+                      activeTokens.map(renderTokenCard)
+                    )}
+                    {revokedTokens.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowRevokedTokens((v) => !v)}
+                          className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer transition-colors"
+                        >
+                          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showRevokedTokens ? 'rotate-180' : ''}`} />
+                          {showRevokedTokens ? '收起' : '查看'}已吊销令牌 ({revokedTokens.length})
+                        </button>
+                        {showRevokedTokens && revokedTokens.map(renderTokenCard)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </GlassCard>
+
+            <GlassCard className="lg:col-span-6 p-6 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[15.5px] font-semibold">手动配置</span>
+                  <span className="text-[12px] font-mono-num text-[var(--accent-cyan)]">Streamable HTTP</span>
+                </div>
+                <pre className="rounded-xl p-4 text-[13px] font-code leading-relaxed overflow-x-auto" style={{ background: 'var(--terminal-bg)', color: '#cbd5e1' }}>
+                  <code>{mcpJSON}</code>
+                </pre>
+              </div>
+              <div className="flex gap-3">
+                <PrimaryButton onClick={() => copy(mcpJSON, '已复制 MCP 配置')} className="flex-1 py-2.5">
+                  <Copy className="w-4 h-4" /> 复制 MCP JSON
+                </PrimaryButton>
+                <button
+                  type="button"
+                  onClick={() => copy(skillContent, '已复制 SKILL.md')}
+                  className="btn-press flex-1 py-2.5 rounded-xl text-[14px] font-medium border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Copy className="w-4 h-4" /> 复制 Skill
+                </button>
+              </div>
+            </GlassCard>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Full Searchable Audit Ledger */}
+      {subTab === 'audit' && (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <GlassCard className="flex-1 min-h-0 p-5 flex flex-col gap-3 overflow-hidden">
+            {(() => {
+              const filteredAudits = audits.filter((a) => {
+                if (auditStatus !== 'all' && a.status !== auditStatus) return false;
+                const q = auditFilter.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  (a.client_name || '').toLowerCase().includes(q) ||
+                  a.tool_name.toLowerCase().includes(q) ||
+                  a.target.toLowerCase().includes(q) ||
+                  a.token_name.toLowerCase().includes(q) ||
+                  a.privacy_summary.toLowerCase().includes(q)
+                );
+              });
+              const totalAuditPages = Math.max(1, Math.ceil(filteredAudits.length / auditPageSize));
+              const safeAuditPage = Math.min(auditPage, totalAuditPages);
+              const pagedAudits = filteredAudits.slice(
+                (safeAuditPage - 1) * auditPageSize,
+                safeAuditPage * auditPageSize
+              );
+              return (
+                <>
+                  <div className="shrink-0 flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Activity className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <span className="text-[15px] font-semibold">调用审计账本</span>
+                      <span className="text-[12.5px] font-mono-num text-[var(--text-muted)]">{filteredAudits.length} 条</span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <SegmentedTabs
+                        value={auditStatus}
+                        onChange={(st) => {
+                          setAuditStatus(st);
+                          setAuditPage(1);
+                        }}
+                        items={[
+                          { id: 'all', label: '全部' },
+                          { id: 'allow', label: '放行' },
+                          { id: 'deny', label: '拦截' },
+                        ]}
+                      />
+                      <input
+                        value={auditFilter}
+                        onChange={(e) => {
+                          setAuditFilter(e.target.value);
+                          setAuditPage(1);
+                        }}
+                        placeholder="筛选 Agent / 工具 / 目标..."
+                        className="field-input py-1.5 px-3 w-56 text-[12.5px] font-mono-num"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
+                    <table className="w-full text-left border-collapse font-mono-num text-[13px]">
+                      <thead className="bg-[var(--bg-elevated)] text-[var(--text-muted)] sticky top-0 z-10">
+                        <tr>
+                          <th className="py-3 px-4 border-b border-[var(--border-subtle)]">时间</th>
+                          <th className="py-3 px-4 border-b border-[var(--border-subtle)]">Agent / Token</th>
+                          <th className="py-3 px-4 border-b border-[var(--border-subtle)]">工具 / 目标</th>
+                          <th className="py-3 px-4 border-b border-[var(--border-subtle)]">摘要</th>
+                          <th className="py-3 px-4 border-b border-[var(--border-subtle)]">状态 / 载荷</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {pagedAudits.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-10 text-center text-[var(--text-muted)]">
+                              暂无匹配审计记录
+                            </td>
+                          </tr>
+                        ) : (
+                          pagedAudits.map((a) => (
+                            <tr key={a.id} onClick={() => setSelectedAudit(a)} className="hover:bg-[var(--bg-hover)] cursor-pointer transition-colors">
+                              <td className="py-2.5 px-4 text-[var(--text-muted)] whitespace-nowrap">{a.ts.replace('T', ' ').slice(0, 19)}</td>
+                              <td className="py-2.5 px-4 whitespace-nowrap">
+                                {a.client_name ? (
+                                  <span className="text-sky-400 mr-1.5">{a.client_name}</span>
+                                ) : null}
+                                <span className="text-[var(--text-muted)]">{a.token_name}</span>
+                              </td>
+                              <td className="py-2.5 px-4 font-code text-[var(--accent-cyan)] whitespace-nowrap">{a.tool_name}{a.target ? ` · ${a.target}` : ''}</td>
+                              <td className="py-2.5 px-4 text-[var(--text-sub)] max-w-[360px] truncate">{a.privacy_summary}</td>
+                              <td className={`py-2.5 px-4 whitespace-nowrap ${a.status === 'allow' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                {a.status.toUpperCase()} · {a.latency_ms}ms{a.est_tokens ? ` · ≈${fmtTok(a.est_tokens)}` : ''}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  {filteredAudits.length > 0 && (
+                    <div className="shrink-0">
+                      <PaginationBar
+                        page={safeAuditPage}
+                        pageSize={auditPageSize}
+                        total={filteredAudits.length}
+                        pageSizeOptions={[15, 30, 50]}
+                        onPageChange={setAuditPage}
+                        onPageSizeChange={(sz) => {
+                          setAuditPageSize(sz);
+                          setAuditPage(1);
+                        }}
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </GlassCard>
+        </div>
+      )}
+
+      {/* On-Demand Connection & Auth Diagnostics Modal */}
+      <CenterModal
+        open={diagOpen}
+        title="MCP 连接诊断"
+        subtitle={`${window.location.origin}/mcp`}
+        size="md"
+        onClose={() => setDiagOpen(false)}
+        footer={
+          <div className="flex items-center justify-between">
+            <SecondaryButton
+              onClick={() => {
+                checkGateway();
+                load().catch(() => toast('刷新失败', 'err'));
+              }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> 重新探测
+            </SecondaryButton>
+            <SecondaryButton onClick={() => setDiagOpen(false)}>关闭</SecondaryButton>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 space-y-2 text-[13px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--text-muted)]">网关健康探测</span>
+              <span
+                role="status"
+                className={`font-mono-num flex items-center gap-1.5 ${
+                  gateway.includes('可达') ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${gateway.includes('可达') ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                {gateway}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--text-muted)]">已接入客户端</span>
+              <span className="font-mono-num text-[var(--text-main)]">{linkedCount} 个</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--text-muted)] shrink-0">最近成功调用</span>
+              {recentSuccess ? (
+                <span className="font-code text-[12px] text-[var(--accent-primary)] truncate">
+                  {recentSuccess.client_name} → {recentSuccess.tool_name}
+                </span>
+              ) : (
+                <span className="text-[12px] text-[var(--text-muted)]">暂无记录</span>
+              )}
+            </div>
+          </div>
+
+          <form
+            className="space-y-2.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              checkGateway(credential.trim() || freshToken);
+            }}
+          >
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)]">手工验证 Token 鉴权（排障用）</label>
+            <div className="flex items-center gap-2">
+              <input
+                className="field-input flex-1 py-2 text-[12.5px] font-code"
+                type="password"
+                autoComplete="off"
+                aria-label="待验证的 MCP Token"
+                placeholder={freshToken ? '默认验证刚签发的 Token' : '粘贴客户端 Token (lh_tok_...) 验证'}
+                value={credential}
+                onChange={(event) => {
+                  setCredential(event.target.value);
+                  setAuth('');
+                }}
+              />
+              <PrimaryButton
+                type="submit"
+                disabled={!(credential.trim() || freshToken) || auth === '正在验证…'}
+                className="px-3.5 py-2 text-[12.5px] shrink-0"
+              >
+                验证
+              </PrimaryButton>
+            </div>
+            {auth && (
+              <div
+                role="status"
+                className={`text-[12.5px] font-mono-num ${
+                  auth.includes('有效') ? 'text-emerald-400' : auth.includes('失败') || auth.includes('无效') || auth.includes('无法') ? 'text-rose-400' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {auth}
+              </div>
+            )}
+          </form>
+        </div>
+      </CenterModal>
 
       <SlideDrawer
         open={Boolean(selectedAudit)}
@@ -1036,7 +1208,22 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
         size="xl"
         onClose={() => setInvOpen(false)}
         footer={
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between gap-3">
+            {lastAdopted && onNavigate ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setInvOpen(false);
+                  onNavigate('extensions:mcps');
+                }}
+                className="text-[12.5px] text-[var(--accent-primary)] hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <span>查看已收纳的「{lastAdopted}」</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <span />
+            )}
             <SecondaryButton onClick={() => setInvOpen(false)}>关闭</SecondaryButton>
           </div>
         }
@@ -1123,7 +1310,8 @@ export function AccessPage({ workspaceId }: { workspaceId: string }) {
                                 setAdoptingName(srv.name);
                                 try {
                                   await api.adoptClientMCP(invData.client_id, srv.name, true, 'direct');
-                                  toast(`已将「${srv.name}」收纳进 Devgent Box 网关并停用客户端直连副本`, 'ok');
+                                  setLastAdopted(srv.name);
+                                  toast(`已将「${srv.name}」收纳进网关并停用客户端直连`, 'ok');
                                   const refreshed = await api.inspectClientInventory(invData.client_id);
                                   setInvData(refreshed);
                                 } catch (e: any) {

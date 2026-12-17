@@ -809,7 +809,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                     </div>
                     <div className="h-2 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                       <div
-                        className="h-full rounded-full transition-all duration-300"
+                        className="h-full rounded-full transition-[width] duration-300 ease-out"
                         style={{ width: `${pctBar}%`, background: barColor }}
                       />
                     </div>

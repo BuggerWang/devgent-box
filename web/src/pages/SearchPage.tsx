@@ -417,7 +417,7 @@ export function SearchPage() {
               />
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-1 pr-1 min-h-0">
+            <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]/55 pr-1 min-h-0">
               {loadingIndices ? (
                 <div className="py-8 text-center text-[12.5px] text-[var(--text-muted)]">加载中...</div>
               ) : filteredIndices.length === 0 ? (
@@ -445,10 +445,10 @@ export function SearchPage() {
                         runQuery(1, sizeVal, idx.name);
                       }}
                       title="单击切换索引，双击立即预览前 20 条"
-                      className={`w-full text-left px-3 py-2 rounded-xl border transition cursor-pointer ${
+                      className={`w-full text-left px-2.5 py-2 transition-colors cursor-pointer ${
                         active
-                          ? 'border-violet-500/40 bg-violet-500/12 text-[var(--text-main)]'
-                          : 'border-transparent hover:bg-[var(--bg-hover)] text-[var(--text-sub)]'
+                          ? 'bg-violet-500/12 text-[var(--text-main)]'
+                          : 'hover:bg-[var(--bg-hover)] text-[var(--text-sub)]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -461,7 +461,7 @@ export function SearchPage() {
                           />
                         )}
                       </div>
-                      <div className="text-[11.5px] font-mono-num text-[var(--text-muted)] mt-0.5 flex items-center justify-between">
+                      <div className="text-[12px] font-mono-num text-[var(--text-muted)] mt-0.5 flex items-center justify-between">
                         <span>{idx.docs_count.toLocaleString()} docs</span>
                         <span>{idx.store_size || '—'}</span>
                       </div>

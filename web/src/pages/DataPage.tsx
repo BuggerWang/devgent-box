@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
   ChevronRight,
@@ -13,7 +14,7 @@ import {
   Search,
   Table2,
 } from 'lucide-react';
-import { api, type ColumnInfo, type DatabaseConfig, type DatabaseListResult, type EphemeralStatus, type SchemaListResult, type SSHHost } from '../lib/api';
+import { api, type CodeTableImpactResult, type ColumnInfo, type DatabaseConfig, type DatabaseListResult, type EphemeralStatus, type SchemaListResult, type SSHHost } from '../lib/api';
 import {
   AetherSelect,
   AetherSwitch,
@@ -68,9 +69,15 @@ interface DBViewCache {
   metaLoaded: boolean;
   selectedTable: string;
   columns: ColumnInfo[];
-  sqlInput: string;
+  drafts: Map<string, string>;
+  snapshot?: { sql: string; target: string; time: string };
+  queryError?: string;
   queryRes: any;
   explainText: string;
+}
+
+function draftKey(cache: DBViewCache) {
+  return JSON.stringify([cache.activeDatabase, cache.activeSchema]);
 }
 
 const dbViewCache = new Map<string, DBViewCache>();
@@ -78,11 +85,136 @@ let lastActiveDbId = '';
 const DB_METRICS_STALE_MS = 12_000;
 const DB_LIVE_POLL_MS = 12_000;
 
+const isTwoLevelCatalog = (kind: DatabaseConfig['kind']) => kind === 'postgres' || kind === 'mssql';
+
+function defaultPortForKind(kind: DatabaseConfig['kind']): number {
+  switch (kind) {
+    case 'postgres':
+      return 5432;
+    case 'mysql':
+      return 3306;
+    case 'clickhouse':
+      return 9000;
+    case 'mssql':
+      return 1433;
+    case 'oracle':
+      return 1521;
+    case 'mongodb':
+      return 27017;
+    case 'redis':
+      return 6379;
+    case 'sqlite':
+      return 0;
+  }
+}
+
+function shortBadgeForKind(kind: DatabaseConfig['kind']): string {
+  switch (kind) {
+    case 'postgres':
+      return 'PG';
+    case 'mysql':
+      return 'MYSQL';
+    case 'clickhouse':
+      return 'CH';
+    case 'mssql':
+      return 'MSSQL';
+    case 'oracle':
+      return 'ORA';
+    case 'mongodb':
+      return 'MONGO';
+    case 'redis':
+      return 'REDIS';
+    case 'sqlite':
+      return 'SQLITE';
+  }
+}
+
+function defaultCatalogForCfg(cfg: DatabaseConfig): string {
+  if (cfg.db_name) return cfg.db_name;
+  switch (cfg.kind) {
+    case 'postgres':
+      return 'postgres';
+    case 'mssql':
+      return 'master';
+    case 'clickhouse':
+      return 'default';
+    case 'oracle':
+      return 'ORCL';
+    case 'mongodb':
+      return 'test';
+    default:
+      return '';
+  }
+}
+
+function defaultSchemaForCfg(cfg: DatabaseConfig): string {
+  if (cfg.kind === 'mongodb') {
+    return cfg.db_name || 'test';
+  }
+  if (cfg.default_schema) return cfg.default_schema;
+  switch (cfg.kind) {
+    case 'postgres':
+      return 'public';
+    case 'mssql':
+      return 'dbo';
+    case 'sqlite':
+      return 'main';
+    case 'clickhouse':
+      return cfg.db_name || 'default';
+    case 'oracle':
+      return (cfg.username || '').toUpperCase();
+    default:
+      return cfg.db_name || '';
+  }
+}
+
+function defaultQueryForKind(kind: DatabaseConfig['kind']): string {
+  if (kind === 'mongodb') {
+    return '{\n  "collection": "",\n  "filter": {},\n  "limit": 20\n}';
+  }
+  if (kind === 'oracle') {
+    return 'SELECT 1 AS ok FROM DUAL';
+  }
+  return 'SELECT 1 AS ok';
+}
+
+function parseDatabaseURI(raw: string, fallbackKind: DatabaseConfig['kind']) {
+  const u = new URL(raw.trim());
+  const proto = u.protocol.replace(':', '').toLowerCase();
+  let kind: DatabaseConfig['kind'] = fallbackKind;
+  if (proto.startsWith('postgres')) kind = 'postgres';
+  else if (proto.startsWith('mysql')) kind = 'mysql';
+  else if (proto === 'clickhouse' || ((proto === 'http' || proto === 'https') && fallbackKind === 'clickhouse')) kind = 'clickhouse';
+  else if (proto === 'sqlserver' || proto === 'mssql') kind = 'mssql';
+  else if (proto === 'oracle') kind = 'oracle';
+  else if (proto === 'mongodb' || proto === 'mongodb+srv') kind = 'mongodb';
+  else if (proto === 'redis' || proto === 'rediss') kind = 'redis';
+
+  const defPort = (proto === 'http' || proto === 'https') && kind === 'clickhouse'
+    ? (proto === 'https' ? 8443 : 8123)
+    : defaultPortForKind(kind);
+
+  let dbName = decodeURIComponent(u.pathname.replace(/^\/+/, ''));
+  if (!dbName && kind === 'mssql') {
+    dbName = u.searchParams.get('database') || u.searchParams.get('Database') || '';
+  }
+  const authSource = kind === 'mongodb' ? (u.searchParams.get('authSource') || '') : '';
+  return {
+    kind,
+    host: u.hostname,
+    port: u.port ? Number(u.port) : defPort,
+    db_name: dbName,
+    default_schema: authSource,
+    username: decodeURIComponent(u.username || ''),
+    password: decodeURIComponent(u.password || ''),
+  };
+}
+
 function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
   let c = dbViewCache.get(cfg.id);
   if (!c) {
-    const initDB = cfg.kind === 'postgres' ? cfg.db_name || 'postgres' : cfg.db_name || '';
-    const initSchema = cfg.default_schema || (cfg.kind === 'postgres' ? 'public' : cfg.kind === 'sqlite' ? 'main' : cfg.db_name || '');
+    const initDB = isTwoLevelCatalog(cfg.kind) ? defaultCatalogForCfg(cfg) : cfg.db_name || '';
+    const initSchema = defaultSchemaForCfg(cfg);
     c = {
       metrics: null,
       metricsAt: 0,
@@ -95,7 +227,7 @@ function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
       metaLoaded: false,
       selectedTable: '',
       columns: [],
-      sqlInput: 'SELECT 1 AS ok',
+      drafts: new Map(),
       queryRes: null,
       explainText: '',
     };
@@ -110,7 +242,10 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [activeId, setActiveId] = useState<string>(lastActiveDbId);
   const [sqlTab, setSqlTab] = useState<'monitor' | 'query' | 'note'>('query');
-  const [redisTab, setRedisTab] = useState<'monitor' | 'scan' | 'note'>('monitor');
+  const [redisTab, setRedisTab] = useState<'monitor' | 'scan' | 'note'>('scan');
+  const [resultPane, setResultPane] = useState<'rows' | 'schema' | 'explain' | 'code'>('rows');
+  const [tableCodeRefs, setTableCodeRefs] = useState<CodeTableImpactResult | null>(null);
+  const [loadingTableRefs, setLoadingTableRefs] = useState(false);
   const activeIdRef = useRef(activeId);
   const metricsInFlightRef = useRef(false);
 
@@ -134,6 +269,9 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [sqlPageSize, setSqlPageSize] = useState(20);
   const [sqlRowFilter, setSqlRowFilter] = useState('');
   const [explainText, setExplainText] = useState('');
+  const request = useRef({ sql: 0, schema: 0, tables: 0, columns: 0 });
+  const [running, setRunning] = useState(false);
+  const [snapshot, setSnapshot] = useState<DBViewCache['snapshot']>();
   const [queryErr, setQueryErr] = useState('');
 
   const [detailModal, setDetailModal] = useState<{
@@ -157,6 +295,9 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_DB_FORM });
   const [testMsg, setTestMsg] = useState('');
+  const [uriOpen, setUriOpen] = useState(false);
+  const [uriDraft, setUriDraft] = useState('');
+  const [uriErr, setUriErr] = useState('');
 
   const active = dbs.find((d) => d.id === activeId) ?? dbs[0];
   activeIdRef.current = active?.id ?? '';
@@ -165,7 +306,9 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     () =>
       dbs.map((d) => {
         const isRedis = d.kind === 'redis';
-        const shortKind = d.kind === 'postgres' ? 'PG' : d.kind.toUpperCase();
+        const isMongo = d.kind === 'mongodb';
+        const isClickHouse = d.kind === 'clickhouse';
+        const shortKind = shortBadgeForKind(d.kind);
         const tags: AssetSwitcherTag[] = [];
         if (!isRedis && !d.readonly) tags.push({ label: '可写', tone: 'amber' });
         if (d.tunnel_host_id) tags.push({ label: '跳板', tone: 'indigo' });
@@ -175,8 +318,14 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
           label: d.alias,
           subtitle: d.kind === 'sqlite' ? d.db_name : `${d.host}:${d.port}${d.db_name ? `/${d.db_name}` : ''}`,
           badge: shortKind,
-          dotClass: isRedis ? 'bg-rose-400' : 'bg-sky-400',
-          activeClass: isRedis ? 'border-rose-500/45 bg-rose-500/10' : 'border-sky-500/45 bg-sky-500/10',
+          dotClass: isRedis ? 'bg-rose-400' : isMongo ? 'bg-emerald-400' : isClickHouse ? 'bg-amber-400' : 'bg-sky-400',
+          activeClass: isRedis
+            ? 'border-rose-500/45 bg-rose-500/10'
+            : isMongo
+            ? 'border-emerald-500/45 bg-emerald-500/10'
+            : isClickHouse
+            ? 'border-amber-500/45 bg-amber-500/10'
+            : 'border-sky-500/45 bg-sky-500/10',
           tags,
           note: d.note,
         };
@@ -205,7 +354,27 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     reload();
   }, [workspaceId]);
 
-  useEffect(() => {
+  const restoreEditor = (cache: DBViewCache, kind: DatabaseConfig['kind'] = active?.kind ?? 'postgres') => {
+    request.current.sql++;
+    request.current.columns++;
+    setRunning(false);
+    setSqlInput(cache.drafts.get(draftKey(cache)) ?? defaultQueryForKind(kind));
+    setQueryRes(cache.queryRes);
+    setExplainText(cache.explainText);
+    setSnapshot(cache.snapshot);
+    setQueryErr(cache.queryError ?? '');
+    setSqlPage(1);
+    setSqlRowFilter('');
+  };
+
+  const editSQL = (sql: string) => {
+    if (!active) return;
+    const cache = getOrCreateDBCache(active);
+    cache.drafts.set(draftKey(cache), sql);
+    setSqlInput(sql);
+  };
+
+  useLayoutEffect(() => {
     if (!active) return;
     lastActiveDbId = active.id;
     const cached = getOrCreateDBCache(active);
@@ -222,11 +391,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     setTableFilter('');
     setSelectedTable(cached.selectedTable);
     setColumns(cached.columns);
-    setSqlInput(cached.sqlInput);
-    setQueryRes(cached.queryRes);
-    setExplainText(cached.explainText);
-    setQueryErr('');
-
+    restoreEditor(cached, active.kind);
+    setSchemaLoading(false);
     const targetId = active.id;
     api
       .getEphemeral(targetId)
@@ -243,7 +409,13 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     if (active.kind !== 'redis' && !cached.metaLoaded) {
       loadInitialSQLMeta(active, cached.activeDatabase, cached.activeSchema);
     }
-  }, [active?.id]);
+    return () => {
+      request.current.sql++;
+      request.current.schema++;
+      request.current.tables++;
+      request.current.columns++;
+    };
+  }, [active]);
 
   // Gentle live polling while Monitor tab is open and visible
   const isMonitorVisible = active ? (active.kind === 'redis' ? redisTab === 'monitor' : sqlTab === 'monitor') : false;
@@ -258,7 +430,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   }, [active?.id, isMonitorVisible]);
 
   const loadDBCatalogs = async (cfg: DatabaseConfig, search = '', refresh = false) => {
-    if (cfg.kind !== 'postgres') return;
+    if (!isTwoLevelCatalog(cfg.kind)) return;
     const targetId = cfg.id;
     setDbCatalogLoading(true);
     try {
@@ -282,39 +454,44 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const loadSchemas = async (cfg: DatabaseConfig, search = '', refresh = false, targetDB = activeDatabase) => {
     if (cfg.kind === 'redis') return;
     const targetId = cfg.id;
+    const seq = ++request.current.schema;
     setSchemaLoading(true);
     try {
-      const dbArg = cfg.kind === 'postgres' ? targetDB : '';
+      const dbArg = isTwoLevelCatalog(cfg.kind) ? targetDB : '';
       const res = await api.dbSchemas(targetId, search, 60, refresh, dbArg);
       const c = getOrCreateDBCache(cfg);
+      if (seq !== request.current.schema || c.activeDatabase !== targetDB) return null;
       if (search === '') {
         c.schemaInfo = res;
       }
       if (activeIdRef.current === targetId) {
         setSchemaInfo(res);
-        if (refresh && cfg.kind !== 'postgres') {
-          toast(`已同步 ${res.total_schemas.toLocaleString()} 个数据库`);
+        if (refresh && !isTwoLevelCatalog(cfg.kind)) {
+          toast(`已同步 ${res.total_schemas.toLocaleString()} 个${cfg.kind === 'oracle' ? ' Schema' : '数据库'}`);
         }
-        if (res.default_schema && (!c.activeSchema || (res.schemas.length > 0 && !res.schemas.includes(c.activeSchema)))) {
+        if (!search && res.default_schema && !c.activeSchema) {
           c.activeSchema = res.default_schema;
           setActiveSchema(res.default_schema);
+          restoreEditor(c, cfg.kind);
         }
       }
       return res;
     } catch {
       return null;
     } finally {
-      if (activeIdRef.current === targetId) setSchemaLoading(false);
+      if (seq === request.current.schema) setSchemaLoading(false);
     }
   };
 
   const loadTablesForSchema = async (cfg: DatabaseConfig, schema: string, refresh = false, targetDB = activeDatabase) => {
     if (cfg.kind === 'redis') return;
     const targetId = cfg.id;
+    const seq = ++request.current.tables;
     try {
-      const dbArg = cfg.kind === 'postgres' ? targetDB : '';
+      const dbArg = isTwoLevelCatalog(cfg.kind) ? targetDB : '';
       const res = await api.dbTables(targetId, schema, refresh, dbArg);
       const c = getOrCreateDBCache(cfg);
+      if (seq !== request.current.tables || c.activeDatabase !== targetDB || c.activeSchema !== schema) return;
       c.tables = res.tables ?? [];
       c.tablesFromCache = res.from_cache;
       c.metaLoaded = true;
@@ -326,24 +503,24 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         setTablesFromCache(res.from_cache);
         if (res.schema && !schema) {
           setActiveSchema(res.schema);
+          restoreEditor(c, cfg.kind);
         }
       }
     } catch {
-      if (activeIdRef.current === targetId) setTables([]);
+      if (seq === request.current.tables) setTables([]);
     }
   };
 
   const loadInitialSQLMeta = async (cfg: DatabaseConfig, targetDB: string, preferredSchema: string) => {
     if (cfg.kind === 'redis') return;
-    if (cfg.kind === 'postgres') {
+    if (isTwoLevelCatalog(cfg.kind)) {
       loadDBCatalogs(cfg, '', false);
     }
-    const sRes = await loadSchemas(cfg, '', false, targetDB);
-    const effSchema =
-      preferredSchema ||
-      sRes?.default_schema ||
-      cfg.default_schema ||
-      (cfg.kind === 'postgres' ? 'public' : cfg.kind === 'sqlite' ? 'main' : cfg.db_name || '');
+    const pending = loadSchemas(cfg, '', false, targetDB);
+    const seq = request.current.schema;
+    const sRes = await pending;
+    if (seq !== request.current.schema) return;
+    const effSchema = preferredSchema || sRes?.default_schema || defaultSchemaForCfg(cfg);
     const c = getOrCreateDBCache(cfg);
     c.activeSchema = effSchema;
     if (activeIdRef.current === cfg.id) setActiveSchema(effSchema);
@@ -361,7 +538,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     if (!silent) setMetricErr('');
     metricsInFlightRef.current = true;
     try {
-      const dbArg = cfg.kind === 'postgres' ? targetDB : '';
+      const dbArg = isTwoLevelCatalog(cfg.kind) ? targetDB : '';
       const m = await api.dbMetrics(targetId, dbArg, refresh);
       const c = getOrCreateDBCache(cfg);
       c.metrics = m;
@@ -385,7 +562,13 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const handleSelectDatabase = async (nextDB: string) => {
     if (!active) return;
     const c = getOrCreateDBCache(active);
+    request.current.tables++;
     c.activeDatabase = nextDB;
+    c.activeSchema = '';
+    c.schemaInfo = null;
+    c.metaLoaded = false;
+    setSchemaInfo(null);
+    setActiveSchema('');
     c.selectedTable = '';
     c.columns = [];
     c.tables = [];
@@ -395,20 +578,29 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     setSelectedTable('');
     setColumns([]);
     setTables([]);
-    setQueryRes(null);
-    setExplainText('');
-    setQueryErr('');
-    const sRes = await loadSchemas(active, '', false, nextDB);
-    const nextSchema = sRes?.default_schema || 'public';
+    c.snapshot = undefined;
+    c.queryError = '';
+    restoreEditor(c, active.kind);
+    const pending = loadSchemas(active, '', false, nextDB);
+    const seq = request.current.schema;
+    const sRes = await pending;
+    if (seq !== request.current.schema) return;
+    const nextSchema = sRes?.default_schema || (active.kind === 'mssql' ? 'dbo' : 'public');
     c.activeSchema = nextSchema;
-    if (activeIdRef.current === active.id) setActiveSchema(nextSchema);
+    setActiveSchema(nextSchema);
+    restoreEditor(c, active.kind);
     await loadTablesForSchema(active, nextSchema, false, nextDB);
   };
 
   const handleSelectSchema = (nextSchema: string) => {
     if (!active) return;
     const c = getOrCreateDBCache(active);
+    request.current.schema++;
+    setSchemaLoading(false);
     c.activeSchema = nextSchema;
+    c.tables = [];
+    c.metaLoaded = false;
+    setTables([]);
     c.selectedTable = '';
     c.columns = [];
     c.queryRes = null;
@@ -416,86 +608,132 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     setActiveSchema(nextSchema);
     setSelectedTable('');
     setColumns([]);
-    setQueryRes(null);
-    setExplainText('');
-    setQueryErr('');
+    c.snapshot = undefined;
+    c.queryError = '';
+    restoreEditor(c);
     loadTablesForSchema(active, nextSchema, false, activeDatabase);
   };
 
   const inspectTable = async (tableName: string) => {
     if (!active) return;
     const targetId = active.id;
-    const nextSQL = `SELECT * FROM ${tableName} LIMIT 50`;
+    const seq = ++request.current.columns;
     const c = getOrCreateDBCache(active);
     c.selectedTable = tableName;
-    c.sqlInput = nextSQL;
+    c.columns = [];
     setSelectedTable(tableName);
-    setColsExpanded(true);
-    setSqlInput(nextSQL);
+    setResultPane('schema');
+    setTableCodeRefs(null);
+    setColumns([]);
     try {
-      const dbArg = active.kind === 'postgres' ? activeDatabase : '';
+      const dbArg = isTwoLevelCatalog(active.kind) ? activeDatabase : '';
       const cols = await api.dbDescribeTable(targetId, tableName, activeSchema, dbArg);
+      if (seq !== request.current.columns) return;
       c.columns = cols;
       if (activeIdRef.current === targetId) setColumns(cols);
     } catch (e: any) {
-      if (activeIdRef.current === targetId) toast(e.message, 'err');
+      if (seq === request.current.columns) toast(e.message, 'err');
     }
   };
 
-  const runSQL = async () => {
-    if (!active) return;
-    const targetId = active.id;
-    const c = getOrCreateDBCache(active);
-    c.sqlInput = sqlInput;
-    setQueryErr('');
-    setExplainText('');
-    try {
-      const dbArg = active.kind === 'postgres' ? activeDatabase : '';
-      const res = await api.dbQuery(targetId, sqlInput, activeSchema, dbArg);
-      c.queryRes = res;
-      c.explainText = '';
-      if (activeIdRef.current === targetId) {
-        setQueryRes(res);
-        setSqlPage(1);
-        setSqlRowFilter('');
-      }
-    } catch (e: any) {
-      if (activeIdRef.current === targetId) setQueryErr(e.message);
+  useEffect(() => {
+    if (resultPane !== 'code' || !workspaceId || !selectedTable) return;
+    let alive = true;
+    setLoadingTableRefs(true);
+    api
+      .codeGraphTableImpact(workspaceId, selectedTable, 15)
+      .then((res) => {
+        if (alive) setTableCodeRefs(res);
+      })
+      .catch(() => {
+        if (alive) setTableCodeRefs(null);
+      })
+      .finally(() => {
+        if (alive) setLoadingTableRefs(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [resultPane, workspaceId, selectedTable]);
+
+  const generateSQL = () => {
+    if (!active || !selectedTable) return;
+    if (active.kind === 'mongodb') {
+      editSQL(JSON.stringify({ collection: selectedTable, filter: {}, limit: 50 }, null, 2));
+      return;
     }
+    if (active.kind === 'mssql') {
+      const qTable = `[${selectedTable.replace(/\]/g, ']]')}]`;
+      const prefix = activeSchema ? `[${activeSchema.replace(/\]/g, ']]')}].` : '';
+      editSQL(`SELECT TOP (50) * FROM ${prefix}${qTable}`);
+      return;
+    }
+    if (active.kind === 'oracle') {
+      const qTable = `"${selectedTable.replace(/"/g, '""')}"`;
+      editSQL(`SELECT * FROM ${qTable} WHERE ROWNUM <= 50`);
+      return;
+    }
+    const quote = active.kind === 'mysql' || active.kind === 'clickhouse' ? String.fromCharCode(96) : '"';
+    const table = quote + selectedTable.split(quote).join(quote + quote) + quote;
+    editSQL('SELECT * FROM ' + table + ' LIMIT 50');
   };
 
-  const runExplain = async () => {
-    if (!active) return;
-    const targetId = active.id;
+  const execute = async (explain: boolean) => {
+    if (!active || (isTwoLevelCatalog(active.kind) && !activeSchema)) return;
+    const seq = ++request.current.sql;
     const c = getOrCreateDBCache(active);
-    c.sqlInput = sqlInput;
+    const target = [active.alias, activeDatabase, activeSchema].filter(Boolean).join(' / ');
+    const dbArg = isTwoLevelCatalog(active.kind) ? activeDatabase : '';
+    setRunning(true);
     setQueryErr('');
-    setQueryRes(null);
     try {
-      const dbArg = active.kind === 'postgres' ? activeDatabase : '';
-      const res = await api.dbExplain(targetId, sqlInput, activeSchema, dbArg);
-      c.explainText = res.plan;
-      c.queryRes = null;
-      if (activeIdRef.current === targetId) setExplainText(res.plan);
+      const plan = explain ? await api.dbExplain(active.id, sqlInput, activeSchema, dbArg) : null;
+      const result = explain ? null : await api.dbQuery(active.id, sqlInput, activeSchema, dbArg);
+      if (seq !== request.current.sql) return;
+      c.queryRes = result;
+      c.explainText = plan?.plan ?? '';
+      c.snapshot = { sql: sqlInput, target, time: new Date().toLocaleTimeString() };
+      c.queryError = '';
+      setSnapshot(c.snapshot);
+      setQueryRes(result);
+      setExplainText(c.explainText);
+      setResultPane(explain ? 'explain' : 'rows');
+      setSqlPage(1);
+      setSqlRowFilter('');
     } catch (e: any) {
-      if (activeIdRef.current === targetId) setQueryErr(e.message);
+      if (seq !== request.current.sql) return;
+      c.queryError = e.message;
+      setQueryErr(e.message);
+    } finally {
+      if (seq === request.current.sql) setRunning(false);
     }
   };
 
   const copyResultJSON = async () => {
     if (!queryRes) return;
     const rows = queryRes.rows.map((r: any[]) => Object.fromEntries(queryRes.columns.map((c: string, i: number) => [c, r[i]])));
-    await navigator.clipboard.writeText(JSON.stringify(rows, null, 2)).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(rows, null, 2));
+    } catch {
+      toast('复制失败，请检查剪贴板权限', 'err');
+      return;
+    }
     toast(`已复制 ${rows.length} 条 JSON 结果`);
   };
 
   const openCreate = () => {
     setForm({ ...EMPTY_DB_FORM });
     setTestMsg('');
+    setUriOpen(false);
+    setUriDraft('');
+    setUriErr('');
     setDrawerOpen(true);
   };
 
   const openEdit = (d: DatabaseConfig) => {
+    setUriOpen(false);
+    setUriDraft('');
+    setUriErr('');
     setForm({
       id: d.id,
       alias: d.alias,
@@ -607,8 +845,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     value={redisTab}
                     onChange={setRedisTab}
                     items={[
+                      { id: 'scan', label: 'Key 浏览' },
                       { id: 'monitor', label: '运行监控' },
-                      { id: 'scan', label: 'SCAN 浏览' },
                       { id: 'note', label: '口径与脱敏' },
                     ]}
                   />
@@ -617,7 +855,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     value={sqlTab}
                     onChange={setSqlTab}
                     items={[
-                      { id: 'query', label: '表结构与查询' },
+                      { id: 'query', label: active.kind === 'mongodb' ? '集合与查询' : '表结构与查询' },
                       { id: 'monitor', label: '运行监控' },
                       { id: 'note', label: '口径与脱敏' },
                     ]}
@@ -698,11 +936,40 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                 )}
 
                 {redisTab === 'scan' && (
-                  <RedisBrowser
-                    dbId={active.id}
-                    defaultDBIndex={Number(active.db_name) || 0}
-                    dbKeyCounts={metrics?.current?.db_key_counts}
-                  />
+                  <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+                    {metrics?.current && (
+                      <div className="shrink-0 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 flex-wrap text-[12px] font-mono-num">
+                        <div className="flex items-center gap-4 flex-wrap text-[var(--text-sub)]">
+                          <span>
+                            内存 <strong className="text-rose-400">{metrics.current.used_memory_mb ?? '—'} MB</strong>
+                          </span>
+                          <span>
+                            命中率 <strong className="text-emerald-400">{metrics.current.hit_ratio ?? '—'}%</strong>
+                          </span>
+                          <span>
+                            Keys <strong className="text-[var(--text-main)]">{metrics.current.total_keys ?? '—'}</strong>
+                          </span>
+                          <span>
+                            Ops/s <strong className="text-[var(--accent-cyan)]">{metrics.current.ops_per_sec ?? '—'}</strong>
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setRedisTab('monitor')}
+                          className="text-[12px] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+                        >
+                          查看趋势 →
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                      <RedisBrowser
+                        dbId={active.id}
+                        defaultDBIndex={Number(active.db_name) || 0}
+                        dbKeyCounts={metrics?.current?.db_key_counts}
+                      />
+                    </div>
+                  </div>
                 )}
 
                 {redisTab === 'note' && (
@@ -732,7 +999,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                   <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
                     {/* Left Compact Database / Schema & Table Explorer (3 cols, viewport-locked) */}
                     <GlassCard className="lg:col-span-3 h-full min-h-0 p-4 flex flex-col gap-3 overflow-hidden">
-                      {active.kind === 'postgres' ? (
+                      {isTwoLevelCatalog(active.kind) ? (
                         <div className="space-y-2.5 shrink-0">
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-[12.5px] font-semibold text-[var(--text-sub)]">
@@ -788,7 +1055,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                             <div className="flex items-center justify-between px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] text-[11.5px] font-mono-num text-[var(--text-muted)]">
                               <span className="flex items-center gap-1.5">
                                 <Layers className="w-3 h-3 text-sky-400" />
-                                Schema: <strong className="text-[var(--text-sub)]">{activeSchema || 'public'}</strong>
+                                Schema: <strong className="text-[var(--text-sub)]">{activeSchema || (active.kind === 'mssql' ? 'dbo' : 'public')}</strong>
                               </span>
                             </div>
                           )}
@@ -797,10 +1064,10 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         <div className="space-y-2 shrink-0">
                           <div className="flex items-center justify-between text-[12.5px] font-semibold text-[var(--text-sub)]">
                             <span className="flex items-center gap-1.5">
-                              <Database className="w-3.5 h-3.5 text-sky-400" /> 数据库
+                              <Database className="w-3.5 h-3.5 text-sky-400" /> {active.kind === 'oracle' ? 'Schema' : '数据库'}
                             </span>
                             <span className="font-mono-num text-[11.5px] text-[var(--text-muted)]">
-                              {tables.length} 表 {tablesFromCache ? '· 缓存' : ''}
+                              {tables.length} {active.kind === 'mongodb' ? '集合' : '表'} {tablesFromCache ? '· 缓存' : ''}
                             </span>
                           </div>
                           <SearchableCombobox
@@ -810,8 +1077,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                             matchedCount={schemaInfo?.matched_count ?? 0}
                             fromCache={schemaInfo?.from_cache}
                             loading={schemaLoading}
-                            placeholder="切换数据库"
-                            searchPlaceholder="搜索库名..."
+                            placeholder={active.kind === 'oracle' ? '切换 Schema' : '切换数据库'}
+                            searchPlaceholder={active.kind === 'oracle' ? '搜索 Schema...' : '搜索库名...'}
                             onSelect={handleSelectSchema}
                             onSearch={(q) => active && loadSchemas(active, q, false)}
                             onRefresh={() => {
@@ -829,13 +1096,13 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                           <input
                             value={tableFilter}
                             onChange={(e) => setTableFilter(e.target.value)}
-                            placeholder="过滤表名..."
+                            placeholder={active.kind === 'mongodb' ? '过滤集合名...' : '过滤表名...'}
                             className="field-input py-1.5 pl-8 text-[12.5px] font-mono-num"
                           />
                         </div>
                         <button
                           onClick={() => active && loadTablesForSchema(active, activeSchema, true)}
-                          title="刷新当前 Schema 表列表"
+                          title={active.kind === 'mongodb' ? '刷新当前库集合列表' : '刷新当前 Schema 表列表'}
                           className="p-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-muted)] hover:text-[var(--accent-cyan)] cursor-pointer"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
@@ -844,7 +1111,9 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
                       <div className="flex-1 overflow-y-auto space-y-1 pr-0.5 text-[14px]">
                         {filteredTables.length === 0 ? (
-                          <div className="py-10 text-center text-[var(--text-muted)]">暂无表或未连接</div>
+                          <div className="py-10 text-center text-[var(--text-muted)]">
+                            {active.kind === 'mongodb' ? '暂无集合或未连接' : '暂无表或未连接'}
+                          </div>
                         ) : (
                           filteredTables.map((t) => {
                             const sel = selectedTable === t.name;
@@ -875,73 +1144,39 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                       </div>
                     </GlassCard>
 
-                    {/* Right Wide SQL Editor, Columns & Full Result Table (9 cols) */}
+                    {/* Right Wide SQL Editor & 4-in-1 Output Workbench (9 cols) */}
                     <div className="lg:col-span-9 h-full min-h-0 flex flex-col gap-3 min-w-0 overflow-hidden">
-                      {selectedTable && columns.length > 0 && (
-                        <GlassCard className="shrink-0 overflow-hidden">
-                          <button
-                            type="button"
-                            onClick={() => setColsExpanded((v) => !v)}
-                            className="w-full px-5 py-3 flex items-center justify-between text-[13px] font-mono-num bg-[var(--bg-elevated)]/55 hover:bg-[var(--bg-hover)] cursor-pointer transition"
-                          >
-                            <span className="flex items-center gap-2 font-semibold text-[var(--text-main)]">
-                              {colsExpanded ? <ChevronDown className="w-4 h-4 text-sky-400" /> : <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />}
-                              {activeSchema ? `${activeSchema}.` : ''}{selectedTable}
-                              <span className="text-[11.5px] font-normal text-[var(--text-muted)]">({columns.length} 字段)</span>
-                            </span>
-                            <span className="text-[11.5px] text-[var(--text-muted)]">{colsExpanded ? '收起结构' : '展开结构'}</span>
-                          </button>
-                          {colsExpanded && (
-                            <div className="px-5 py-3 border-t border-[var(--border-subtle)] overflow-x-auto max-h-[210px]">
-                              <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
-                                <thead className="text-[var(--text-muted)]">
-                                  <tr>
-                                    <th className="py-1.5 pr-4">字段</th>
-                                    <th className="py-1.5 pr-4">类型</th>
-                                    <th className="py-1.5 pr-4">约束</th>
-                                    <th className="py-1.5">注释</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--border-subtle)]/60">
-                                  {columns.map((c) => (
-                                    <tr key={c.name} className="hover:bg-[var(--bg-hover)]">
-                                      <td className="py-1.5 pr-4 text-[var(--accent-cyan)] font-medium">{c.name}</td>
-                                      <td className="py-1.5 pr-4 text-[var(--text-sub)]">{c.type}</td>
-                                      <td className="py-1.5 pr-4">
-                                        {c.primary_key && <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-400 mr-1">PK</span>}
-                                        <span className="text-[var(--text-muted)]">{c.nullable ? 'NULL' : 'NOT NULL'}</span>
-                                      </td>
-                                      <td className="py-1.5 font-sans text-[var(--text-muted)]">{c.comment || '—'}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-                        </GlassCard>
-                      )}
-
                       <GlassCard className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-hidden">
                         <div className="shrink-0 flex items-center justify-between flex-wrap gap-2">
-                          <div className="flex items-center gap-2 text-[12.5px] font-mono-num">
-                            <span className="px-2 py-0.5 rounded bg-emerald-500/12 text-emerald-400">READ ONLY</span>
-                            {active.kind === 'postgres' && activeDatabase && (
-                              <span className="px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-primary)]">db: {activeDatabase}</span>
+                          <div className="flex items-center gap-2.5 text-[12px] font-mono-num text-[var(--text-muted)]">
+                            <span className="text-emerald-400 font-medium">控制台只读</span>
+                            {!active.readonly && <span className="text-amber-400">· 允许 Agent 写入</span>}
+                            {(activeDatabase || activeSchema) && (
+                              <span>
+                                · {[isTwoLevelCatalog(active.kind) ? activeDatabase : '', activeSchema].filter(Boolean).join(' / ')}
+                              </span>
                             )}
-                            {activeSchema && (
-                              <span className="px-2 py-0.5 rounded bg-sky-500/12 text-sky-400">schema: {activeSchema}</span>
-                            )}
-                            <span className="text-[var(--text-muted)] hidden sm:inline">⌘Enter</span>
+                            <span className="hidden sm:inline">· {/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Enter' : 'Ctrl Enter'}</span>
                           </div>
                           <div className="flex items-center gap-2">
+                            {selectedTable && (
+                              <button
+                                type="button"
+                                className="text-[12.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                                onClick={generateSQL}
+                              >
+                                {active.kind === 'mongodb' ? '生成查询' : '生成 SELECT'}
+                              </button>
+                            )}
                             <button
-                              onClick={runExplain}
-                              className="btn-press px-3.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[13px] font-mono-num text-[var(--text-sub)] cursor-pointer"
+                              type="button"
+                              onClick={() => execute(true)}
+                              className="btn-press px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-[var(--text-sub)] cursor-pointer"
                             >
                               EXPLAIN
                             </button>
-                            <PrimaryButton onClick={runSQL} className="px-4 py-1.5 text-[13px]">
-                              <Play className="w-3.5 h-3.5" /> 执行 SQL
+                            <PrimaryButton onClick={() => execute(false)} className="px-4 py-1.5 text-[12.5px]">
+                              <Play className="w-3.5 h-3.5" /> {active.kind === 'mongodb' ? '执行查询' : '执行 SQL'}
                             </PrimaryButton>
                           </div>
                         </div>
@@ -949,26 +1184,141 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         <textarea
                           rows={3}
                           value={sqlInput}
-                          onChange={(e) => setSqlInput(e.target.value)}
+                          aria-label={active.kind === 'mongodb' ? '只读 MongoDB 查询' : '只读 SQL'}
+                          onChange={(e) => editSQL(e.target.value)}
                           onKeyDown={(e) => {
                             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                               e.preventDefault();
-                              runSQL();
+                              execute(false);
                             }
                           }}
-                          placeholder="输入只读 SQL..."
-                          className="field-input font-code text-[14px] leading-6 resize-y"
+                          placeholder={
+                            active.kind === 'mongodb'
+                              ? '输入只读 MongoDB JSON，如 {"collection":"users","filter":{},"limit":20} 或 users.find({})'
+                              : '输入只读 SQL...'
+                          }
+                          className="field-input font-code text-[13.5px] leading-6 resize-y shrink-0"
                         />
 
-                        {queryErr && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[13px] font-mono-num text-rose-400">{queryErr}</div>}
-
-                        {explainText && (
-                          <pre className="p-4 rounded-xl font-mono-num text-[12.5px] leading-6 overflow-x-auto" style={{ background: 'var(--terminal-bg)', color: '#94a3b8' }}>
-                            {explainText}
-                          </pre>
+                        {running && <div role="status" className="text-[12.5px] text-[var(--text-muted)]">正在执行…</div>}
+                        {queryErr && (
+                          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[12.5px] font-mono-num text-rose-400 shrink-0">
+                            {queryErr}
+                          </div>
                         )}
 
-                        {queryRes && (() => {
+                        {/* Unified 4-in-1 Output Switcher */}
+                        <div className="shrink-0 pt-1 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap">
+                          <SegmentedTabs
+                            value={resultPane}
+                            onChange={setResultPane}
+                            items={[
+                              { id: 'rows', label: `查询结果${queryRes ? ` (${queryRes.row_count})` : ''}` },
+                              { id: 'schema', label: `${active.kind === 'mongodb' ? '字段采样' : '表结构'}${selectedTable ? ` · ${selectedTable}` : ''}` },
+                              { id: 'explain', label: '执行计划' },
+                              ...(workspaceId && selectedTable ? [{ id: 'code' as const, label: '代码引用' }] : []),
+                            ]}
+                          />
+                          {snapshot && resultPane === 'rows' && (
+                            <details className="text-[12px] font-mono-num text-[var(--text-muted)]">
+                              <summary className="cursor-pointer hover:text-[var(--text-main)]">
+                                {queryErr || running || sqlInput !== snapshot.sql ? '上次成功结果' : '快照'} · {snapshot.time}
+                              </summary>
+                              <pre className="mt-1 p-2 rounded-lg bg-[var(--bg-base)] border border-[var(--border-subtle)] max-h-24 overflow-auto text-[11.5px]">
+                                {snapshot.sql}
+                              </pre>
+                            </details>
+                          )}
+                        </div>
+
+                        {resultPane === 'schema' && (
+                          <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
+                            {!selectedTable || columns.length === 0 ? (
+                              <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
+                                在左侧点击任意数据表查看字段结构与注释
+                              </div>
+                            ) : (
+                              <table className="w-full text-left border-collapse font-mono-num text-[13px]">
+                                <thead className="bg-[var(--bg-surface-solid)] text-[var(--text-muted)] sticky top-0 z-10">
+                                  <tr>
+                                    <th className="py-2.5 px-4 border-b border-[var(--border-subtle)]">字段</th>
+                                    <th className="py-2.5 px-4 border-b border-[var(--border-subtle)]">类型</th>
+                                    <th className="py-2.5 px-4 border-b border-[var(--border-subtle)]">约束</th>
+                                    <th className="py-2.5 px-4 border-b border-[var(--border-subtle)]">注释</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--border-subtle)]/70">
+                                  {columns.map((c) => (
+                                    <tr key={c.name} className="hover:bg-[var(--bg-hover)]">
+                                      <td className="py-2 px-4 text-[var(--accent-cyan)] font-medium">{c.name}</td>
+                                      <td className="py-2 px-4 text-[var(--text-sub)]">{c.type}</td>
+                                      <td className="py-2 px-4">
+                                        {c.primary_key && <span className="text-amber-400 font-semibold mr-2">PK</span>}
+                                        <span className="text-[var(--text-muted)]">{c.nullable ? 'NULL' : 'NOT NULL'}</span>
+                                      </td>
+                                      <td className="py-2 px-4 font-sans text-[var(--text-muted)]">{c.comment || '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        )}
+
+                        {resultPane === 'explain' && (
+                          <div className="flex-1 min-h-0 overflow-auto">
+                            {explainText ? (
+                              <pre
+                                className="p-4 rounded-xl font-mono-num text-[12.5px] leading-6 overflow-x-auto"
+                                style={{ background: 'var(--terminal-bg)', color: '#94a3b8' }}
+                              >
+                                {explainText}
+                              </pre>
+                            ) : (
+                              <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
+                                点击上方「EXPLAIN」查看当前 SQL 的查询执行计划
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {resultPane === 'code' && (
+                          <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
+                            {loadingTableRefs ? (
+                              <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
+                                正在从当前项目代码图谱检索表 {selectedTable} 的引用...
+                              </div>
+                            ) : !tableCodeRefs || tableCodeRefs.references.length === 0 ? (
+                              <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
+                                当前工作区代码索引中未发现对表 <span className="font-code">{selectedTable}</span> 的引用
+                              </div>
+                            ) : (
+                              <div className="divide-y divide-[var(--border-subtle)]/70">
+                                {tableCodeRefs.references.map((ref, idx) => (
+                                  <div key={`${ref.path}:${ref.line}:${idx}`} className="px-4 py-2.5 space-y-1">
+                                    <div className="flex items-baseline justify-between gap-3">
+                                      <span className="font-code text-[13px] text-[var(--text-main)] truncate">
+                                        {ref.path}:{ref.line_range}
+                                      </span>
+                                      <span className="text-[12px] text-[var(--accent-primary)] shrink-0">{ref.role}</span>
+                                    </div>
+                                    {ref.snippet && (
+                                      <div className="font-code text-[12px] text-[var(--text-muted)] truncate">{ref.snippet}</div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {resultPane === 'rows' && !queryRes && !running && (
+                          <div className="flex-1 min-h-0 flex items-center justify-center text-[13px] text-[var(--text-muted)]">
+                            输入只读 SQL 后点击「执行 SQL」，或从左侧选表查看结构与代码引用
+                          </div>
+                        )}
+
+                        {resultPane === 'rows' && queryRes && (() => {
                           const allRows: any[][] = queryRes.rows ?? [];
                           const q = sqlRowFilter.trim().toLowerCase();
                           const filteredRows = q
@@ -987,20 +1337,12 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                           });
 
                           return (
-                            <div className="flex-1 min-h-0 flex flex-col gap-2.5 pt-1 overflow-hidden">
-                              <div className="shrink-0 flex items-center justify-between flex-wrap gap-2 text-[12.5px] font-mono-num text-[var(--text-muted)]">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  {queryRes.database && active.kind === 'postgres' && (
-                                    <span className="px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-primary)]">db: {queryRes.database}</span>
-                                  )}
-                                  {queryRes.schema && (
-                                    <span className="px-2 py-0.5 rounded bg-sky-500/12 text-sky-400">schema: {queryRes.schema}</span>
-                                  )}
-                                  <span>
-                                    {queryRes.row_count} rows · {queryRes.duration_ms}ms
-                                    {queryRes.masked_cols?.length ? ` · 脱敏(${queryRes.masked_cols.join(',')})` : ''}
-                                  </span>
-                                </div>
+                            <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+                              <div className="shrink-0 flex items-center justify-between flex-wrap gap-2 text-[12px] font-mono-num text-[var(--text-muted)]">
+                                <span>
+                                  {queryRes.row_count} rows · {queryRes.duration_ms}ms
+                                  {queryRes.masked_cols?.length ? ` · 脱敏(${queryRes.masked_cols.join(',')})` : ''}
+                                </span>
                                 <div className="flex items-center gap-2">
                                   <input
                                     value={sqlRowFilter}
@@ -1012,6 +1354,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                                     className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--input-bg)] text-[12px] w-40 outline-none focus:border-[var(--accent-cyan)]"
                                   />
                                   <button
+                                    type="button"
                                     onClick={copyResultJSON}
                                     className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--text-sub)] flex items-center gap-1 cursor-pointer"
                                   >
@@ -1101,7 +1444,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                       <GlassCard onClick={() => setSqlTab('query')} className="p-5 cursor-pointer"><div className="text-[12.5px] text-[var(--text-muted)]">体积 · 进入查询 →</div><div className="mt-1.5 text-[24px] font-semibold font-mono-num">{metrics?.current?.size_mb ?? '—'} <span className="text-[13px] text-[var(--text-muted)]">MB</span></div></GlassCard>
                     </div>
                     <GlassCard className="p-6 space-y-3">
-                      <div className="flex items-center justify-between"><span className="text-[14.5px] font-semibold">QPS 增量采样</span><span className="text-[12px] font-mono-num text-emerald-400">READ ONLY</span></div>
+                      <div className="flex items-center justify-between"><span className="text-[14.5px] font-semibold">QPS 增量采样</span><span className="text-[12px] font-mono-num text-emerald-400">控制台只读</span>
+                            {!active.readonly && <span>允许 Agent 写入</span>}</div>
                       <SparkAreaChart values={(metrics?.history ?? []).map((p: any) => p.qps)} color="#38bdf8" idSuffix="sql" />
                     </GlassCard>
                     {(metrics?.slow_queries?.length ?? 0) > 0 && (
@@ -1211,12 +1555,15 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
             value={form.kind}
             onChange={(val) => {
               const k = val as DatabaseConfig['kind'];
-              const defPort = k === 'redis' ? 6379 : k === 'mysql' ? 3306 : k === 'sqlite' ? 0 : 5432;
-              setForm({ ...form, kind: k, port: defPort });
+              setForm({ ...form, kind: k, port: defaultPortForKind(k) });
             }}
             options={[
               { value: 'postgres', label: 'PostgreSQL', badge: 'SQL' },
               { value: 'mysql', label: 'MySQL', badge: 'SQL' },
+              { value: 'clickhouse', label: 'ClickHouse', badge: 'OLAP' },
+              { value: 'mssql', label: 'SQL Server', badge: 'SQL' },
+              { value: 'oracle', label: 'Oracle', badge: 'SQL' },
+              { value: 'mongodb', label: 'MongoDB', badge: 'DOC' },
               { value: 'redis', label: 'Redis', badge: 'KV' },
               { value: 'sqlite', label: 'SQLite', badge: 'FILE' },
             ]}
@@ -1229,37 +1576,96 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                 <button
                   type="button"
                   onClick={() => {
-                    const raw = window.prompt('粘贴连接串（支持 postgres:// / mysql:// / redis://）');
-                    if (!raw) return;
-                    try {
-                      const u = new URL(raw.trim());
-                      const proto = u.protocol.replace(':', '').toLowerCase();
-                      const kind: DatabaseConfig['kind'] =
-                        proto.startsWith('postgres') ? 'postgres' : proto.startsWith('mysql') ? 'mysql' : proto.startsWith('redis') ? 'redis' : form.kind;
-                      const defPort = kind === 'redis' ? 6379 : kind === 'mysql' ? 3306 : 5432;
-                      const dbName = decodeURIComponent(u.pathname.replace(/^\/+/, ''));
-                      setForm((prev) => ({
-                        ...prev,
-                        kind,
-                        host: u.hostname || prev.host,
-                        port: u.port ? Number(u.port) : defPort,
-                        db_name: dbName || prev.db_name,
-                        username: decodeURIComponent(u.username || '') || prev.username,
-                        password: decodeURIComponent(u.password || '') || prev.password,
-                        alias: prev.alias || `${kind}-${dbName || u.hostname}`,
-                      }));
-                      toast('已自动解析连接串', 'ok');
-                    } catch {
-                      toast('连接串格式无法解析', 'err');
-                    }
+                    setUriOpen((v) => !v);
+                    setUriErr('');
                   }}
-                  className="text-[12px] text-[var(--accent-cyan)] hover:underline cursor-pointer"
+                  className="text-[12px] font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
                 >
-                  粘贴连接串自动填充
+                  {uriOpen ? '收起解析' : '粘贴连接串导入'}
                 </button>
               ) : undefined
             }
           >
+            <AnimatePresence initial={false}>
+              {uriOpen && !form.id && form.kind !== 'sqlite' && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="mb-3 p-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/50 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        autoFocus
+                        value={uriDraft}
+                        onChange={(e) => {
+                          setUriDraft(e.target.value);
+                          if (uriErr) setUriErr('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            try {
+                              const parsed = parseDatabaseURI(uriDraft, form.kind);
+                              setForm((prev) => ({
+                                ...prev,
+                                kind: parsed.kind,
+                                host: parsed.host || prev.host,
+                                port: parsed.port || prev.port,
+                                db_name: parsed.db_name || prev.db_name,
+                                default_schema: parsed.default_schema || prev.default_schema,
+                                username: parsed.username || prev.username,
+                                password: parsed.password || prev.password,
+                                alias: prev.alias || `${shortBadgeForKind(parsed.kind).toLowerCase()}-${parsed.db_name || parsed.host}`,
+                              }));
+                              setUriOpen(false);
+                              setUriDraft('');
+                              setUriErr('');
+                              toast('已自动解析连接串', 'ok');
+                            } catch {
+                              setUriErr('格式无法识别，请输入含协议头的标准 URI（如 postgres://user:pass@host:5432/db）');
+                            }
+                          }
+                        }}
+                        placeholder="粘贴 postgres:// · mysql:// · clickhouse:// · sqlserver:// · oracle:// · mongodb:// · redis://"
+                        className="field-input flex-1 py-1.5 text-[12.5px] font-code"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            const parsed = parseDatabaseURI(uriDraft, form.kind);
+                            setForm((prev) => ({
+                              ...prev,
+                              kind: parsed.kind,
+                              host: parsed.host || prev.host,
+                              port: parsed.port || prev.port,
+                              db_name: parsed.db_name || prev.db_name,
+                              default_schema: parsed.default_schema || prev.default_schema,
+                              username: parsed.username || prev.username,
+                              password: parsed.password || prev.password,
+                              alias: prev.alias || `${shortBadgeForKind(parsed.kind).toLowerCase()}-${parsed.db_name || parsed.host}`,
+                            }));
+                            setUriOpen(false);
+                            setUriDraft('');
+                            setUriErr('');
+                            toast('已自动解析连接串', 'ok');
+                          } catch {
+                            setUriErr('格式无法识别，请输入含协议头的标准 URI（如 postgres://user:pass@host:5432/db）');
+                          }
+                        }}
+                        className="btn-press cta-primary px-3 py-1.5 rounded-lg text-[12.5px] shrink-0 cursor-pointer"
+                      >
+                        解析填充
+                      </button>
+                    </div>
+                    {uriErr && <div className="text-[11.5px] text-rose-400">{uriErr}</div>}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
             {form.kind === 'sqlite' ? (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <FormField label="别名" required>
@@ -1273,18 +1679,23 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
                   <FormField label="别名" required className="sm:col-span-4">
-                    <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} placeholder="dev-pg" className="field-input font-mono-num" />
+                    <input
+                      value={form.alias}
+                      onChange={(e) => setForm({ ...form, alias: e.target.value })}
+                      placeholder={`dev-${shortBadgeForKind(form.kind).toLowerCase()}`}
+                      className="field-input font-mono-num"
+                    />
                   </FormField>
-                  <FormField label="主机地址" required className="sm:col-span-6">
+                  <FormField label="主机地址" required className="sm:col-span-5">
                     <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="127.0.0.1" className="field-input font-mono-num" />
                   </FormField>
-                  <FormField label="端口" required className="sm:col-span-2">
+                  <FormField label="端口" required hint={form.kind === 'clickhouse' ? '9000/8123' : undefined} className="sm:col-span-3">
                     <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} className="field-input font-mono-num" />
                   </FormField>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  <FormField label={form.kind === 'redis' ? 'DB 索引' : '数据库名'}>
+                  <FormField label={form.kind === 'redis' ? 'DB 索引' : form.kind === 'oracle' ? '服务名 / SID' : '数据库名'}>
                     {form.kind === 'redis' ? (
                       <input value={form.db_name} onChange={(e) => setForm({ ...form, db_name: e.target.value })} placeholder="0" className="field-input font-mono-num" />
                     ) : (
@@ -1294,7 +1705,19 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         mode="catalog"
                         value={form.db_name}
                         onChange={(v) => setForm({ ...form, db_name: v })}
-                        placeholder="postgres"
+                        placeholder={
+                          form.kind === 'clickhouse'
+                            ? 'default'
+                            : form.kind === 'mssql'
+                            ? 'master'
+                            : form.kind === 'oracle'
+                            ? 'ORCL / FREEPDB1'
+                            : form.kind === 'mongodb'
+                            ? 'test'
+                            : form.kind === 'mysql'
+                            ? 'app_db'
+                            : 'postgres'
+                        }
                       />
                     )}
                   </FormField>
@@ -1304,7 +1727,19 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                       autoComplete="off"
                       value={form.username}
                       onChange={(e) => setForm({ ...form, username: e.target.value })}
-                      placeholder={form.kind === 'redis' ? '无鉴权留空' : form.kind === 'mysql' ? 'root' : 'postgres'}
+                      placeholder={
+                        form.kind === 'redis' || form.kind === 'mongodb'
+                          ? '无鉴权留空'
+                          : form.kind === 'mysql'
+                          ? 'root'
+                          : form.kind === 'clickhouse'
+                          ? 'default'
+                          : form.kind === 'mssql'
+                          ? 'sa'
+                          : form.kind === 'oracle'
+                          ? 'system'
+                          : 'postgres'
+                      }
                       className="field-input font-mono-num"
                     />
                   </FormField>
@@ -1328,7 +1763,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         placeholder={
                           form.clear_password
                             ? '保存时将清空密码'
-                            : form.kind === 'redis'
+                            : form.kind === 'redis' || form.kind === 'clickhouse' || form.kind === 'mongodb'
                             ? '无密码留空'
                             : '••••••••'
                         }
@@ -1398,17 +1833,34 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
             {form.kind !== 'redis' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <FormField label="默认 Schema" hint="可选">
-                  <DatabaseTargetPicker
-                    dbId={form.id || undefined}
-                    dbKind={form.kind}
-                    mode="schema"
-                    value={form.default_schema}
-                    onChange={(v) => setForm({ ...form, default_schema: v })}
-                    placeholder={form.kind === 'postgres' ? 'public' : 'tenant_default'}
-                  />
+                <FormField label={form.kind === 'mongodb' ? '认证库 (authSource)' : '默认 Schema'} hint="可选">
+                  {form.kind === 'mongodb' ? (
+                    <input
+                      value={form.default_schema}
+                      onChange={(e) => setForm({ ...form, default_schema: e.target.value })}
+                      placeholder="admin"
+                      className="field-input font-mono-num"
+                    />
+                  ) : (
+                    <DatabaseTargetPicker
+                      dbId={form.id || undefined}
+                      dbKind={form.kind}
+                      mode="schema"
+                      value={form.default_schema}
+                      onChange={(v) => setForm({ ...form, default_schema: v })}
+                      placeholder={
+                        form.kind === 'postgres'
+                          ? 'public'
+                          : form.kind === 'mssql'
+                          ? 'dbo'
+                          : form.kind === 'oracle'
+                          ? 'APP_OWNER'
+                          : 'tenant_default'
+                      }
+                    />
+                  )}
                 </FormField>
-                <FormField label="Schema 白名单" hint="支持通配符">
+                <FormField label={form.kind === 'mongodb' ? '允许访问库白名单' : 'Schema 白名单'} hint="支持通配符">
                   <DatabaseTargetPicker
                     dbId={form.id || undefined}
                     dbKind={form.kind}
@@ -1416,7 +1868,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     multiple
                     value={form.allowed_schemas}
                     onChange={(v) => setForm({ ...form, allowed_schemas: v })}
-                    placeholder="tenant_*, public"
+                    placeholder={form.kind === 'mongodb' ? 'app_*, analytics' : 'tenant_*, public'}
                   />
                 </FormField>
               </div>

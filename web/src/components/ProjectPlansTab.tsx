@@ -387,7 +387,7 @@ export function ProjectPlansTab({
                     </div>
                     <div className="h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                       <div
-                        className="h-full rounded-full transition-all duration-300"
+                        className="h-full rounded-full transition-[width] duration-300 ease-out"
                         style={{
                           width: `${pct}%`,
                           background: pct === 100 ? 'var(--accent-emerald)' : 'var(--accent-primary)',

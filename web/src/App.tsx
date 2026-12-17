@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Blocks,
-  Copy,
   Database,
   FolderGit2,
   FolderOpen,
@@ -12,6 +12,7 @@ import {
   PanelLeftOpen,
   Search,
   Server,
+  Settings,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { api, type Workspace } from './lib/api';
 import {
   AppTooltip,
   CenterModal,
+  EASE_OUT_EXPO,
   PrimaryButton,
   SPRING_SNAPPY,
   SecondaryButton,
@@ -28,13 +30,24 @@ import {
 import { FolderPickerModal } from './components/FolderPickerModal';
 import { BrandMark } from './components/BrandMark';
 import { LiveActivityHUD } from './components/LiveActivityHUD';
-import { OverviewPage } from './pages/OverviewPage';
-import { DataPage } from './pages/DataPage';
-import { SearchPage } from './pages/SearchPage';
-import { ServersPage } from './pages/ServersPage';
-import { ProjectsPage, type ProjectSubTab } from './pages/ProjectsPage';
-import { ExtensionsPage } from './pages/ExtensionsPage';
-import { AccessPage } from './pages/AccessPage';
+import {
+  SettingsModal,
+  type GatewayHealthInfo,
+  type PaletteID,
+  type SettingsTab,
+  type ThemeMode,
+} from './components/SettingsModal';
+import type { ProjectSubTab } from './pages/ProjectsPage';
+import type { AccessSubTab } from './pages/AccessPage';
+import type { ExtSubTab } from './pages/ExtensionsPage';
+
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const DataPage = lazy(() => import('./pages/DataPage').then((m) => ({ default: m.DataPage })));
+const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
+const ServersPage = lazy(() => import('./pages/ServersPage').then((m) => ({ default: m.ServersPage })));
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
+const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then((m) => ({ default: m.ExtensionsPage })));
+const AccessPage = lazy(() => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })));
 
 type TabID = 'overview' | 'databases' | 'search' | 'servers' | 'projects' | 'extensions' | 'access';
 
@@ -52,13 +65,31 @@ function Shell() {
   const toast = useToast();
   const [tab, setTab] = useState<TabID>('overview');
   const [projectSubTab, setProjectSubTab] = useState<ProjectSubTab>('profile');
+  const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>('clients');
+  const [extSubTab, setExtSubTab] = useState<ExtSubTab>('mcps');
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWsId, setActiveWsId] = useState('');
-  const [isLight, setIsLight] = useState(() => localStorage.getItem('loreline-theme') === 'light');
-  const [palette, setPalette] = useState<'magpie' | 'claude' | 'linear'>(
-    () => (localStorage.getItem('loreline-palette') as 'magpie' | 'claude' | 'linear') || 'magpie'
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    const stored = localStorage.getItem('loreline-theme');
+    return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'dark';
+  });
+  const [systemLight, setSystemLight] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: light)').matches
+  );
+  const isLight = themeMode === 'light' || (themeMode === 'system' && systemLight);
+  const [palette, setPalette] = useState<PaletteID>(
+    () => (localStorage.getItem('loreline-palette') as PaletteID) || 'magpie'
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
+  const [health, setHealth] = useState<GatewayHealthInfo | null>(null);
+  const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+
+  const openSettings = (targetTab: SettingsTab = 'appearance') => {
+    setSettingsTab(targetTab);
+    setSettingsOpen(true);
+  };
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
@@ -82,6 +113,10 @@ function Shell() {
 
   useEffect(() => {
     loadWorkspaces();
+    fetch('/api/health', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((h) => h && setHealth(h))
+      .catch(() => {});
   }, []);
 
   const handleNavigate = (target: string) => {
@@ -104,6 +139,21 @@ function Shell() {
       setTab('projects');
       return;
     }
+    if (target.startsWith('access:')) {
+      setAccessSubTab(target.slice('access:'.length) as AccessSubTab);
+      setTab('access');
+      return;
+    }
+    if (target === 'access') {
+      setAccessSubTab('clients');
+      setTab('access');
+      return;
+    }
+    if (target.startsWith('extensions:')) {
+      setExtSubTab(target.slice('extensions:'.length) as ExtSubTab);
+      setTab('extensions');
+      return;
+    }
     setTab(target as TabID);
   };
 
@@ -118,7 +168,7 @@ function Shell() {
       {
         label: '资产',
         items: [
-          { id: 'databases' as TabID, label: '数据库', keywords: 'db database sql postgres mysql sqlite redis schema 数据库 缓存', icon: Database, toneClass: 'text-sky-400', badge: '' },
+          { id: 'databases' as TabID, label: '数据库', keywords: 'db database sql postgres mysql clickhouse mssql oracle mongodb sqlite redis schema 数据库 缓存', icon: Database, toneClass: 'text-sky-400', badge: '' },
           { id: 'search' as TabID, label: '检索', keywords: 'search elasticsearch es solr index core mapping 检索 索引', icon: Search, toneClass: 'text-violet-400', badge: '' },
           { id: 'servers' as TabID, label: '服务器', keywords: 'ssh server docker sftp pty terminal 服务器 容器 终端', icon: Server, toneClass: 'text-emerald-400', badge: '' },
         ],
@@ -188,16 +238,23 @@ function Shell() {
   }, [cmdOpen, cmdIdx, filteredCmds]);
 
   useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = (e: MediaQueryListEvent) => setSystemLight(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.classList.toggle('light-theme', isLight);
-    localStorage.setItem('loreline-theme', isLight ? 'light' : 'dark');
-  }, [isLight]);
+    localStorage.setItem('loreline-theme', themeMode);
+  }, [isLight, themeMode]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-palette', palette);
     localStorage.setItem('loreline-palette', palette);
   }, [palette]);
 
-  const toggleTheme = () => setIsLight((v) => !v);
+  const toggleTheme = () => setThemeMode(isLight ? 'dark' : 'light');
 
   const createWs = async () => {
     if (!newWsPath.trim()) {
@@ -223,8 +280,8 @@ function Shell() {
       {/* Left Navigation Sidebar (Clean Grouped Hierarchy: Overview | Global Pool | Projects | Gateway) */}
       <aside
         className={`${
-          sidebarCollapsed ? 'w-[68px] px-2.5' : 'w-[224px] px-3.5'
-        } shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex flex-col justify-between py-4 z-20 transition-[width] duration-200 ease-out`}
+          sidebarCollapsed ? 'w-[68px] px-2.5' : 'w-[228px] px-3.5'
+        } shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/88 backdrop-blur-md flex flex-col justify-between py-4 z-20 transition-[width] duration-200 ease-out`}
       >
         <div className="space-y-5">
           {/* Brand Mark */}
@@ -271,10 +328,10 @@ function Shell() {
                           <motion.span
                             layoutId="sidebar-active-pill"
                             transition={SPRING_SNAPPY}
-                            className="absolute inset-0 rounded-xl bg-[var(--pill-bg)] border border-[var(--pill-active-border)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                            className="absolute inset-0 rounded-xl bg-[var(--pill-bg)] border border-[var(--pill-active-border)] shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
                           >
                             <span
-                              className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full"
+                              className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full shadow-[0_0_10px_var(--accent-primary)]"
                               style={{ backgroundColor: 'var(--accent-primary)' }}
                             />
                           </motion.span>
@@ -297,36 +354,56 @@ function Shell() {
           </nav>
         </div>
 
-        <AppTooltip content={`点击复制 ${window.location.origin}/mcp`} side="right">
-          <button
-            type="button"
-            onClick={async () => {
-              const url = `${window.location.origin}/mcp`;
-              await navigator.clipboard.writeText(url).catch(() => {});
-              toast(`已复制 ${url}`);
-            }}
-            className={`group rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] transition-colors ${
-              sidebarCollapsed ? 'px-0 py-2.5 justify-center' : 'px-3 py-2.5 justify-between'
-            } flex items-center gap-2 cursor-pointer`}
+        <div className="pt-3 border-t border-[var(--border-subtle)]/70">
+          <AppTooltip
+            content={
+              sidebarCollapsed
+                ? `设置 · ${health?.status === 'ok' ? '运行中' : '离线'} ${health?.version ? `v${health.version.replace(/^v/i, '')}` : ''}`
+                : undefined
+            }
+            side="right"
+            disabled={!sidebarCollapsed}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            <button
+              type="button"
+              onClick={() => openSettings('appearance')}
+              className={`group w-full rounded-xl transition-colors cursor-pointer flex items-center ${
+                sidebarCollapsed
+                  ? 'justify-center px-0 py-2.5 hover:bg-[var(--bg-hover)]'
+                  : 'justify-between px-3 py-2.5 hover:bg-[var(--bg-hover)]'
+              } text-[var(--text-sub)] hover:text-[var(--text-main)]`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="relative flex items-center justify-center shrink-0">
+                  <Settings className="w-[18px] h-[18px] text-[var(--text-muted)] group-hover:text-[var(--text-main)] transition-colors" />
+                  {sidebarCollapsed && (
+                    <span
+                      className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[var(--bg-sidebar)] ${
+                        health?.status === 'ok' ? 'bg-emerald-500' : 'bg-zinc-500'
+                      }`}
+                    />
+                  )}
+                </span>
+                {!sidebarCollapsed && <span className="text-[14.5px] font-medium">设置</span>}
+              </span>
               {!sidebarCollapsed && (
-                <span className="text-[13px] font-code text-[var(--text-sub)] group-hover:text-[var(--text-main)] truncate">
-                  {window.location.host}/mcp
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-code text-[var(--text-muted)] shrink-0">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      health?.status === 'ok' ? 'bg-emerald-500' : 'bg-zinc-500'
+                    }`}
+                  />
+                  <span>{health?.version ? `v${health.version.replace(/^v/i, '')}` : 'v0.1.0'}</span>
                 </span>
               )}
-            </div>
-            {!sidebarCollapsed && (
-              <Copy className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--text-main)] shrink-0 transition-colors" />
-            )}
-          </button>
-        </AppTooltip>
+            </button>
+          </AppTooltip>
+        </div>
       </aside>
 
       {/* Main Content — True Single-Viewport 100dvh Shell */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <header className="h-[56px] shrink-0 px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-header)] flex items-center justify-between gap-4 z-10">
+        <header className="h-[56px] shrink-0 px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-header)]/86 backdrop-blur-md flex items-center justify-between gap-4 z-10">
           <div className="flex items-center gap-3 min-w-0">
             <AppTooltip content={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'} side="bottom">
               <motion.button
@@ -340,34 +417,7 @@ function Shell() {
             <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-main)]">{PAGE_TITLES[tab]}</h1>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {/* Minimal 3-Dot Palette Swatch Switcher */}
-            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]">
-              {(
-                [
-                  { id: 'magpie', label: '曜石深松', dot: '#10b981' },
-                  { id: 'claude', label: '墨砚暖瓷', dot: '#d97757' },
-                  { id: 'linear', label: '深海钛银', dot: '#3b82f6' },
-                ] as const
-              ).map((p) => {
-                const active = palette === p.id;
-                return (
-                  <AppTooltip key={p.id} content={p.label} side="bottom">
-                    <button
-                      type="button"
-                      onClick={() => setPalette(p.id)}
-                      aria-label={p.label}
-                      className={`w-5 h-5 rounded-full flex items-center justify-center transition cursor-pointer ${
-                        active ? 'ring-2 ring-offset-1 ring-offset-[var(--bg-surface-solid)] ring-[var(--border-bright)] scale-105' : 'opacity-60 hover:opacity-100'
-                      }`}
-                    >
-                      <span className="w-3 h-3 rounded-full" style={{ backgroundColor: p.dot }} />
-                    </button>
-                  </AppTooltip>
-                );
-              })}
-            </div>
-
+          <div className="flex items-center gap-2">
             <motion.button
               whileTap={{ scale: 0.98 }}
               onClick={() => setCmdOpen(true)}
@@ -376,7 +426,7 @@ function Shell() {
               <span className="flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" /> 搜索
               </span>
-              <kbd className="font-code text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-sub)]">⌘K</kbd>
+              <kbd className="font-code text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-sub)]">{shortcutLabel}</kbd>
             </motion.button>
 
             <AppTooltip content={isLight ? '暗色模式' : '亮色模式'} side="bottom">
@@ -396,104 +446,139 @@ function Shell() {
             <AnimatePresence mode="wait">
               <motion.div
                 key={tab}
-                initial={{ opacity: 0, y: 3 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
                 className="flex-1 min-h-0 flex flex-col overflow-hidden"
               >
-                {tab === 'overview' && (
-                  <OverviewPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
-                )}
-                {tab === 'databases' && <DataPage workspaceId={activeWs?.id ?? 'global'} />}
-                {tab === 'search' && <SearchPage />}
-                {tab === 'servers' && <ServersPage workspaceId={activeWs?.id ?? 'global'} />}
-                {tab === 'projects' && (
-                  <ProjectsPage
-                    workspaces={workspaces}
-                    activeWorkspace={activeWs ?? null}
-                    initialSubTab={projectSubTab}
-                    onSelectWorkspace={setActiveWsId}
-                    onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
-                    onWorkspacesChanged={loadWorkspaces}
-                    onNavigate={handleNavigate}
-                  />
-                )}
-                {tab === 'extensions' && (
-                  <ExtensionsPage workspaces={workspaces} activeWorkspace={activeWs ?? null} />
-                )}
-                {tab === 'access' && activeWs && <AccessPage workspaceId={activeWs.id} />}
+                <Suspense
+                  fallback={
+                    <div className="flex-1 min-h-0 p-4 space-y-3">
+                      <div className="h-12 rounded-2xl shimmer-skeleton" />
+                      <div className="h-64 rounded-2xl shimmer-skeleton" />
+                    </div>
+                  }
+                >
+                  {tab === 'overview' && (
+                    <OverviewPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
+                  )}
+                  {tab === 'databases' && <DataPage workspaceId={activeWs?.id ?? 'global'} />}
+                  {tab === 'search' && <SearchPage />}
+                  {tab === 'servers' && <ServersPage workspaceId={activeWs?.id ?? 'global'} />}
+                  {tab === 'projects' && (
+                    <ProjectsPage
+                      workspaces={workspaces}
+                      activeWorkspace={activeWs ?? null}
+                      initialSubTab={projectSubTab}
+                      onSelectWorkspace={setActiveWsId}
+                      onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
+                      onWorkspacesChanged={loadWorkspaces}
+                      onNavigate={handleNavigate}
+                      onOpenSettings={openSettings}
+                    />
+                  )}
+                  {tab === 'extensions' && (
+                    <ExtensionsPage
+                      workspaces={workspaces}
+                      activeWorkspace={activeWs ?? null}
+                      initialSubTab={extSubTab}
+                    />
+                  )}
+                  {tab === 'access' && activeWs && (
+                    <AccessPage
+                      workspaceId={activeWs.id}
+                      initialSubTab={accessSubTab}
+                      onNavigate={handleNavigate}
+                    />
+                  )}
+                </Suspense>
               </motion.div>
             </AnimatePresence>
           </div>
         </main>
       </div>
 
-      {/* Searchable Spring Cmd+K Command Palette */}
-      <AnimatePresence>
-        {cmdOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-50 flex items-start justify-center pt-28 px-4 bg-black/50 backdrop-blur-sm"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setCmdOpen(false);
-            }}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: -8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: -6 }}
-              transition={SPRING_SNAPPY}
-              className="w-full max-w-lg rounded-2xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden"
-              style={{ boxShadow: 'var(--popover-shadow)' }}
-            >
-              <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center gap-3">
-                <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                <input
-                  ref={cmdInputRef}
-                  value={cmdQuery}
-                  onChange={(e) => setCmdQuery(e.target.value)}
-                  placeholder="输入关键词跳转模块..."
-                  className="w-full bg-transparent text-[14.5px] text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
-                />
-                <kbd className="text-[11px] font-mono-num px-1.5 py-0.5 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]">ESC</kbd>
-              </div>
-              <div className="p-2 text-[14px] space-y-0.5">
-                {filteredCmds.length === 0 ? (
-                  <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">无匹配项</div>
-                ) : (
-                  filteredCmds.map((it, idx) => {
-                    const Icon = it.icon;
-                    const active = idx === cmdIdx;
-                    return (
-                      <button
-                        key={it.id}
-                        onMouseEnter={() => setCmdIdx(idx)}
-                        onClick={() => {
-                          setTab(it.id);
-                          setCmdOpen(false);
-                        }}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition cursor-pointer ${
-                          active ? 'bg-[var(--pill-bg)] text-[var(--text-main)]' : 'text-[var(--text-sub)]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-3">
-                          <Icon className={`w-4 h-4 ${it.toneClass}`} />
-                          <span className="font-medium">{it.label}</span>
-                        </span>
-                        <span className="text-[11.5px] font-mono-num text-[var(--text-muted)]">{it.id}</span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </motion.div>
-          </motion.div>
+      {/* Portal Searchable Spring Cmd+K Command Palette */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {cmdOpen && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15, ease: EASE_OUT_EXPO }}
+                className="fixed inset-0 z-[70] flex items-start justify-center pt-[14vh] px-4 bg-black/52 backdrop-blur-[3px]"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setCmdOpen(false);
+                }}
+              >
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="快捷导航"
+                  initial={{ opacity: 0, scale: 0.965, y: -8 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.97, y: -6 }}
+                  transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                  className="w-full max-w-lg rounded-2xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden"
+                  style={{ boxShadow: 'var(--popover-shadow)' }}
+                >
+                  <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center gap-3">
+                    <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                    <input
+                      ref={cmdInputRef}
+                      value={cmdQuery}
+                      onChange={(e) => setCmdQuery(e.target.value)}
+                      placeholder="搜索页面或功能..."
+                      className="w-full bg-transparent text-[14.5px] text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
+                    />
+                    <kbd className="text-[11px] font-mono-num px-1.5 py-0.5 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]">ESC</kbd>
+                  </div>
+                  <div className="p-2 text-[14px] space-y-0.5">
+                    {filteredCmds.length === 0 ? (
+                      <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">无匹配项</div>
+                    ) : (
+                      filteredCmds.map((it, idx) => {
+                        const Icon = it.icon;
+                        const active = idx === cmdIdx;
+                        return (
+                          <button
+                            key={it.id}
+                            type="button"
+                            onMouseEnter={() => setCmdIdx(idx)}
+                            onClick={() => {
+                              setTab(it.id);
+                              setCmdOpen(false);
+                            }}
+                            className={`relative w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
+                              active ? 'text-[var(--text-main)]' : 'text-[var(--text-sub)]'
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="cmd-palette-active"
+                                transition={SPRING_SNAPPY}
+                                className="absolute inset-0 rounded-xl bg-[var(--pill-bg)] border border-[var(--pill-active-border)]"
+                              />
+                            )}
+                            <span className="relative z-10 flex items-center gap-3">
+                              <Icon className={`w-4 h-4 ${it.toneClass}`} />
+                              <span className="font-medium">{it.label}</span>
+                            </span>
+                            <span className="relative z-10 text-[11.5px] font-code text-[var(--text-muted)]">{it.id}</span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
 
       {/* Add Project Workspace Centered Modal + Native/Built-in Local Folder Picker */}
       <CenterModal
@@ -541,6 +626,18 @@ function Shell() {
             if (base) setNewWsName(base);
           }
         }}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        themeMode={themeMode}
+        resolvedLight={isLight}
+        palette={palette}
+        health={health}
+        onChangeThemeMode={setThemeMode}
+        onChangePalette={setPalette}
+        onClose={() => setSettingsOpen(false)}
       />
 
       <LiveActivityHUD workspaceId={activeWs?.id} onNavigate={handleNavigate} />

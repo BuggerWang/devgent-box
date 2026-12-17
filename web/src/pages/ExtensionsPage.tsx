@@ -41,7 +41,8 @@ import {
   useToast,
 } from '../components/Primitives';
 
-type SubTab = 'mcps' | 'tools' | 'playground';
+export type ExtSubTab = 'mcps' | 'tools' | 'playground';
+type SubTab = ExtSubTab;
 
 function parseKVLines(text: string, sep: '=' | ':'): Record<string, string> {
   const out: Record<string, string> = {};
@@ -144,12 +145,18 @@ const TOOL_STARTERS: { label: string; patch: Partial<typeof EMPTY_TOOL_FORM> }[]
 export function ExtensionsPage({
   workspaces,
   activeWorkspace,
+  initialSubTab,
 }: {
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
+  initialSubTab?: ExtSubTab;
 }) {
   const toast = useToast();
-  const [subTab, setSubTab] = useState<SubTab>('mcps');
+  const [subTab, setSubTab] = useState<SubTab>(initialSubTab ?? 'mcps');
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Upstream MCPs
   const [mcps, setMcps] = useState<UpstreamMCP[]>([]);

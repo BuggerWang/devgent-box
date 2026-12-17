@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { Check, ChevronDown, GitBranch, Loader2, RefreshCw, Search } from 'lucide-react';
 import { api, type BranchListResult } from '../lib/api';
-import { AppTooltip, useToast } from './Primitives';
+import { AppTooltip, EASE_OUT_EXPO, useFloatingPosition, useToast } from './Primitives';
 
 export function GitBranchSwitcher({
   workspaceId,
@@ -21,7 +23,14 @@ export function GitBranchSwitcher({
   const [query, setQuery] = useState('');
   const [switching, setSwitching] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const pos = useFloatingPosition(open, triggerRef, {
+    align,
+    matchWidth: false,
+    minWidth: 296,
+    preferredMaxHeight: 380,
+  });
 
   useEffect(() => {
     if (!open) {
@@ -29,12 +38,15 @@ export function GitBranchSwitcher({
       return;
     }
     const onOutside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     window.addEventListener('mousedown', onOutside);
     window.addEventListener('keydown', onKey);
@@ -85,22 +97,24 @@ export function GitBranchSwitcher({
   };
 
   return (
-    <div ref={rootRef} className="relative">
+    <div className="relative inline-block">
       <AppTooltip
         content={
           data.dirty_files > 0
-            ? `当前分支 ${data.current || 'HEAD'} · 工作区有 ${data.dirty_files} 处未提交改动`
-            : `切换 Git 分支（当前 ${data.current || 'HEAD'}${data.head ? ` · ${data.head}` : ''}）`
+            ? `当前分支 ${data.current || 'HEAD'} · ${data.dirty_files} 处未提交改动`
+            : `切换 Git 分支（${data.current || 'HEAD'}${data.head ? ` · ${data.head}` : ''}）`
         }
       >
-        <button
+        <motion.button
+          ref={triggerRef}
           type="button"
+          whileTap={{ scale: 0.98 }}
           onClick={() => setOpen((v) => !v)}
           disabled={Boolean(switching)}
-          className={`px-2.5 py-1.5 rounded-xl border text-[13px] flex items-center gap-1.5 transition cursor-pointer ${
+          className={`px-2.5 py-1.5 rounded-xl border text-[13px] flex items-center gap-1.5 transition-[border-color,background-color] duration-150 cursor-pointer ${
             open
               ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-main)]'
-              : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)] text-[var(--text-main)]'
+              : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[var(--text-main)]'
           }`}
         >
           {switching ? (
@@ -117,108 +131,126 @@ export function GitBranchSwitcher({
               {data.dirty_files}
             </span>
           )}
-          <ChevronDown className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
-        </button>
+          <ChevronDown className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${open ? 'rotate-180 text-[var(--text-main)]' : ''}`} />
+        </motion.button>
       </AppTooltip>
 
-      {open && (
-        <div
-          className={`absolute z-50 mt-1.5 w-[290px] rounded-2xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-xl overflow-hidden ${
-            align === 'right' ? 'right-0' : 'left-0'
-          }`}
-        >
-          <div className="p-2.5 border-b border-[var(--border-subtle)] flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="筛选分支..."
-                autoFocus
-                className="field-input w-full pl-8 pr-2.5 py-1.5 text-[12.5px]"
-              />
-            </div>
-            {onReload && (
-              <button
-                type="button"
-                onClick={handleRefresh}
-                title="刷新分支列表"
-                className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer shrink-0"
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && pos && (
+              <motion.div
+                ref={menuRef}
+                initial={{ opacity: 0, y: pos.placement === 'top' ? 6 : -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: pos.placement === 'top' ? 4 : -4, scale: 0.98 }}
+                transition={{ duration: 0.15, ease: EASE_OUT_EXPO }}
+                style={{
+                  position: 'fixed',
+                  left: pos.left,
+                  width: 296,
+                  top: pos.top,
+                  bottom: pos.bottom,
+                  transformOrigin: pos.placement === 'top' ? 'bottom right' : 'top right',
+                  boxShadow: 'var(--popover-shadow)',
+                }}
+                className="z-[80] rounded-2xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden flex flex-col"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-[300px] overflow-y-auto p-1.5 space-y-2">
-            {localBranches.length > 0 && (
-              <div>
-                <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
-                  本地分支 ({localBranches.length})
-                </div>
-                <div className="space-y-0.5">
-                  {localBranches.map((b) => (
+                <div className="p-2.5 border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="筛选分支..."
+                      autoFocus
+                      className="field-input w-full pl-8 pr-2.5 py-1.5 text-[12.5px]"
+                    />
+                  </div>
+                  {onReload && (
                     <button
-                      key={b.name}
                       type="button"
-                      onClick={() => handleCheckout(b.name)}
-                      className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition cursor-pointer ${
-                        b.current
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
-                          : 'hover:bg-[var(--bg-hover)] text-[var(--text-main)]'
-                      }`}
+                      onClick={handleRefresh}
+                      title="刷新分支"
+                      className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        {b.current ? (
-                          <Check className="w-3.5 h-3.5 shrink-0" />
-                        ) : (
-                          <span className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                        <span className="font-code text-[12.5px] truncate">{b.name}</span>
-                      </div>
-                      <span className="font-code text-[11px] text-[var(--text-muted)] shrink-0">{b.hash}</span>
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                     </button>
-                  ))}
+                  )}
                 </div>
-              </div>
-            )}
 
-            {remoteBranches.length > 0 && (
-              <div>
-                <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
-                  远程分支 ({remoteBranches.length})
-                </div>
-                <div className="space-y-0.5">
-                  {remoteBranches.map((b) => (
-                    <button
-                      key={b.name}
-                      type="button"
-                      onClick={() => handleCheckout(b.name)}
-                      className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-sub)] transition cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-3.5 h-3.5 shrink-0" />
-                        <span className="font-code text-[12.5px] truncate">{b.name}</span>
+                <div className="overflow-y-auto p-1.5 space-y-2" style={{ maxHeight: Math.max(140, pos.maxHeight - 96) }}>
+                  {localBranches.length > 0 && (
+                    <div>
+                      <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                        本地分支 ({localBranches.length})
                       </div>
-                      <span className="font-code text-[11px] text-[var(--text-muted)] shrink-0">{b.hash}</span>
-                    </button>
-                  ))}
+                      <div className="space-y-0.5">
+                        {localBranches.map((b) => (
+                          <button
+                            key={b.name}
+                            type="button"
+                            onClick={() => handleCheckout(b.name)}
+                            className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              b.current
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
+                                : 'hover:bg-[var(--bg-hover)] text-[var(--text-main)]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {b.current ? (
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <span className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span className="font-code text-[12.5px] truncate">{b.name}</span>
+                            </div>
+                            <span className="font-code text-[11px] text-[var(--text-muted)] shrink-0">{b.hash}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {remoteBranches.length > 0 && (
+                    <div>
+                      <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                        远程分支 ({remoteBranches.length})
+                      </div>
+                      <div className="space-y-0.5">
+                        {remoteBranches.map((b) => (
+                          <button
+                            key={b.name}
+                            type="button"
+                            onClick={() => handleCheckout(b.name)}
+                            className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-sub)] transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-3.5 h-3.5 shrink-0" />
+                              <span className="font-code text-[12.5px] truncate">{b.name}</span>
+                            </div>
+                            <span className="font-code text-[11px] text-[var(--text-muted)] shrink-0">{b.hash}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {localBranches.length === 0 && remoteBranches.length === 0 && (
+                    <div className="py-6 text-center text-[12.5px] text-[var(--text-muted)]">无匹配分支</div>
+                  )}
                 </div>
-              </div>
-            )}
 
-            {localBranches.length === 0 && remoteBranches.length === 0 && (
-              <div className="py-6 text-center text-[12.5px] text-[var(--text-muted)]">无匹配分支</div>
+                {data.dirty_files > 0 && (
+                  <div className="px-3 py-2 border-t border-[var(--border-subtle)] bg-amber-500/8 text-[11.5px] text-amber-500 shrink-0">
+                    有 {data.dirty_files} 处未提交改动，冲突时自动中止切换
+                  </div>
+                )}
+              </motion.div>
             )}
-          </div>
-
-          {data.dirty_files > 0 && (
-            <div className="px-3 py-2 border-t border-[var(--border-subtle)] bg-amber-500/8 text-[11.5px] text-amber-500">
-              工作区有 {data.dirty_files} 处未提交改动，冲突时将自动中止切换
-            </div>
-          )}
-        </div>
-      )}
+          </AnimatePresence>,
+          document.body,
+        )}
     </div>
   );
 }

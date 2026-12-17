@@ -190,12 +190,17 @@ export function RedisBrowser({
   const [prettyJSON, setPrettyJSON] = useState(true);
   const [subFilter, setSubFilter] = useState('');
 
+  const scans = useRef(0);
+  const details = useRef(0);
   const dbIdRef = useRef(dbId);
   dbIdRef.current = dbId;
 
   // Restore cache on Redis instance switch and auto-load first batch if uncached
   useEffect(() => {
     const c = getOrCreateCache(dbId, defaultDBIndex);
+    setLoading(false);
+    setLoadingMore(false);
+    setDetailLoading(false);
     setDbIndex(c.dbIndex);
     setPattern(c.pattern);
     setCursor(c.cursor);
@@ -208,17 +213,23 @@ export function RedisBrowser({
     if (!c.loaded) {
       doScan(c.pattern, 0, c.dbIndex, false);
     }
+    return () => {
+      scans.current++;
+      details.current++;
+    };
   }, [dbId]);
 
   const doScan = async (pat: string, nextCursor: number, targetDB: number, append: boolean) => {
     const targetId = dbId;
+    const seq = ++scans.current;
+    const current = () => dbIdRef.current === targetId && scans.current === seq;
     const effPat = pat.trim() || '*';
     if (append) setLoadingMore(true);
     else setLoading(true);
     setErrMsg('');
     try {
       const res = await api.redisScan(targetId, effPat, nextCursor, targetDB, 60);
-      if (dbIdRef.current !== targetId) return;
+      if (!current()) return;
       const c = getOrCreateCache(targetId, defaultDBIndex);
       let merged: RedisKeyEntry[];
       if (append) {
@@ -237,18 +248,20 @@ export function RedisBrowser({
       setCursor(c.cursor);
       setTotalKeys(c.totalKeys);
       setKeys(merged);
-      if (!append && merged.length > 0 && !merged.some((k) => k.key === c.selectedKey)) {
-        selectKey(merged[0].key, c.dbIndex);
+      if (!append && merged.length > 0) {
+        selectKey(merged.find((k) => k.key === c.selectedKey)?.key ?? merged[0].key, c.dbIndex);
       } else if (!append && merged.length === 0) {
+        details.current++;
+        setDetailLoading(false);
         c.selectedKey = '';
         c.detail = null;
         setSelectedKey('');
         setDetail(null);
       }
     } catch (e: any) {
-      if (dbIdRef.current === targetId) setErrMsg(e.message);
+      if (current()) setErrMsg(e.message);
     } finally {
-      if (dbIdRef.current === targetId) {
+      if (current()) {
         setLoading(false);
         setLoadingMore(false);
       }
@@ -257,27 +270,41 @@ export function RedisBrowser({
 
   const selectKey = async (keyName: string, targetDB = dbIndex) => {
     const targetId = dbId;
+    const seq = ++details.current;
+    const current = () => dbIdRef.current === targetId && details.current === seq;
+    setDetail(null);
     setSelectedKey(keyName);
     setDetailErr('');
     setSubFilter('');
     setDetailLoading(true);
     const c = getOrCreateCache(targetId, defaultDBIndex);
+    c.detail = null;
     c.selectedKey = keyName;
     try {
       const d = await api.redisGetKey(targetId, keyName, targetDB);
-      if (dbIdRef.current !== targetId) return;
+      if (!current()) return;
       c.detail = d;
       setDetail(d);
     } catch (e: any) {
-      if (dbIdRef.current === targetId) setDetailErr(e.message);
+      if (current()) setDetailErr(e.message);
     } finally {
-      if (dbIdRef.current === targetId) setDetailLoading(false);
+      if (current()) setDetailLoading(false);
     }
   };
 
   const handleDBChange = (nextVal: string) => {
     const nextDB = Number(nextVal);
     const c = getOrCreateCache(dbId, defaultDBIndex);
+    details.current++;
+    c.keys = [];
+    c.cursor = 0;
+    c.totalKeys = 0;
+    c.loaded = false;
+    setKeys([]);
+    setCursor(0);
+    setTotalKeys(0);
+    setDetailErr('');
+    setDetailLoading(false);
     c.dbIndex = nextDB;
     c.selectedKey = '';
     c.detail = null;
@@ -514,7 +541,7 @@ export function RedisBrowser({
           <button
             type="button"
             disabled={loadingMore}
-            onClick={() => doScan(pattern, cursor, dbIndex, true)}
+            onClick={() => doScan(getOrCreateCache(dbId, defaultDBIndex).pattern, cursor, dbIndex, true)}
             className="btn-press w-full py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-[var(--text-sub)] hover:text-[var(--text-main)] shrink-0 cursor-pointer disabled:opacity-50"
           >
             {loadingMore ? '加载中...' : '加载更多 Key'}

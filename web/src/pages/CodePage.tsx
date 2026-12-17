@@ -2,15 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
-  Box,
-  Code2,
   FileCode2,
   GitBranch,
   GitCommitHorizontal,
   GitCompare,
   History,
-  Layers,
-  Network,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -33,36 +29,10 @@ import {
 import { AetherSelect, ConfirmAction, GlassCard, SegmentedTabs, useToast } from '../components/Primitives';
 import { GitBranchSwitcher } from '../components/GitBranchSwitcher';
 import { CodeDiffViewer } from '../components/CodeDiffViewer';
+import { CodeGraphTab } from '../components/CodeGraphTab';
 
 export type CodeTab = 'graph' | 'history' | 'insights' | 'rules';
 export type HistoryMode = 'working' | 'commits' | 'compare';
-
-function symbolBadgeCls(kind: string) {
-  switch (kind) {
-    case 'function':
-    case 'method':
-      return 'bg-emerald-500/12 text-emerald-500 border-emerald-500/25';
-    case 'class':
-    case 'struct':
-      return 'bg-indigo-500/12 text-indigo-400 border-indigo-500/25';
-    case 'interface':
-    case 'type':
-      return 'bg-amber-500/12 text-amber-500 border-amber-500/25';
-    default:
-      return 'bg-[var(--bg-elevated)] text-[var(--text-sub)] border-[var(--border-subtle)]';
-  }
-}
-
-function matchTypeLabel(mt: string) {
-  switch (mt) {
-    case 'symbol':
-      return { text: '符号', cls: 'bg-emerald-500/15 text-emerald-500' };
-    case 'path':
-      return { text: '路径', cls: 'bg-indigo-500/15 text-indigo-400' };
-    default:
-      return { text: '全文', cls: 'bg-amber-500/15 text-amber-500' };
-  }
-}
 
 export function CodePage({
   workspace,
@@ -71,6 +41,7 @@ export function CodePage({
   onBranchSwitched,
   initialTab,
   initialHistoryMode,
+  hideBranchSwitcher = false,
 }: {
   workspace: Workspace;
   branchData?: BranchListResult | null;
@@ -79,6 +50,7 @@ export function CodePage({
   onWorkspaceUpdated?: () => void;
   initialTab?: CodeTab;
   initialHistoryMode?: HistoryMode;
+  hideBranchSwitcher?: boolean;
 }) {
   const toast = useToast();
   const [tab, setTab] = useState<CodeTab>(initialTab ?? 'graph');
@@ -106,6 +78,9 @@ export function CodePage({
   const [cgIndexing, setCgIndexing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLang, setSearchLang] = useState('');
+  const [searchError, setSearchError] = useState('');
+  const graphEpoch = useRef(0);
+  const fileRequest = useRef(0);
   const [searchResult, setSearchResult] = useState<CodeSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
   const [selectedFilePath, setSelectedFilePath] = useState('');
@@ -146,24 +121,28 @@ export function CodePage({
   }, [branchData]);
 
   const loadCodeGraphOverview = async () => {
+    const epoch = ++graphEpoch.current;
     setCgLoading(true);
     try {
       const ov = await api.codeGraphOverview(workspace.id, true);
+      if (epoch !== graphEpoch.current) return;
       setCgOverview(ov);
       if (ov.top_hubs.length > 0 && !selectedFilePath) {
         inspectFileInGraph(ov.top_hubs[0].path);
       }
-    } catch {
-      // silent if workspace has no indexable files
+    } catch (e: any) {
+      if (epoch === graphEpoch.current) toast(e.message || "索引读取失败", "err");
     } finally {
-      setCgLoading(false);
+      if (epoch === graphEpoch.current) setCgLoading(false);
     }
   };
 
   const reindexCodeGraph = async (force = false) => {
+    const epoch = ++graphEpoch.current;
     setCgIndexing(true);
     try {
       const ov = await api.codeGraphIndex(workspace.id, force);
+      if (epoch !== graphEpoch.current) return;
       setCgOverview(ov);
       toast(
         `索引完成：${ov.indexed_files} 文件 · ${ov.total_symbols} 符号` +
@@ -177,20 +156,25 @@ export function CodePage({
     } catch (e: any) {
       toast(e.message || '索引构建失败', 'err');
     } finally {
-      setCgIndexing(false);
+      if (epoch === graphEpoch.current) {
+        setCgLoading(false);
+        setCgIndexing(false);
+      }
     }
   };
 
   const inspectFileInGraph = async (filePath: string) => {
+    const seq = ++fileRequest.current;
+    setFileDetail(null);
     setSelectedFilePath(filePath);
     setLoadingFileDetail(true);
     try {
       const det = await api.codeGraphFile(workspace.id, filePath);
-      setFileDetail(det);
+      if (seq === fileRequest.current) setFileDetail(det);
     } catch {
-      setFileDetail(null);
+      if (seq === fileRequest.current) setFileDetail(null);
     } finally {
-      setLoadingFileDetail(false);
+      if (seq === fileRequest.current) setLoadingFileDetail(false);
     }
   };
 
@@ -302,6 +286,10 @@ export function CodePage({
   };
 
   useEffect(() => {
+    fileRequest.current++;
+    setCgOverview(null);
+    setCgIndexing(false);
+    setLoadingFileDetail(false);
     setSelectedFilePath('');
     setFileDetail(null);
     setSearchQuery('');
@@ -330,6 +318,9 @@ export function CodePage({
   // Debounced CodeGraph local fast-context search
   useEffect(() => {
     if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
+    let current = true;
+    setSearchError('');
+    setSearchResult(null);
     const q = searchQuery.trim();
     if (!q) {
       setSearchResult(null);
@@ -340,17 +331,18 @@ export function CodePage({
     searchTimerRef.current = window.setTimeout(async () => {
       try {
         const res = await api.codeGraphSearch(workspace.id, q, searchLang, activeModule, 30);
-        setSearchResult(res);
-      } catch {
-        setSearchResult(null);
+        if (current) setSearchResult(res);
+      } catch (e: any) {
+        if (current) setSearchError(e.message || '检索失败，请重试');
       } finally {
-        setSearching(false);
+        if (current) setSearching(false);
       }
     }, 200);
     return () => {
+      current = false;
       if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
     };
-  }, [workspace.id, searchQuery, searchLang, activeModule]);
+  }, [workspace.id, searchQuery, searchLang, activeModule, cgOverview?.checked_at]);
 
   const addRule = async () => {
     if (!newGlob.trim() || !newRuleContent.trim()) return;
@@ -428,26 +420,27 @@ export function CodePage({
         />
 
         <div className="flex items-center gap-2 flex-wrap">
-          {(localBranches?.vcs_kind ?? dash?.vcs_kind ?? workspace.vcs_kind) === 'git' && localBranches ? (
-            <GitBranchSwitcher
-              workspaceId={workspace.id}
-              data={localBranches}
-              onSwitched={(res) => {
-                setLocalBranches(res);
-                onBranchSwitched?.(res);
-                loadAll();
-                reindexCodeGraph(false);
-              }}
-              onReload={async () => {
-                const br = await api.scmBranches(workspace.id);
-                setLocalBranches(br);
-              }}
-            />
-          ) : (
-            <span className="text-[12px] font-mono-num px-2.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-sub)]">
-              {(dash?.vcs_kind ?? workspace.vcs_kind).toUpperCase()} · {dash?.branch || 'HEAD'}
-            </span>
-          )}
+          {!hideBranchSwitcher &&
+            ((localBranches?.vcs_kind ?? dash?.vcs_kind ?? workspace.vcs_kind) === 'git' && localBranches ? (
+              <GitBranchSwitcher
+                workspaceId={workspace.id}
+                data={localBranches}
+                onSwitched={(res) => {
+                  setLocalBranches(res);
+                  onBranchSwitched?.(res);
+                  loadAll();
+                  reindexCodeGraph(false);
+                }}
+                onReload={async () => {
+                  const br = await api.scmBranches(workspace.id);
+                  setLocalBranches(br);
+                }}
+              />
+            ) : (
+              <span className="text-[12px] font-mono-num px-2.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-sub)]">
+                {(dash?.vcs_kind ?? workspace.vcs_kind).toUpperCase()} · {dash?.branch || 'HEAD'}
+              </span>
+            ))}
 
           <button
             type="button"
@@ -467,456 +460,28 @@ export function CodePage({
       {/* TAB 1: CODE GRAPH & LOCAL FAST-CONTEXT SEARCH                      */}
       {/* ================================================================= */}
       {tab === 'graph' && (
-        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
-          {/* Search & Language Filter Strip */}
-          <GlassCard className="shrink-0 px-3.5 py-2.5 flex flex-wrap items-center gap-2.5">
-            <div className="relative flex-1 min-w-[240px]">
-              <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="本地代码图谱检索（函数、类、符号或关键词，如 handleAuth / Invoice）..."
-                className="field-input w-full pl-9 pr-8 py-1.5 text-[13px] font-code"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Language Pills */}
-            <div className="flex items-center gap-1 overflow-x-auto max-w-full">
-              <button
-                type="button"
-                onClick={() => setSearchLang('')}
-                className={`px-2 py-1 rounded-lg text-[11.5px] font-medium transition cursor-pointer ${
-                  !searchLang
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-border)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] border border-transparent'
-                }`}
-              >
-                全部语言
-              </button>
-              {languageEntries.slice(0, 7).map(([lang, cnt]) => (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => setSearchLang(searchLang === lang ? '' : lang)}
-                  className={`px-2 py-1 rounded-lg text-[11.5px] font-code transition cursor-pointer shrink-0 ${
-                    searchLang === lang
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-border)]'
-                      : 'text-[var(--text-sub)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {lang} <span className="text-[var(--text-muted)]">{cnt}</span>
-                </button>
-              ))}
-            </div>
-
-            {/* Index Status & Reindex Button */}
-            <div className="flex items-center gap-2 ml-auto shrink-0">
-              {cgOverview && (
-                <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] hidden xl:inline">
-                  {cgOverview.indexed_files} 文件 · {cgOverview.total_symbols} 符号 · {cgOverview.total_edges} 依赖
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={cgIndexing}
-                onClick={(e) => reindexCodeGraph(e.shiftKey)}
-                title="增量更新 AST 索引（按住 Shift 点击可全量重建）"
-                className="btn-press px-2.5 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <Sparkles className={`w-3.5 h-3.5 ${cgIndexing ? 'animate-spin' : ''}`} />
-                {cgIndexing ? '索引中...' : '增量索引'}
-              </button>
-            </div>
-          </GlassCard>
-
-          {/* Split Body: Left Architecture/Search Results, Right File Graph Inspector */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden">
-            {/* LEFT PANE */}
-            <GlassCard className="lg:col-span-7 flex flex-col min-h-0 overflow-hidden">
-              {searchQuery.trim() ? (
-                /* Search Results Mode */
-                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  <div className="shrink-0 px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between text-[12.5px]">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-[var(--text-main)]">检索结果</span>
-                      {activeModule && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveModule('')}
-                          className="text-[11px] font-code px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center gap-1 cursor-pointer"
-                        >
-                          模块: {activeModule} <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                    <span className="font-mono-num text-[var(--text-muted)]">
-                      {searching ? '检索中...' : `${searchResult?.total_hits ?? 0} 条命中`}
-                    </span>
-                  </div>
-                  <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
-                    {!searching && (searchResult?.hits.length ?? 0) === 0 ? (
-                      <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
-                        未找到与「{searchQuery}」匹配的符号或代码片段
-                      </div>
-                    ) : (
-                      (searchResult?.hits ?? []).map((hit, idx) => {
-                        const mt = matchTypeLabel(hit.match_type);
-                        const active = selectedFilePath === hit.path;
-                        return (
-                          <button
-                            key={`${hit.path}:${hit.line}:${idx}`}
-                            type="button"
-                            onClick={() => inspectFileInGraph(hit.path)}
-                            className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
-                              active
-                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/50'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0 flex items-center gap-2">
-                                <span className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded shrink-0 ${mt.cls}`}>
-                                  {mt.text}
-                                </span>
-                                {hit.symbol && (
-                                  <span className="font-code text-[12.5px] font-semibold text-[var(--text-main)] truncate">
-                                    {hit.symbol}
-                                  </span>
-                                )}
-                                <span className="font-code text-[11.5px] text-[var(--text-muted)] truncate">
-                                  {hit.path}:{hit.line}
-                                </span>
-                              </div>
-                              <span className="font-code text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] shrink-0">
-                                {hit.language}
-                              </span>
-                            </div>
-                            {hit.snippet && (
-                              <pre className="mt-1.5 text-[11.5px] font-code text-[var(--text-sub)] bg-[var(--bg-base)]/60 border border-[var(--border-subtle)]/70 rounded-lg px-2.5 py-1.5 overflow-x-auto whitespace-pre-wrap break-all">
-                                {hit.snippet}
-                              </pre>
-                            )}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              ) : (
-                /* Default Mode: Module Architecture Topology + PageRank Core Hubs */
-                <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
-                  {cgLoading && !cgOverview ? (
-                    <div className="space-y-3">
-                      <div className="h-24 rounded-xl shimmer-skeleton" />
-                      <div className="h-24 rounded-xl shimmer-skeleton" />
-                    </div>
-                  ) : !cgOverview || cgOverview.indexed_files === 0 ? (
-                    <div className="py-12 text-center space-y-3">
-                      <Network className="w-8 h-8 mx-auto text-[var(--text-muted)] opacity-50" />
-                      <div className="text-[13.5px] text-[var(--text-sub)]">尚未建立代码图谱索引</div>
-                      <button
-                        type="button"
-                        onClick={() => reindexCodeGraph(true)}
-                        className="btn-press cta-primary px-4 py-2 rounded-xl text-[13px] cursor-pointer"
-                      >
-                        立即解析多语言 AST 图谱
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      {/* Module Architecture Topology */}
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text-main)]">
-                            <Layers className="w-4 h-4 text-[var(--accent-primary)]" />
-                            模块架构拓扑
-                          </div>
-                          <span className="text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                            {cgOverview.modules.length} 个模块 · {cgOverview.total_lines.toLocaleString()} 行代码
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          {cgOverview.modules
-                            .filter((m) => !searchLang || (m.languages && m.languages[searchLang] > 0))
-                            .slice(0, 14)
-                            .map((mod) => {
-                              const isSel = activeModule === mod.name;
-                              return (
-                                <div
-                                  key={mod.name}
-                                  className={`p-3 rounded-xl border transition space-y-2 ${
-                                    isSel
-                                      ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/35'
-                                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)]'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => setActiveModule(isSel ? '' : mod.name)}
-                                      className="font-code text-[12.5px] font-semibold text-[var(--text-main)] truncate hover:text-[var(--accent-primary)] cursor-pointer text-left"
-                                      title={`点击限定在 ${mod.name} 模块内检索`}
-                                    >
-                                      {mod.name}
-                                    </button>
-                                    <span className="font-mono-num text-[11px] text-[var(--text-muted)] shrink-0">
-                                      {mod.files} 文件 · {mod.symbols} 符号
-                                    </span>
-                                  </div>
-
-                                  {(mod.depends_on.length > 0 || mod.used_by.length > 0) && (
-                                    <div className="flex flex-wrap gap-1 text-[10.5px] font-code">
-                                      {mod.depends_on.slice(0, 3).map((d) => (
-                                        <span
-                                          key={`dep-${d}`}
-                                          className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-sub)]"
-                                          title={`依赖模块 ${d}`}
-                                        >
-                                          → {d}
-                                        </span>
-                                      ))}
-                                      {mod.used_by.slice(0, 2).map((u) => (
-                                        <span
-                                          key={`by-${u}`}
-                                          className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-400"
-                                          title={`被模块 ${u} 引用`}
-                                        >
-                                          ← {u}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {mod.top_files.length > 0 && (
-                                    <div className="flex flex-wrap gap-1 pt-0.5">
-                                      {mod.top_files.slice(0, 3).map((fp) => {
-                                        const base = fp.split('/').pop() || fp;
-                                        return (
-                                          <button
-                                            key={fp}
-                                            type="button"
-                                            onClick={() => inspectFileInGraph(fp)}
-                                            title={fp}
-                                            className={`text-[11px] font-code px-1.5 py-0.5 rounded border transition cursor-pointer ${
-                                              selectedFilePath === fp
-                                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                                                : 'border-[var(--border-subtle)] text-[var(--text-sub)] hover:text-[var(--text-main)]'
-                                            }`}
-                                          >
-                                            {base}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                        </div>
-                      </div>
-
-                      {/* PageRank Core Hub Files */}
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text-main)]">
-                            <Box className="w-4 h-4 text-[var(--accent-indigo)]" />
-                            核心枢纽文件（PageRank 中心度）
-                          </div>
-                          <span className="text-[11.5px] text-[var(--text-muted)]">点击右侧查看符号与影响面</span>
-                        </div>
-                        <div className="space-y-1.5">
-                          {cgOverview.top_hubs
-                            .filter((h) => (!searchLang || h.language === searchLang) && (!activeModule || h.module === activeModule))
-                            .slice(0, 14)
-                            .map((hub) => {
-                              const active = selectedFilePath === hub.path;
-                              return (
-                                <button
-                                  key={hub.path}
-                                  type="button"
-                                  onClick={() => inspectFileInGraph(hub.path)}
-                                  className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-3 transition cursor-pointer ${
-                                    active
-                                      ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/45'
-                                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)]'
-                                  }`}
-                                >
-                                  <div className="min-w-0 flex items-center gap-2">
-                                    <span className="font-code text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] shrink-0">
-                                      {hub.language}
-                                    </span>
-                                    <span className="font-code text-[12.5px] text-[var(--text-main)] truncate">
-                                      {hub.path}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-2.5 shrink-0 text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                                    <span>{hub.symbol_count} 符号</span>
-                                    <span title="被引用数 / 依赖数">
-                                      ←{hub.in_degree} / →{hub.out_degree}
-                                    </span>
-                                  </div>
-                                </button>
-                              );
-                            })}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </GlassCard>
-
-            {/* RIGHT PANE: File Symbols, Imports & Blast Radius */}
-            <GlassCard className="lg:col-span-5 flex flex-col min-h-0 overflow-hidden">
-              <div className="shrink-0 px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                <div className="min-w-0 flex items-center gap-2">
-                  <Code2 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                  <span className="text-[13px] font-semibold truncate">
-                    {fileDetail ? fileDetail.path : '文件图谱详情'}
-                  </span>
-                </div>
-                {fileDetail && (
-                  <button
-                    type="button"
-                    onClick={() => openSingleFileHistory(fileDetail.path)}
-                    className="btn-press shrink-0 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[11.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <History className="w-3.5 h-3.5" />
-                    演化历史
-                  </button>
-                )}
-              </div>
-
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
-                {loadingFileDetail ? (
-                  <div className="space-y-2.5">
-                    <div className="h-10 rounded-xl shimmer-skeleton" />
-                    <div className="h-28 rounded-xl shimmer-skeleton" />
-                    <div className="h-28 rounded-xl shimmer-skeleton" />
-                  </div>
-                ) : !fileDetail ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center text-[13px] text-[var(--text-muted)] py-12">
-                    <FileCode2 className="w-7 h-7 opacity-40 mb-2" />
-                    点击左侧模块、核心文件或搜索结果查看符号与依赖关系
-                  </div>
-                ) : (
-                  <>
-                    {/* Quick Meta Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-mono-num">
-                      <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-sub)] font-code">
-                        {fileDetail.language}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-sub)]">
-                        {fileDetail.lines} 行
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-sub)]">
-                        {fileDetail.symbols.length} 符号
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-indigo-500/12 text-indigo-400">
-                        影响面 {fileDetail.imported_by.length} 文件
-                      </span>
-                    </div>
-
-                    {/* AST Symbols */}
-                    <div className="space-y-1.5">
-                      <div className="text-[12px] font-semibold text-[var(--text-sub)]">
-                        AST 符号结构 ({fileDetail.symbols.length})
-                      </div>
-                      {fileDetail.symbols.length === 0 ? (
-                        <div className="text-[12px] text-[var(--text-muted)]">无顶层导出符号</div>
-                      ) : (
-                        <div className="space-y-1">
-                          {fileDetail.symbols.map((sym, idx) => (
-                            <div
-                              key={`${sym.name}-${sym.line}-${idx}`}
-                              className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-base)]/40 space-y-0.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="min-w-0 flex items-center gap-1.5">
-                                  <span className={`font-code text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${symbolBadgeCls(sym.kind)}`}>
-                                    {sym.kind}
-                                  </span>
-                                  <span className="font-code text-[12px] font-semibold text-[var(--text-main)] truncate">
-                                    {sym.name}
-                                  </span>
-                                </div>
-                                <span className="font-mono-num text-[11px] text-[var(--text-muted)] shrink-0">
-                                  L{sym.line}
-                                  {sym.end_line > sym.line ? `–${sym.end_line}` : ''}
-                                </span>
-                              </div>
-                              {sym.signature && sym.signature !== sym.name && (
-                                <div className="font-code text-[11px] text-[var(--text-muted)] truncate" title={sym.signature}>
-                                  {sym.signature}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Imported By (Blast Radius) */}
-                    <div className="space-y-1.5">
-                      <div className="text-[12px] font-semibold text-[var(--text-sub)]">
-                        被以下文件引用 · 影响面 ({fileDetail.imported_by.length})
-                      </div>
-                      {fileDetail.imported_by.length === 0 ? (
-                        <div className="text-[12px] text-[var(--text-muted)]">暂无其他文件直接引用</div>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {fileDetail.imported_by.map((fp) => (
-                            <button
-                              key={fp}
-                              type="button"
-                              onClick={() => inspectFileInGraph(fp)}
-                              className="font-code text-[11.5px] px-2 py-1 rounded-lg border border-indigo-500/25 bg-indigo-500/8 text-indigo-400 hover:bg-indigo-500/15 transition cursor-pointer"
-                            >
-                              ← {fp}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Imports */}
-                    <div className="space-y-1.5">
-                      <div className="text-[12px] font-semibold text-[var(--text-sub)]">
-                        当前文件依赖 ({fileDetail.imports.length})
-                      </div>
-                      {fileDetail.imports.length === 0 ? (
-                        <div className="text-[12px] text-[var(--text-muted)]">无仓库内文件依赖</div>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {fileDetail.imports.map((fp) => (
-                            <button
-                              key={fp}
-                              type="button"
-                              onClick={() => inspectFileInGraph(fp)}
-                              className="font-code text-[11.5px] px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 text-[var(--text-sub)] hover:text-[var(--text-main)] hover:border-[var(--border-bright)] transition cursor-pointer"
-                            >
-                              → {fp}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            </GlassCard>
-          </div>
-        </div>
+        <CodeGraphTab
+          workspaceId={workspace.id}
+          cgOverview={cgOverview}
+          cgLoading={cgLoading}
+          cgIndexing={cgIndexing}
+          onReindex={reindexCodeGraph}
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
+          searchLang={searchLang}
+          setSearchLang={setSearchLang}
+          activeModule={activeModule}
+          setActiveModule={setActiveModule}
+          searchResult={searchResult}
+          searching={searching}
+          searchError={searchError}
+          languageEntries={languageEntries}
+          selectedFilePath={selectedFilePath}
+          fileDetail={fileDetail}
+          loadingFileDetail={loadingFileDetail}
+          onSelectFile={inspectFileInGraph}
+          onOpenFileHistory={openSingleFileHistory}
+        />
       )}
 
       {/* ================================================================= */}
@@ -1164,7 +729,7 @@ export function CodePage({
               <div className="flex items-center justify-between">
                 <span className="text-[14.5px] font-semibold">近 12 周提交节奏</span>
                 <span className="text-[12.5px] font-mono-num text-[var(--accent-primary)]">
-                  累计 {dash?.total_commits ?? 0} 次提交
+                  {dash?.total_known && <>当前分支 {dash.total_commits} 次提交 · </>}统计样本 {dash?.commits_sampled ?? 0} 条
                 </span>
               </div>
               <div className="grid grid-cols-12 gap-2 h-32 items-end pt-3">
@@ -1177,7 +742,7 @@ export function CodePage({
                       </span>
                       <div
                         title={`${w.label}: ${w.count} 次提交`}
-                        className="w-full rounded-t-md transition-all group-hover:brightness-115"
+                        className="w-full rounded-t-md transition-[height,opacity,filter] duration-200 group-hover:brightness-115"
                         style={{
                           height: `${w.count === 0 ? 6 : pct}%`,
                           background:

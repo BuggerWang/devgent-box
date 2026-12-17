@@ -8,6 +8,7 @@ import {
   Copy,
   Cpu,
   Database,
+  Eye,
   FolderGit2,
   GitBranch,
   Layers,
@@ -32,8 +33,10 @@ import {
   api,
   type AISettings,
   type BranchListResult,
+  type CodeConstraintItem,
   type CodeGraphOverview,
   type DatabaseConfig,
+  type PlaygroundResult,
   type ProjectHandoff,
   type ProjectPlan,
   type ProjectProfile,
@@ -52,9 +55,11 @@ import {
   CenterModal,
   ConfirmAction,
   GlassCard,
+  PayloadPreviewBlock,
   PrimaryButton,
   SecondaryButton,
   SegmentedTabs,
+  SlideDrawer,
   useToast,
 } from '../components/Primitives';
 import { GitBranchSwitcher } from '../components/GitBranchSwitcher';
@@ -88,6 +93,7 @@ export function ProjectsPage({
   onOpenCreateWorkspace,
   onWorkspacesChanged,
   onNavigate,
+  onOpenSettings,
 }: {
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
@@ -96,6 +102,7 @@ export function ProjectsPage({
   onOpenCreateWorkspace: () => void;
   onWorkspacesChanged: () => void;
   onNavigate: (tab: string) => void;
+  onOpenSettings?: (tab?: 'appearance' | 'ai' | 'storage' | 'about') => void;
 }) {
   const toast = useToast();
   const [subTab, setSubTab] = useState<ProjectSubTab>(initialSubTab);
@@ -115,6 +122,25 @@ export function ProjectsPage({
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
   const [aiSaving, setAiSaving] = useState(false);
 
+  // Agent Context Preview Drawer (Live project_context WYSIWYG)
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const [ctxLoading, setCtxLoading] = useState(false);
+  const [ctxRes, setCtxRes] = useState<PlaygroundResult | null>(null);
+
+  const openContextPreview = async () => {
+    if (!activeWorkspace) return;
+    setCtxOpen(true);
+    setCtxLoading(true);
+    try {
+      const res = await api.invokePlayground('project_context', { cwd: activeWorkspace.path }, activeWorkspace.id);
+      setCtxRes(res);
+    } catch (e: any) {
+      toast(e?.message || '拉取上下文预览失败', 'err');
+    } finally {
+      setCtxLoading(false);
+    }
+  };
+
   // Bindings (multi-asset support: batch add + single edit)
   const [bindings, setBindings] = useState<WorkspaceBinding[]>([]);
   const [allDBs, setAllDBs] = useState<DatabaseConfig[]>([]);
@@ -132,8 +158,10 @@ export function ProjectsPage({
   const [bindNote, setBindNote] = useState('');
   const [savingBinding, setSavingBinding] = useState(false);
 
-  // Runbooks
+  // Runbooks & Redline Constraints (Unified Knowledge Hub)
   const [runbooks, setRunbooks] = useState<ProjectRunbook[]>([]);
+  const [constraints, setConstraints] = useState<CodeConstraintItem[]>([]);
+  const [knowledgeMode, setKnowledgeMode] = useState<'runbooks' | 'constraints'>('runbooks');
   const [showRBModal, setShowRBModal] = useState(false);
   const [rbForm, setRbForm] = useState<{
     id: string;
@@ -179,7 +207,7 @@ export function ProjectsPage({
   const loadWorkspaceAll = async (wsId: string) => {
     setLoadingProfile(true);
     try {
-      const [prof, binds, dbs, srvs, srchs, rbs, svcs, branches, hnds, plns, cgOv] = await Promise.all([
+      const [prof, binds, dbs, srvs, srchs, rbs, svcs, branches, hnds, plns, cgOv, cgCons] = await Promise.all([
         api.projectProfile(wsId),
         api.listBindings(wsId),
         api.listAllDatabases(),
@@ -191,6 +219,7 @@ export function ProjectsPage({
         api.listHandoffs(wsId, '', true).catch(() => []),
         api.listPlans(wsId).catch(() => []),
         api.codeGraphOverview(wsId, false).catch(() => null),
+        api.codeGraphListConstraints(wsId).catch(() => []),
       ]);
       setProfile(prof);
       setBindings(binds);
@@ -203,6 +232,7 @@ export function ProjectsPage({
       setHandoffs(hnds);
       setPlans(plns);
       setCgOverview(cgOv);
+      setConstraints(cgCons);
       if (svcs.length > 0 && (!activeSvcId || !svcs.some((x) => x.id === activeSvcId))) {
         setActiveSvcId(svcs[0].id);
       }
@@ -590,45 +620,81 @@ export function ProjectsPage({
     }
   };
 
+  const activeGroup: 'overview' | 'code' | 'collab' | 'knowledge' | 'envcfg' =
+    subTab === 'profile'
+      ? 'overview'
+      : subTab === 'code'
+        ? 'code'
+        : subTab === 'plans' || subTab === 'handoffs'
+          ? 'collab'
+          : subTab === 'runbooks'
+            ? 'knowledge'
+            : 'envcfg';
+
+  const staleConstraintsCount = constraints.filter((c) => c.stale).length;
+
+  const switchGroup = (g: 'overview' | 'code' | 'collab' | 'knowledge' | 'envcfg') => {
+    if (g === 'overview') setSubTab('profile');
+    else if (g === 'code') setSubTab('code');
+    else if (g === 'collab') setSubTab(subTab === 'handoffs' ? 'handoffs' : 'plans');
+    else if (g === 'knowledge') setSubTab('runbooks');
+    else setSubTab(subTab === 'services' || subTab === 'env' ? subTab : 'bindings');
+  };
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
-      {/* Compact Top Project Switcher Strip */}
-      <GlassCard className="shrink-0 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          {workspaces.map((w) => {
-            const active = activeWorkspace?.id === w.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => onSelectWorkspace(w.id)}
-                className={`px-3 py-1.5 rounded-xl border text-[13px] flex items-center gap-2 transition cursor-pointer ${
-                  active
-                    ? 'border-indigo-500/45 bg-indigo-500/12 text-[var(--text-main)] font-medium'
-                    : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)]'
-                }`}
-              >
-                <FolderGit2 className="w-3.5 h-3.5 text-indigo-400" />
-                <span>{w.name}</span>
-                {w.vcs_kind && w.vcs_kind !== 'none' && (
-                  <span className="text-[10.5px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-                    {w.vcs_kind}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={onOpenCreateWorkspace}
-            className="px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] hover:border-indigo-400 text-[13px] text-[var(--text-sub)] hover:text-indigo-400 flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> 新增项目
-          </button>
+    <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+      {/* Unified Single-Row Project Header: Workspace Switcher + 5 Calm Views + Git Branch */}
+      <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap pb-2.5 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2">
+            {activeWorkspace ? (
+              <AetherSelect
+                size="sm"
+                ariaLabel="切换项目工作区"
+                value={activeWorkspace.id}
+                onChange={onSelectWorkspace}
+                menuMinWidth={248}
+                leadingIcon={<FolderGit2 className="w-3.5 h-3.5 text-indigo-400" />}
+                options={workspaces.map((w) => ({
+                  value: w.id,
+                  label: w.name,
+                  description: w.path,
+                }))}
+                footerAction={{
+                  label: '+ 新增项目工作区',
+                  onClick: onOpenCreateWorkspace,
+                }}
+              />
+            ) : (
+              <SecondaryButton onClick={onOpenCreateWorkspace} className="py-1.5 text-[13px]">
+                <Plus className="w-3.5 h-3.5" /> 新增项目
+              </SecondaryButton>
+            )}
+          </div>
+
+          {activeWorkspace && (
+            <SegmentedTabs
+              value={activeGroup}
+              onChange={switchGroup}
+              items={[
+                { id: 'overview', label: '概览' },
+                { id: 'code', label: '代码' },
+                {
+                  id: 'collab',
+                  label: `规划与交接${activePlanCount + openHandoffCount > 0 ? ` (${activePlanCount + openHandoffCount})` : ''}`,
+                },
+                {
+                  id: 'knowledge',
+                  label: `知识库${runbooks.length + constraints.length > 0 ? ` (${runbooks.length + constraints.length})` : ''}`,
+                },
+                { id: 'envcfg', label: '环境配置' },
+              ]}
+            />
+          )}
         </div>
 
         {activeWorkspace && (
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <GitBranchSwitcher
               workspaceId={activeWorkspace.id}
               data={branchData}
@@ -638,9 +704,18 @@ export function ProjectsPage({
                 setBranchData(br);
               }}
             />
-            <span className="text-[12px] font-code text-[var(--text-muted)] truncate max-w-[260px]" title={activeWorkspace.path}>
-              {activeWorkspace.path}
-            </span>
+            <AppTooltip content={`点击复制路径：${activeWorkspace.path}`} side="bottom">
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(activeWorkspace.path).catch(() => {});
+                  toast('已复制项目路径');
+                }}
+                className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[12px] font-code text-[var(--text-muted)] hover:text-[var(--text-sub)] max-w-[240px] transition-colors cursor-pointer"
+              >
+                <span className="truncate">{activeWorkspace.path}</span>
+              </button>
+            </AppTooltip>
             {workspaces.length > 1 && (
               <ConfirmAction
                 onConfirm={async () => {
@@ -652,7 +727,7 @@ export function ProjectsPage({
             )}
           </div>
         )}
-      </GlassCard>
+      </div>
 
       {!activeWorkspace ? (
         <GlassCard className="p-12 text-center space-y-4">
@@ -663,60 +738,136 @@ export function ProjectsPage({
         </GlassCard>
       ) : (
         <>
-          {/* Segmented Project Control Tabs */}
-          <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap">
-            <SegmentedTabs
-              value={subTab}
-              onChange={setSubTab}
-              items={[
-                { id: 'profile', label: '画像' },
-                { id: 'plans', label: `规划 (${activePlanCount})` },
-                { id: 'bindings', label: `资产 (${bindings.length})` },
-                { id: 'services', label: `服务 (${services.length})` },
-                { id: 'runbooks', label: `Runbook (${runbooks.length})` },
-                { id: 'handoffs', label: `便签 (${openHandoffCount})` },
-                { id: 'env', label: '密钥' },
-                { id: 'code', label: '代码' },
-              ]}
-            />
-          </div>
+          {/* Contextual Secondary Switch (only shown for grouped views) */}
+          {activeGroup === 'collab' && (
+            <div className="shrink-0 flex items-center gap-2">
+              <SegmentedTabs
+                value={subTab === 'handoffs' ? 'handoffs' : 'plans'}
+                onChange={(v) => setSubTab(v as ProjectSubTab)}
+                items={[
+                  { id: 'plans', label: `开发规划 (${activePlanCount})` },
+                  { id: 'handoffs', label: `跨 Agent 便签 (${openHandoffCount})` },
+                ]}
+              />
+            </div>
+          )}
+
+          {activeGroup === 'envcfg' && (
+            <div className="shrink-0 flex items-center gap-2">
+              <SegmentedTabs
+                value={subTab === 'services' || subTab === 'env' ? subTab : 'bindings'}
+                onChange={(v) => setSubTab(v as ProjectSubTab)}
+                items={[
+                  { id: 'bindings', label: `关联资产 (${bindings.length})` },
+                  { id: 'services', label: `本地服务 (${services.length})` },
+                  { id: 'env', label: '密钥与环境变量' },
+                ]}
+              />
+            </div>
+          )}
 
           {/* 1. Project Auto-Profile Tab */}
           {subTab === 'profile' && (
             <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
-              <GlassCard className="p-5 flex items-center justify-between gap-4 flex-wrap">
-                <div className="space-y-1 min-w-0">
+              <GlassCard spotlight className="telemetry-deck px-5 py-4 overflow-hidden flex items-center justify-between gap-4 flex-wrap">
+                {/* Architectural CodeGraph Geometry Accent */}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 240 88"
+                  className="pointer-events-none absolute right-0 top-0 h-full w-[240px] opacity-[0.16] hidden md:block"
+                >
+                  <g stroke="var(--accent-primary)" strokeWidth="1" fill="none">
+                    <path d="M24 72 L78 26 L146 44 L214 14" />
+                    <path d="M78 26 L122 76 L186 58 L214 14" strokeDasharray="3 4" />
+                    <path d="M146 44 L186 58" />
+                  </g>
+                  <g fill="var(--accent-primary)">
+                    <circle cx="24" cy="72" r="2.5" />
+                    <circle cx="78" cy="26" r="3.5" />
+                    <circle cx="146" cy="44" r="3" />
+                    <circle cx="214" cy="14" r="3.5" />
+                    <circle cx="122" cy="76" r="2.2" />
+                    <circle cx="186" cy="58" r="2.8" />
+                  </g>
+                </svg>
+
+                <div className="relative z-10 space-y-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Sparkles className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                    <span className="text-[15px] font-semibold">{activeWorkspace.name}</span>
+                    <span className="text-[16.5px] font-semibold tracking-tight text-[var(--text-main)]">{activeWorkspace.name}</span>
+                    {profile?.languages?.[0] && (
+                      <span className="text-[11.5px] font-code px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                        {profile.languages.slice(0, 3).join(' · ')}
+                      </span>
+                    )}
                   </div>
-                  <div className="text-[13px] text-[var(--text-sub)]">{profile?.summary || '扫描中...'}</div>
+                  <div className="text-[13px] text-[var(--text-sub)] truncate">{profile?.summary || '正在扫描项目结构...'}</div>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <SecondaryButton onClick={() => loadWorkspaceAll(activeWorkspace.id)}>
-                    <RefreshCw className={`w-3.5 h-3.5 ${loadingProfile ? 'animate-spin' : ''}`} /> 重扫
-                  </SecondaryButton>
-                  <SecondaryButton onClick={copyAgentAnalyzePrompt}>
-                    <Copy className="w-3.5 h-3.5" /> Agent 分析
-                  </SecondaryButton>
-                  <SecondaryButton
-                    onClick={() => {
-                      setAiForm({
-                        base_url: aiSettings?.base_url || '',
-                        model: aiSettings?.model || '',
-                        api_key: '',
-                      });
-                      setAiModalOpen(true);
-                    }}
+                <div className="relative z-10 flex items-center gap-2 shrink-0">
+                  <div className="inline-flex items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/80 backdrop-blur-xs p-0.5">
+                    <AppTooltip content="重新扫描项目结构与脚本" side="bottom">
+                      <button
+                        type="button"
+                        onClick={() => loadWorkspaceAll(activeWorkspace.id)}
+                        className="px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${loadingProfile ? 'animate-spin' : ''}`} />
+                        <span className="hidden sm:inline">重扫</span>
+                      </button>
+                    </AppTooltip>
+                    <AppTooltip content="查看 Agent 调 project_context 实际拿到的上下文与 Token" side="bottom">
+                      <button
+                        type="button"
+                        onClick={openContextPreview}
+                        className="px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">上下文预览</span>
+                      </button>
+                    </AppTooltip>
+                    <AppTooltip content="复制项目分析提示词给外部 Agent" side="bottom">
+                      <button
+                        type="button"
+                        onClick={copyAgentAnalyzePrompt}
+                        className="px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">复制提示词</span>
+                      </button>
+                    </AppTooltip>
+                    <AppTooltip content="配置用于项目识别的模型接口" side="bottom">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onOpenSettings) {
+                            onOpenSettings('ai');
+                            return;
+                          }
+                          setAiForm({
+                            base_url: aiSettings?.base_url || '',
+                            model: aiSettings?.model || '',
+                            api_key: '',
+                          });
+                          setAiModalOpen(true);
+                        }}
+                        aria-label="模型配置"
+                        className="relative px-2 py-1.5 rounded-lg text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center transition-colors cursor-pointer"
+                      >
+                        <Settings2 className="w-3.5 h-3.5" />
+                        {aiSettings?.base_url && (
+                          <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        )}
+                      </button>
+                    </AppTooltip>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRunAIAnalyze}
+                    disabled={aiAnalyzing}
+                    className="cta-ai btn-press inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-[13px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   >
-                    <Settings2 className="w-3.5 h-3.5" />
-                    AI 配置
-                    {aiSettings?.base_url && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
-                  </SecondaryButton>
-                  <PrimaryButton onClick={handleRunAIAnalyze} disabled={aiAnalyzing}>
                     <Sparkles className={`w-3.5 h-3.5 ${aiAnalyzing ? 'animate-spin' : ''}`} />
                     {aiAnalyzing ? '识别中...' : 'AI 识别'}
-                  </PrimaryButton>
+                  </button>
                 </div>
               </GlassCard>
 
@@ -729,18 +880,18 @@ export function ProjectsPage({
                     setCodeInitialHistoryMode((branchData?.dirty_files ?? 0) > 0 ? 'working' : 'commits');
                     setSubTab('code');
                   }}
-                  className="text-left p-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition cursor-pointer space-y-1"
+                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
                 >
-                  <div className="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
-                    <span>Git 工作区</span>
+                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                    <span>Git 分支</span>
                     <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                   </div>
-                  <div className="font-code text-[13.5px] font-semibold text-[var(--text-main)] truncate">
+                  <div className="font-code text-[15px] font-semibold text-[var(--text-main)] truncate">
                     {branchData?.current || '—'}
                   </div>
-                  <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
+                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
                     {(branchData?.dirty_files ?? 0) > 0 ? (
-                      <span className="text-amber-500">{branchData?.dirty_files} 个未提交改动 →</span>
+                      <span className="text-amber-500">{branchData?.dirty_files} 处未提交 →</span>
                     ) : (
                       '工作区干净'
                     )}
@@ -753,111 +904,75 @@ export function ProjectsPage({
                     setCodeInitialTab('graph');
                     setSubTab('code');
                   }}
-                  className="text-left p-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition cursor-pointer space-y-1"
+                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
                 >
-                  <div className="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
+                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                     <span>代码图谱</span>
                     <Network className="w-3.5 h-3.5 text-indigo-400" />
                   </div>
-                  <div className="font-mono-num text-[15px] font-semibold text-[var(--text-main)]">
-                    {cgOverview?.indexed_files ?? 0} <span className="text-[11.5px] font-normal text-[var(--text-muted)]">文件</span>
+                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                    {(cgOverview?.indexed_files ?? 0).toLocaleString()} <span className="text-[12px] font-normal text-[var(--text-muted)]">文件</span>
                   </div>
-                  <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
-                    {cgOverview?.indexed_files ? `${cgOverview.total_symbols} 符号 · ${cgOverview.modules.length} 模块` : '点击建立多语言索引 →'}
+                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                    {cgOverview?.indexed_files
+                      ? `${cgOverview.total_symbols.toLocaleString()} 符号 · ${cgOverview.modules.length} 模块`
+                      : '点击建立索引 →'}
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setSubTab('plans')}
-                  className="text-left p-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition cursor-pointer space-y-1"
+                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
                 >
-                  <div className="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
+                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                     <span>开发规划</span>
                     <ListChecks className="w-3.5 h-3.5 text-emerald-500" />
                   </div>
-                  <div className="font-mono-num text-[15px] font-semibold text-[var(--text-main)]">
-                    {activePlanCount} <span className="text-[11.5px] font-normal text-[var(--text-muted)]">待推进</span>
+                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                    {activePlanCount} <span className="text-[12px] font-normal text-[var(--text-muted)]">进行中</span>
                   </div>
-                  <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
-                    共 {plans.length} 份实施文档
+                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                    {plans.length} 份文档
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setSubTab('bindings')}
-                  className="text-left p-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition cursor-pointer space-y-1"
+                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
                 >
-                  <div className="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
+                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                     <span>关联资产</span>
                     <Link2 className="w-3.5 h-3.5 text-sky-400" />
                   </div>
-                  <div className="font-mono-num text-[15px] font-semibold text-[var(--text-main)]">
-                    {bindings.length} <span className="text-[11.5px] font-normal text-[var(--text-muted)]">项</span>
+                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                    {bindings.length} <span className="text-[12px] font-normal text-[var(--text-muted)]">个</span>
                   </div>
-                  <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
-                    DB {dbBindings.length} · 检索 {searchBindings.length} · SSH {sshBindings.length}
+                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                    库 {dbBindings.length} · 检索 {searchBindings.length} · 主机 {sshBindings.length}
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setSubTab(runningServiceCount > 0 ? 'services' : 'handoffs')}
-                  className="text-left p-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition cursor-pointer space-y-1"
+                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
                 >
-                  <div className="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
-                    <span>运行与交接</span>
+                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                    <span>服务与交接</span>
                     <Terminal className="w-3.5 h-3.5 text-amber-500" />
                   </div>
-                  <div className="font-mono-num text-[15px] font-semibold text-[var(--text-main)]">
-                    {runningServiceCount} <span className="text-[11.5px] font-normal text-[var(--text-muted)]">运行中</span>
+                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                    {runningServiceCount} <span className="text-[12px] font-normal text-[var(--text-muted)]">运行中</span>
                   </div>
-                  <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
-                    {openHandoffCount} 条未归档便签
+                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                    {openHandoffCount} 条待交接
                   </div>
                 </button>
               </div>
 
-              {/* CodeGraph Live Architecture Snapshot (when indexed) */}
-              {cgOverview && cgOverview.modules.length > 0 && (
-                <GlassCard className="p-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-[13.5px] font-semibold">
-                      <Layers className="w-4 h-4 text-[var(--accent-primary)]" />
-                      代码架构模块快照
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCodeInitialTab('graph');
-                        setSubTab('code');
-                      }}
-                      className="text-[12px] text-[var(--accent-primary)] hover:underline cursor-pointer"
-                    >
-                      打开完整图谱与检索 →
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {cgOverview.modules.slice(0, 10).map((m) => (
-                      <button
-                        key={m.name}
-                        type="button"
-                        onClick={() => {
-                          setCodeInitialTab('graph');
-                          setSubTab('code');
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]/40 hover:border-[var(--border-bright)] text-left transition cursor-pointer flex items-center gap-2"
-                      >
-                        <span className="font-code text-[12px] font-medium text-[var(--text-main)]">{m.name}</span>
-                        <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                          {m.files}f · {m.symbols}s
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </GlassCard>
-              )}
+              {/* Redundant module snapshot removed: CodeGraph tab now serves as the dedicated architecture stage */}
 
               {(profile?.ai_summary || profile?.ai_architecture) && (
                 <GlassCard className="p-5 space-y-3 border-[var(--accent-primary)]/25">
@@ -894,43 +1009,47 @@ export function ProjectsPage({
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 <GlassCard className="lg:col-span-5 p-5 space-y-4">
-                  <div className="text-[13.5px] font-semibold flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-sky-400" /> 技术栈与关键配置
+                  <div className="text-[14px] font-semibold flex items-center gap-2">
+                    <Cpu className="w-4 h-4 text-sky-400" /> 技术栈与清单
                   </div>
-                  <div className="space-y-3 text-[13px]">
-                    <div>
-                      <div className="text-[11.5px] text-[var(--text-muted)] mb-1.5">语言 / 框架 / 包管理</div>
+                  <div className="divide-y divide-[var(--border-subtle)] text-[13px]">
+                    <div className="pb-3.5">
+                      <div className="text-[12px] text-[var(--text-muted)] mb-2">语言与框架</div>
                       <div className="flex flex-wrap gap-1.5">
                         {(profile?.languages ?? []).map((l) => (
-                          <span key={l} className="px-2.5 py-0.5 rounded-lg bg-indigo-500/12 text-indigo-400 font-mono-num text-[12px]">{l}</span>
+                          <span key={l} className="px-2.5 py-0.5 rounded-md bg-indigo-500/10 text-indigo-400 font-code text-[12px]">{l}</span>
                         ))}
                         {(profile?.frameworks ?? []).map((f) => (
-                          <span key={f} className="px-2.5 py-0.5 rounded-lg bg-sky-500/12 text-sky-400 font-mono-num text-[12px]">{f}</span>
+                          <span key={f} className="px-2.5 py-0.5 rounded-md bg-sky-500/10 text-sky-400 font-code text-[12px]">{f}</span>
                         ))}
                         {(profile?.package_managers ?? []).map((pm) => (
-                          <span key={pm} className="px-2.5 py-0.5 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-sub)] font-mono-num text-[12px]">{pm}</span>
+                          <span key={pm} className="px-2.5 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-sub)] font-code text-[12px]">{pm}</span>
                         ))}
-                        {!(profile?.languages?.length) && <span className="text-[var(--text-muted)]">未识别到标准构建清单</span>}
+                        {!(profile?.languages?.length) && <span className="text-[var(--text-muted)]">未识别到构建清单</span>}
                       </div>
                     </div>
 
-                    <div>
-                      <div className="text-[11.5px] text-[var(--text-muted)] mb-1.5">已识别关键清单文件</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {(profile?.key_files ?? []).map((kf) => (
-                          <span key={kf} className="px-2 py-0.5 rounded border border-[var(--border-subtle)] font-mono-num text-[12px] text-[var(--text-sub)]">
-                            {kf}
-                          </span>
-                        ))}
+                    <div className="py-3.5">
+                      <div className="text-[12px] text-[var(--text-muted)] mb-2">清单文件</div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1.5 font-code text-[12.5px] text-[var(--text-sub)]">
+                        {(profile?.key_files ?? []).length > 0 ? (
+                          profile!.key_files.map((kf) => (
+                            <span key={kf} className="text-[var(--text-sub)]">
+                              {kf}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[var(--text-muted)] font-sans">—</span>
+                        )}
                       </div>
                     </div>
 
                     {(profile?.compose_services?.length ?? 0) > 0 && (
-                      <div>
-                        <div className="text-[11.5px] text-[var(--text-muted)] mb-1.5">Docker Compose 服务拓扑</div>
-                        <div className="space-y-1.5">
+                      <div className="py-3.5">
+                        <div className="text-[12px] text-[var(--text-muted)] mb-2">Compose 服务</div>
+                        <div className="divide-y divide-[var(--border-subtle)]/70">
                           {profile!.compose_services.map((cs) => (
-                            <div key={cs.name} className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] flex items-center justify-between text-[12.5px] font-mono-num">
+                            <div key={cs.name} className="py-1.5 flex items-center justify-between text-[12.5px] font-code">
                               <span className="font-medium text-[var(--text-main)]">{cs.name}</span>
                               <span className="text-[var(--text-muted)]">{cs.image || (cs.ports ?? []).join(', ') || '—'}</span>
                             </div>
@@ -940,13 +1059,13 @@ export function ProjectsPage({
                     )}
 
                     {(profile?.env_example_keys?.length ?? 0) > 0 && (
-                      <div>
-                        <div className="text-[11.5px] text-[var(--text-muted)] mb-1.5">
-                          .env.example 变量键 ({profile!.env_example_keys.length})
+                      <div className="pt-3.5">
+                        <div className="text-[12px] text-[var(--text-muted)] mb-2">
+                          环境变量模板 ({profile!.env_example_keys.length})
                         </div>
                         <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
                           {profile!.env_example_keys.map((k) => (
-                            <span key={k} className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 font-mono-num text-[11.5px]">
+                            <span key={k} className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-400 font-code text-[11.5px]">
                               {k}
                             </span>
                           ))}
@@ -956,38 +1075,43 @@ export function ProjectsPage({
                   </div>
                 </GlassCard>
 
-                <GlassCard className="lg:col-span-7 p-5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="text-[13.5px] font-semibold flex items-center gap-2">
+                <GlassCard className="lg:col-span-7 p-5 flex flex-col">
+                  <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+                    <div className="text-[14px] font-semibold flex items-center gap-2">
                       <Zap className="w-4 h-4 text-emerald-400" /> 启动入口
                     </div>
+                    {(profile?.scripts?.length ?? 0) > 0 && (
+                      <span className="text-[12px] font-mono-num text-[var(--text-muted)]">
+                        {profile!.scripts.length} 个入口
+                      </span>
+                    )}
                   </div>
                   {(profile?.scripts?.length ?? 0) === 0 ? (
                     <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">
                       未识别到启动脚本
                     </div>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="divide-y divide-[var(--border-subtle)]">
                       {profile!.scripts.map((sc, i) => (
                         <div
                           key={`${sc.name}-${i}`}
-                          className="p-3 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] flex items-center justify-between gap-3 transition"
+                          className="py-3 -mx-2 px-2 rounded-xl hover:bg-[var(--bg-hover)] flex items-center justify-between gap-4 transition-colors"
                         >
-                          <div className="min-w-0">
+                          <div className="min-w-0 space-y-0.5">
                             <div className="flex items-center gap-2">
-                              <span className="text-[13.5px] font-semibold">{sc.name}</span>
-                              <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                              <span className="text-[13.5px] font-semibold text-[var(--text-main)]">{sc.name}</span>
+                              <span className="text-[11.5px] font-code text-[var(--text-muted)]">
                                 {sc.source}
                               </span>
                               {sc.port ? (
-                                <span className="text-[11px] font-mono-num text-emerald-400">:{sc.port}</span>
+                                <span className="text-[11.5px] font-code text-emerald-400">:{sc.port}</span>
                               ) : null}
                             </div>
-                            <div className="text-[12.5px] font-mono-num text-[var(--text-sub)] mt-0.5 truncate">
+                            <div className="text-[12.5px] font-code text-[var(--text-sub)] truncate">
                               {sc.work_dir ? `(${sc.work_dir}) ` : ''}{sc.command}
                             </div>
                           </div>
-                          <SecondaryButton onClick={() => quickAdoptScript(sc)} className="shrink-0">
+                          <SecondaryButton onClick={() => quickAdoptScript(sc)} className="shrink-0 py-1.5 px-3 text-[12.5px]">
                             <Plus className="w-3.5 h-3.5" /> 加入服务
                           </SecondaryButton>
                         </div>
@@ -1394,22 +1518,93 @@ export function ProjectsPage({
             </div>
           )}
 
-          {/* 4. Cross-Agent Shared Runbooks Tab */}
+          {/* 4. Unified Knowledge Hub (Runbooks + FRAS Redline Constraints) */}
           {subTab === 'runbooks' && (
             <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
-              <GlassCard className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-                <div className="text-[14px] font-semibold">共享 Runbook</div>
-                <PrimaryButton
-                  onClick={() => {
-                    setRbForm({ id: '', title: '', category: 'debug', content: '', pinned: true });
-                    setShowRBModal(true);
-                  }}
-                >
-                  <Plus className="w-4 h-4" /> 新增
-                </PrimaryButton>
-              </GlassCard>
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <SegmentedTabs
+                  value={knowledgeMode}
+                  onChange={setKnowledgeMode}
+                  items={[
+                    { id: 'runbooks', label: `Runbook 手册 (${runbooks.length})` },
+                    {
+                      id: 'constraints',
+                      label: `红线约束 (${constraints.length}${staleConstraintsCount > 0 ? ` · ${staleConstraintsCount} 漂移` : ''})`,
+                    },
+                  ]}
+                />
+                {knowledgeMode === 'runbooks' && (
+                  <PrimaryButton
+                    onClick={() => {
+                      setRbForm({ id: '', title: '', category: 'debug', content: '', pinned: true });
+                      setShowRBModal(true);
+                    }}
+                  >
+                    <Plus className="w-4 h-4" /> 新增 Runbook
+                  </PrimaryButton>
+                )}
+              </div>
 
-              {runbooks.length === 0 ? (
+              {knowledgeMode === 'constraints' ? (
+                constraints.length === 0 ? (
+                  <GlassCard className="p-12 text-center space-y-2">
+                    <div className="text-[14px] text-[var(--text-sub)]">暂无文件 / 模块 / 库表红线约束</div>
+                    <div className="text-[12.5px] text-[var(--text-muted)]">
+                      可在「代码 → 图谱与检索」右侧文件详情或通过 MCP `code_graph(action=&quot;save_constraint&quot;)` 记录关键不变量
+                    </div>
+                  </GlassCard>
+                ) : (
+                  <GlassCard className="divide-y divide-[var(--border-subtle)]/70 overflow-hidden">
+                    {constraints.map((c) => (
+                      <div
+                        key={c.id}
+                        className={`px-5 py-3.5 flex items-start justify-between gap-4 ${
+                          c.stale ? 'bg-amber-500/8' : ''
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-code text-[13px] font-semibold text-[var(--text-main)]">
+                              {c.target}
+                            </span>
+                            <span className="text-[12px] font-mono-num text-[var(--text-muted)]">
+                              {c.target_type}
+                            </span>
+                            {c.stale ? (
+                              <span className="text-[12px] text-amber-400">· 已漂移（{c.stale_reason || '文件已更新'}）</span>
+                            ) : (
+                              <span className="text-[12px] text-emerald-500">· 已对齐</span>
+                            )}
+                          </div>
+                          {c.summary && <div className="text-[13px] text-[var(--text-main)]">{c.summary}</div>}
+                          <div className="text-[13px] text-[var(--text-sub)] leading-relaxed">{c.constraints}</div>
+                        </div>
+                        <div className="shrink-0 flex items-center gap-2">
+                          {c.target_type === 'file' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCodeInitialTab('graph');
+                                setSubTab('code');
+                              }}
+                              className="text-[12px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                            >
+                              去图谱查看
+                            </button>
+                          )}
+                          <ConfirmAction
+                            onConfirm={async () => {
+                              await api.codeGraphDeleteConstraint(activeWorkspace.id, c.id);
+                              toast('已删除红线约束');
+                              await loadWorkspaceAll(activeWorkspace.id);
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </GlassCard>
+                )
+              ) : runbooks.length === 0 ? (
                 <GlassCard className="p-12 text-center space-y-2">
                   <BookOpen className="w-7 h-7 mx-auto text-[var(--text-muted)] opacity-50" />
                   <div className="text-[14px] text-[var(--text-muted)]">暂无 Runbook</div>
@@ -1649,6 +1844,7 @@ export function ProjectsPage({
                 onWorkspaceUpdated={onWorkspacesChanged}
                 initialTab={codeInitialTab}
                 initialHistoryMode={codeInitialHistoryMode}
+                hideBranchSwitcher
               />
             </div>
           )}
@@ -2119,6 +2315,84 @@ export function ProjectsPage({
           </div>
         </div>
       </CenterModal>
+      {/* SlideDrawer: Live Agent project_context WYSIWYG Preview */}
+      <SlideDrawer
+        open={ctxOpen}
+        title={activeWorkspace ? `Agent 上下文预览 · ${activeWorkspace.name}` : 'Agent 上下文预览'}
+        onClose={() => setCtxOpen(false)}
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <SecondaryButton onClick={openContextPreview} disabled={ctxLoading}>
+              <RefreshCw className={`w-3.5 h-3.5 ${ctxLoading ? 'animate-spin' : ''}`} /> 刷新预览
+            </SecondaryButton>
+            <div className="flex items-center gap-2">
+              {ctxRes?.data && (
+                <SecondaryButton
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(JSON.stringify(ctxRes.data, null, 2)).catch(() => {});
+                    toast('已复制 project_context JSON');
+                  }}
+                >
+                  <Copy className="w-3.5 h-3.5" /> 复制 JSON
+                </SecondaryButton>
+              )}
+              <PrimaryButton onClick={() => setCtxOpen(false)}>关闭</PrimaryButton>
+            </div>
+          </div>
+        }
+      >
+        {ctxLoading ? (
+          <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">正在模拟 Agent 调用 project_context...</div>
+        ) : !ctxRes ? (
+          <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">暂无预览数据</div>
+        ) : !ctxRes.ok ? (
+          <div className="p-3.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[13px] text-rose-400 font-code">
+            {ctxRes.error || '调用失败'}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-2.5 font-mono-num">
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55">
+                <div className="text-[11px] text-[var(--text-muted)]">估算 Token</div>
+                <div className="mt-1 text-[16px] font-semibold text-[var(--accent-primary)]">
+                  ~{ctxRes.est_tokens.toLocaleString()} tok
+                </div>
+              </div>
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55">
+                <div className="text-[11px] text-[var(--text-muted)]">响应体积</div>
+                <div className="mt-1 text-[16px] font-semibold text-[var(--text-main)]">
+                  {(ctxRes.response_bytes / 1024).toFixed(1)} KB
+                </div>
+              </div>
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55">
+                <div className="text-[11px] text-[var(--text-muted)]">耗时</div>
+                <div className="mt-1 text-[16px] font-semibold text-sky-400">{ctxRes.latency_ms} ms</div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 text-[12px] font-mono-num">
+              <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-sub)]">
+                绑定资产 {bindings.length}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-sub)]">
+                进行中规划 {activePlanCount}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-sub)]">
+                待交接 {openHandoffCount}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-sub)]">
+                红线约束 {constraints.length}
+              </span>
+            </div>
+
+            <PayloadPreviewBlock
+              title="project_context 实时返回载荷"
+              content={JSON.stringify(ctxRes.data, null, 2)}
+              maxHeight="max-h-[58vh]"
+            />
+          </div>
+        )}
+      </SlideDrawer>
     </div>
   );
 }

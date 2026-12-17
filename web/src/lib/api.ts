@@ -93,6 +93,7 @@ export interface ProjectHandoff {
 }
 
 export interface CodeSymbol {
+  id?: string;
   name: string;
   kind: string;
   line: number;
@@ -129,7 +130,14 @@ export interface CodeModuleEdge {
   weight: number;
 }
 
-export interface CodeGraphOverview {
+interface IndexStatus {
+  checked_at?: string;
+  revision?: string;
+  skipped?: Record<string, number>;
+  truncated: boolean;
+}
+
+export interface CodeGraphOverview extends IndexStatus {
   workspace_id: string;
   indexed_files: number;
   total_symbols: number;
@@ -139,31 +147,67 @@ export interface CodeGraphOverview {
   indexed_at: string;
   duration_ms?: number;
   reparsed_files?: number;
+  file_limit: number;
+  limit_reached: boolean;
   top_hubs: CodeFileSummary[];
   modules: CodeModuleNode[];
   module_edges: CodeModuleEdge[];
 }
 
+export interface CodeEdgeLink {
+  path: string;
+  kinds: string[];
+  confidence: number;
+  tier: 'confirmed' | 'high' | 'inferred' | string;
+}
+
+export interface CodeConstraintItem {
+  id: string;
+  workspace_id: string;
+  target: string;
+  target_type: 'file' | 'module' | 'table' | string;
+  summary?: string;
+  constraints: string;
+  api_contract?: string;
+  base_rev?: string;
+  base_mtime_ns?: number;
+  updated_at: string;
+  author?: string;
+  stale: boolean;
+  stale_reason?: string;
+}
+
 export interface CodeSearchHit {
+  end_line?: number;
   path: string;
   module: string;
   language: string;
   match_type: 'symbol' | 'content' | 'path' | string;
   symbol?: string;
+  symbol_id?: string;
   kind?: string;
   line: number;
+  line_range?: string;
   snippet: string;
   score: number;
+  confidence?: number;
+  why_matched?: string[];
 }
 
-export interface CodeSearchResult {
+export interface CodeSearchResult extends IndexStatus {
   query: string;
   total_hits: number;
   indexed_at: string;
   hits: CodeSearchHit[];
+  suggested_keywords?: string[];
 }
 
 export interface CodeFileDetail {
+  incoming_evidence?: Record<string, string[]>;
+  outgoing_evidence?: Record<string, string[]>;
+  incoming_details?: CodeEdgeLink[];
+  outgoing_details?: CodeEdgeLink[];
+  constraints?: CodeConstraintItem[];
   path: string;
   module: string;
   language: string;
@@ -173,6 +217,123 @@ export interface CodeFileDetail {
   imports: string[];
   imported_by: string[];
   raw_imports?: string[];
+}
+
+export interface CodeTraceHop {
+  from: string;
+  to: string;
+  kinds: string[];
+  confidence: number;
+  tier: string;
+}
+
+export interface CodeTracePathItem {
+  length: number;
+  min_confidence: number;
+  nodes: string[];
+  hops: CodeTraceHop[];
+}
+
+export interface CodeTraceResult {
+  source: string;
+  target: string;
+  resolved_source?: string;
+  resolved_target?: string;
+  direction: 'forward' | 'reverse' | 'none' | string;
+  max_depth: number;
+  paths: CodeTracePathItem[];
+}
+
+export interface CodeImpactNode {
+  path: string;
+  module: string;
+  language: string;
+  hop: number;
+  confidence: number;
+  tier: string;
+  kinds?: string[];
+  via?: string;
+  rank: number;
+  is_test?: boolean;
+}
+
+export interface CodeCoChangeImpact {
+  path: string;
+  count: number;
+  confidence: number;
+  static_edge: boolean;
+}
+
+export interface CodeImpactResult {
+  target: string;
+  resolved_path: string;
+  module: string;
+  language: string;
+  rank: number;
+  max_depth: number;
+  risk_score: number;
+  risk_level: 'low' | 'medium' | 'high' | 'critical' | string;
+  risk_factors: string[];
+  direct_callers: number;
+  indirect_callers: number;
+  impacted_files: CodeImpactNode[];
+  dependencies: CodeEdgeLink[];
+  affected_modules: string[];
+  related_tests: string[];
+  cochanged_files?: CodeCoChangeImpact[];
+  recent_commits?: number;
+  recent_reverts?: number;
+  constraints?: CodeConstraintItem[];
+}
+
+export interface CodeTableRef {
+  path: string;
+  module: string;
+  language: string;
+  role: 'sql_query' | 'model' | 'migration' | 'test' | 'reference' | string;
+  line: number;
+  line_range: string;
+  symbol?: string;
+  snippet: string;
+  score: number;
+  reasons?: string[];
+}
+
+export interface CodeTableImpactResult {
+  table: string;
+  normalized: string;
+  total_matches: number;
+  references: CodeTableRef[];
+  related_tests?: string[];
+  constraints?: CodeConstraintItem[];
+}
+
+export interface CodeContextPackEntry {
+  path: string;
+  module: string;
+  language: string;
+  rank: number;
+  score: number;
+  why_included: string[];
+  line_ranges?: string[];
+  key_symbols?: CodeSymbol[];
+  snippets?: { line_range: string; symbol?: string; code: string }[];
+  constraints?: CodeConstraintItem[];
+}
+
+export interface CodeContextPackResult extends IndexStatus {
+  query: string;
+  mode: 'lightweight' | 'snippets' | string;
+  token_budget: number;
+  estimated_tokens: number;
+  truncated_by_budget?: boolean;
+  stale_constraints?: number;
+  entries: CodeContextPackEntry[];
+  paths?: CodeTracePathItem[];
+  related_tests?: string[];
+  cochanged_files?: CodeCoChangeImpact[];
+  matched_rules?: { scope_glob: string; content: string }[];
+  suggested_keywords?: string[];
 }
 
 export interface DiffLine {
@@ -531,6 +692,8 @@ export interface SCMDashboard {
   head: string;
   dirty_files: number;
   total_commits: number;
+  commits_sampled: number;
+  total_known: boolean;
   weekly: { label: string; count: number; has_revert: boolean }[];
   contributors: { author: string; count: number }[];
   commits: SCMCommit[];
@@ -568,7 +731,7 @@ export interface DatabaseConfig {
   id: string;
   workspace_id: string;
   alias: string;
-  kind: 'postgres' | 'mysql' | 'sqlite' | 'redis';
+  kind: 'postgres' | 'mysql' | 'clickhouse' | 'mssql' | 'oracle' | 'mongodb' | 'sqlite' | 'redis';
   host: string;
   port: number;
   db_name: string;
@@ -991,7 +1154,7 @@ export const api = {
   dbExplain: (id: string, sql: string, schema = '', database = '') =>
     req<{ plan: string }>(`/api/databases/${id}/explain`, { method: 'POST', body: JSON.stringify({ sql, database, schema }) }),
   redisScan: (id: string, pattern: string, cursor = 0, dbIndex?: number, count = 60) => {
-    const qs = new URLSearchParams({ pattern, cursor: String(cursor), count: String(count) });
+    const qs = new URLSearchParams({ pattern, cursor: String(cursor), count: String(count), preview: 'false' });
     if (dbIndex !== undefined) qs.set('db', String(dbIndex));
     return req<{
       cursor: number;
@@ -1214,6 +1377,55 @@ export const api = {
     ),
   codeGraphFile: (wsId: string, path: string) =>
     req<CodeFileDetail>(`/api/workspaces/${wsId}/codegraph/file?path=${encodeURIComponent(path)}`),
+  codeGraphTrace: (wsId: string, source: string, target: string, depth = 5) =>
+    req<CodeTraceResult>(
+      `/api/workspaces/${wsId}/codegraph/trace?source=${encodeURIComponent(source)}&target=${encodeURIComponent(target)}&depth=${depth}`
+    ),
+  codeGraphImpact: (wsId: string, target: string, depth = 3) =>
+    req<CodeImpactResult>(
+      `/api/workspaces/${wsId}/codegraph/impact?target=${encodeURIComponent(target)}&depth=${depth}`
+    ),
+  codeGraphTableImpact: (wsId: string, table: string, limit = 20) =>
+    req<CodeTableImpactResult>(
+      `/api/workspaces/${wsId}/codegraph/table-impact?table=${encodeURIComponent(table)}&limit=${limit}`
+    ),
+  codeGraphContextPack: (
+    wsId: string,
+    body: {
+      query: string;
+      focus_files?: string[];
+      token_budget?: number;
+      include_snippets?: boolean;
+      include_tests?: boolean;
+      include_history?: boolean;
+      max_files?: number;
+    }
+  ) =>
+    req<CodeContextPackResult>(`/api/workspaces/${wsId}/codegraph/context-pack`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  codeGraphListConstraints: (wsId: string, target = '') =>
+    req<CodeConstraintItem[]>(
+      `/api/workspaces/${wsId}/codegraph/constraints${target ? `?target=${encodeURIComponent(target)}` : ''}`
+    ),
+  codeGraphSaveConstraint: (
+    wsId: string,
+    body: {
+      id?: string;
+      target: string;
+      target_type?: 'file' | 'module' | 'table';
+      summary?: string;
+      constraints: string;
+      api_contract?: string;
+    }
+  ) =>
+    req<CodeConstraintItem>(`/api/workspaces/${wsId}/codegraph/constraints`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  codeGraphDeleteConstraint: (wsId: string, cid: string) =>
+    req(`/api/workspaces/${wsId}/codegraph/constraints/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
 
   // Structured Diff, Working Tree Diff, Branch Compare & File History
   scmStructuredDiff: (wsId: string, hash: string) =>

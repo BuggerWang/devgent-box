@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUp,
@@ -86,7 +86,8 @@ interface ServerViewCache {
   dockerLog: string;
   sftpPath: string;
   sftpEntries: RemoteFileEntry[];
-  sftpLoaded: boolean;
+  sftpAt: number;
+  config?: string;
   filePreview: { path: string; content: string; truncated?: boolean } | null;
 }
 
@@ -108,7 +109,7 @@ function getOrCreateServerCache(hostId: string, defaultRoot: string): ServerView
       dockerLog: '',
       sftpPath: defaultRoot || '/',
       sftpEntries: [],
-      sftpLoaded: false,
+      sftpAt: 0,
       filePreview: null,
     };
     serverViewCache.set(hostId, c);
@@ -121,6 +122,13 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [activeId, setActiveId] = useState(lastActiveServerId);
   const [tab, setTab] = useState<'monitor' | 'docker' | 'pty' | 'sftp' | 'memo'>('monitor');
+  const requests = useRef(new Map<string, symbol>());
+  const beginRequest = (kind: string) => {
+    const id = Symbol();
+    requests.current.set(kind, id);
+    return () => requests.current.get(kind) === id;
+  };
+  const [updated, setUpdated] = useState(0);
   const activeIdRef = useRef(activeId);
   const probingRef = useRef(false);
 
@@ -204,11 +212,16 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
     reload();
   }, [workspaceId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
+    probingRef.current = false;
+    setProbing(false);
     lastActiveServerId = active.id;
     const defaultRoot = active.allowed_roots?.[0] || '/';
+    const config = JSON.stringify([active.host, active.port, active.username, active.auth_type, active.jump_host_id, active.allowed_roots, active.fingerprint, active.proxy_url, active.key_path]);
+    if (serverViewCache.get(active.id)?.config !== config) serverViewCache.delete(active.id);
     const cached = getOrCreateServerCache(active.id, defaultRoot);
+    cached.config = config;
     setNoteDraft(active.note || '');
     setRootsDraft((active.allowed_roots || []).join(', '));
     setMetrics(cached.metrics);
@@ -220,28 +233,37 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
     setFilePreview(cached.filePreview);
     setErrMsg('');
     const targetId = active.id;
+    const current = beginRequest('credentials');
     api
       .getEphemeral(targetId)
       .then((st) => {
-        if (activeIdRef.current === targetId) setEphStatus(st);
+        if (current()) setEphStatus(st);
       })
       .catch(() => {});
-  }, [active?.id]);
+    return () => requests.current.clear();
+  }, [active]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
+    setErrMsg('');
     const cached = getOrCreateServerCache(active.id, active.allowed_roots?.[0] || '/');
     const now = Date.now();
+    setUpdated(tab === 'monitor' ? cached.metricsAt : tab === 'docker' ? cached.containersAt : tab === 'sftp' ? cached.sftpAt : 0);
     if (tab === 'monitor' && (!cached.metrics || now - cached.metricsAt > SERVER_METRICS_STALE_MS)) {
       fetchMetrics(active, false, Boolean(cached.metrics));
     }
     if (tab === 'docker' && (cached.containersAt === 0 || now - cached.containersAt > SERVER_DOCKER_STALE_MS)) {
       fetchDocker(active);
     }
-    if (tab === 'sftp' && !cached.sftpLoaded) {
+    if (tab === 'sftp' && now - cached.sftpAt > SERVER_DOCKER_STALE_MS) {
       fetchSFTP(active, cached.sftpPath || active.allowed_roots?.[0] || '/');
     }
-  }, [active?.id, tab]);
+    return () => {
+      requests.current.clear();
+      probingRef.current = false;
+      setProbing(false);
+    };
+  }, [active, tab]);
 
   // Gentle live trend sampling for the active host while Monitor tab is visible
   useEffect(() => {
@@ -251,29 +273,32 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
       fetchMetrics(active, true, true);
     }, SERVER_LIVE_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [active?.id, tab]);
+  }, [active, tab]);
 
   const fetchMetrics = async (h: SSHHost, refresh = false, silent = false) => {
     const targetId = h.id;
+    const current = beginRequest('metrics');
     if (!silent) setErrMsg('');
     probingRef.current = true;
     setProbing(true);
     try {
       const data = await api.serverMetrics(targetId, refresh);
+      if (!current()) return;
       const c = getOrCreateServerCache(targetId, h.allowed_roots?.[0] || '/');
       c.metrics = data;
       c.metricsAt = Date.now();
-      if (activeIdRef.current === targetId) {
+      setUpdated(c.metricsAt);
+      if (current()) {
         setMetrics(data);
         setErrMsg('');
       }
     } catch (e: any) {
-      if (activeIdRef.current === targetId && !silent) {
+      if (current()) {
         setErrMsg(e.message);
       }
     } finally {
-      probingRef.current = false;
-      if (activeIdRef.current === targetId) {
+      if (current()) {
+        probingRef.current = false;
         setProbing(false);
       }
     }
@@ -281,20 +306,28 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
   const fetchDocker = async (h: SSHHost) => {
     const targetId = h.id;
+    const current = beginRequest('docker');
     setErrMsg('');
     try {
       const list = await api.serverDocker(targetId);
+      if (!current()) return;
       const c = getOrCreateServerCache(targetId, h.allowed_roots?.[0] || '/');
       c.containers = list;
       c.containersAt = Date.now();
-      if (activeIdRef.current === targetId) {
+      setUpdated(c.containersAt);
+      if (current()) {
         setContainers(list);
-        if (list.length > 0 && !c.logContainer) {
-          loadDockerLog(list[0].names, Number(dockerTail), h);
+        const selected = list.find((item) => item.names === c.logContainer) ?? list[0];
+        if (selected) {
+          loadDockerLog(selected.names, Number(dockerTail), h);
+        } else {
+          requests.current.delete('log');
+          setLogContainer(c.logContainer = '');
+          setDockerLog(c.dockerLog = '');
         }
       }
     } catch (e: any) {
-      if (activeIdRef.current === targetId) setErrMsg(e.message);
+      if (current()) setErrMsg(e.message);
     }
   };
 
@@ -302,36 +335,50 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
     const target = hostOverride ?? active;
     if (!target) return;
     const targetId = target.id;
+    const current = beginRequest('log');
     const c = getOrCreateServerCache(targetId, target.allowed_roots?.[0] || '/');
     c.logContainer = name;
-    if (activeIdRef.current === targetId) {
+    c.dockerLog = '';
+    if (current()) {
       setLogContainer(name);
       setDockerLog('加载日志中...');
     }
     try {
       const res = await api.serverDockerLogs(targetId, name, tailNum);
+      if (!current()) return;
       c.dockerLog = res.logs || '(empty)';
-      if (activeIdRef.current === targetId) setDockerLog(c.dockerLog);
+      if (current()) setDockerLog(c.dockerLog);
     } catch (e: any) {
-      if (activeIdRef.current === targetId) setDockerLog(e.message);
+      if (current()) {
+        setDockerLog('');
+        setErrMsg(e.message);
+      }
     }
   };
 
   const fetchSFTP = async (h: SSHHost, dir: string) => {
     const targetId = h.id;
+    const current = beginRequest('sftp');
+    requests.current.delete('file');
+    const cached = getOrCreateServerCache(targetId, h.allowed_roots?.[0] || '/');
+    cached.filePreview = null;
+    setFilePreview(null);
+    if (dir !== cached.sftpPath) setSftpEntries([]);
     setErrMsg('');
     try {
       const res = await api.serverSFTP(targetId, dir);
+      if (!current()) return;
       const c = getOrCreateServerCache(targetId, h.allowed_roots?.[0] || '/');
       c.sftpPath = res.path;
       c.sftpEntries = res.entries;
-      c.sftpLoaded = true;
-      if (activeIdRef.current === targetId) {
+      c.sftpAt = Date.now();
+      setUpdated(c.sftpAt);
+      if (current()) {
         setSftpPath(res.path);
         setSftpEntries(res.entries);
       }
     } catch (e: any) {
-      if (activeIdRef.current === targetId) setErrMsg(e.message);
+      if (current()) setErrMsg(e.message);
     }
   };
 
@@ -345,13 +392,18 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
   const previewRemoteFile = async (p: string) => {
     if (!active) return;
     const targetId = active.id;
+    const current = beginRequest('file');
+    setErrMsg('');
+    setFilePreview(null);
+    getOrCreateServerCache(targetId, active.allowed_roots?.[0] || '/').filePreview = null;
     try {
       const res = await api.serverSFTPRead(targetId, p);
+      if (!current()) return;
       const fp = { path: res.path, content: res.content, truncated: res.truncated };
       getOrCreateServerCache(targetId, active.allowed_roots?.[0] || '/').filePreview = fp;
-      if (activeIdRef.current === targetId) setFilePreview(fp);
+      if (current()) setFilePreview(fp);
     } catch (e: any) {
-      if (activeIdRef.current === targetId) setErrMsg(e.message);
+      if (current()) setErrMsg(e.message);
     }
   };
 
@@ -426,6 +478,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
     try {
       if (form.id) {
         await api.updateServer(form.id, payload);
+        serverViewCache.delete(form.id);
         toast('主机配置已更新');
       } else {
         const created = await api.createServer(workspaceId, payload);
@@ -588,6 +641,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                   <ConfirmAction
                     onConfirm={async () => {
                       await api.deleteServer(active.id);
+                      serverViewCache.delete(active.id);
                       reload();
                       toast(`已删除 ${active.alias}`);
                     }}
@@ -597,7 +651,10 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
             )}
           </div>
 
-          {errMsg && <div className="p-3.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[13px] font-mono-num text-rose-400">{errMsg}</div>}
+          {active && updated > 0 && <div className="text-xs text-[var(--text-sub)]">
+            {tab === 'docker' ? '容器列表' : tab === 'sftp' ? '目录' : '监控'}更新于 {new Date(updated).toLocaleString()}
+          </div>}
+          {errMsg && <div role="alert" className="p-3.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[13px] font-mono-num text-rose-400">{errMsg}</div>}
 
           {active && (
             <>

@@ -494,7 +494,7 @@ export function DatabaseTargetPicker({
   const [err, setErr] = useState('');
 
   const selected = useMemo(() => (multiple ? parseCSV(value) : value.trim() ? [value.trim()] : []), [value, multiple]);
-  const showDualTab = mode === 'both' && dbKind === 'postgres';
+  const showDualTab = mode === 'both' && (dbKind === 'postgres' || dbKind === 'mssql');
 
   const loadItems = async (q = search, activeTab = tab, refresh = false) => {
     if (!dbId) return;
