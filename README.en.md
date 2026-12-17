@@ -45,7 +45,7 @@ Modern AI coding workflows quickly devolve into MCP sprawl: four separate Postgr
 ```text
 Claude Code ┐
 Cursor      │                                       ┌──► Tree-sitter CodeGraph + FTS5 + Git/SVN
-Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──┼──► PostgreSQL / MySQL / SQLite / Redis (Read/Write Toggle)
+Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──┼──► PG / MySQL / ClickHouse / MSSQL / Oracle / MongoDB / SQLite / Redis
 Codex       │     • Domain Aggregation + Folding    ├──► Elasticsearch / Apache Solr
 Pi / Others ┘     • AES-256-GCM Local Vault         ├──► SSH Metrics / Docker Logs / Sandboxed SFTP
                   • 12-Week Token Heatmap & Audit   └──► Custom HTTP/CLI Tools & Upstream MCP Pool
@@ -97,8 +97,8 @@ Cross-compile all platforms: `./scripts/build-release.sh`
 | Layer | Supported Ecosystem |
 | :--- | :--- |
 | **Coding Agents** | Claude Code · Cursor · Antigravity · Codex · Windsurf · Pi · Gemini CLI · VS Code · Custom JSON/TOML clients |
-| **Code & Memory** | Pure-Go Tree-sitter CodeGraph (Go / TS / JS / Python / Java / Rust / Vue) · Git/SVN Diffs · Plans · Handoffs · Cross-IDE Rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules`, `.windsurfrules`) |
-| **Data & Search** | PostgreSQL · MySQL · SQLite · Redis · Elasticsearch · OpenSearch · Apache Solr |
+| **Code & Memory** | Pure-Go Tree-sitter CodeGraph (Go / TS / JS / Python / Java / Rust / Vue) · `code_context_pack` Token-Budgeted Packs · Multi-Hop Impact & Call Tracing · DB Table ↔ Code Linkage · Drift-Checked Redline Constraints · Git/SVN Diffs · Plans · Handoffs · Cross-IDE Rules |
+| **Data & Search** | PostgreSQL · MySQL · ClickHouse · SQL Server · Oracle · MongoDB · SQLite · Redis · Elasticsearch · OpenSearch · Apache Solr |
 | **Ops & Extensions** | SSH Jump Chains · Docker Logs · Web PTY · Sandboxed SFTP · Declarative HTTP/CLI Tools · Pooled Upstream MCPs |
 
 ---
@@ -111,7 +111,7 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
 | :--- | :--- | :--- | :---: |
 | **Resident Tool Schemas** | 4× `postgres-mcp` (`25,608 tok`) + `ssh` (`2,920 tok`) + others | **11 domain tools (`2,846 tok`)** in `compact` mode | **~89% fewer schema tokens** |
 | **300-Row SQL Query** | `postgres-mcp`: `201.5 KB` raw row JSON | Columnar `69.2 KB` → **auto-folded `1.2 KB` preview** + `result_slice(columns=...)` | **~90%–99% smaller payload** |
-| **Symbol Search (`ChatRecord`)** | `grep -rn`: 637 lines / `81.6 KB` | `code_search` (Tree-sitter + FTS5): 8 ranked hits / **`1.15 KB`** | **~70× smaller** |
+| **Symbol Search (`ChatRecord`)** | `grep -rn`: 637 lines / `81.6 KB` | `code_search` / `code_context_pack` (5,000-file P95 **`~7.0 ms`**): ranked line ranges + `why_matched` / **`1.15 KB`** | **~70× smaller** |
 | **Repo & Asset Onboarding** | 5–8 shell calls + manual credential lookup | Single `project_context(cwd)` (**`1.5 KB`**) | **1 call vs 6+ calls** |
 
 ---
@@ -138,8 +138,8 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
       <img src="./docs/assets/databases.webp" alt="Database Console with Masking" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>4. Tree-sitter CodeGraph &amp; Impact Radius</strong><br/>
-      <sub>Isolated WAL <code>codegraph.db</code> with module topology, PageRank hubs, AST symbols, and caller blast-radius lookup.</sub><br/><br/>
+      <strong>4. Tree-sitter CodeGraph, Multi-Hop Impact &amp; Context Packs</strong><br/>
+      <sub>Isolated WAL <code>codegraph.db</code> with module topology, centrality hubs, multi-hop blast radius (fused with Git co-changes &amp; tests), call-chain tracing, DB-table-to-code linkage, drift-checked constraints, and token-budgeted context packs.</sub><br/><br/>
       <img src="./docs/assets/codegraph.webp" alt="Tree-sitter CodeGraph" width="100%" />
     </td>
   </tr>
@@ -197,7 +197,7 @@ Measured head-to-head against standalone MCP servers on the same PostgreSQL data
 - **Loopback-Only & Zero Telemetry**: Listens strictly on `127.0.0.1:7420` by default — no cloud relay, no analytics, no system root CA.
 - **Argon2id + AES-256-GCM Vault**: Database passwords, SSH keys, API headers, and `.env` secrets are encrypted at rest and never exposed to LLMs.
 - **Defense-in-Depth Guardrails**:
-  - **SQL**: Default read-only, server-side `statement_timeout`, auto `LIMIT`, sensitive column masking; when writes are enabled, supports both single statements and atomic `statements[]` transactions with per-statement validation (blocking `DROP DATABASE`, `TRUNCATE`, and `UPDATE`/`DELETE` without `WHERE`) paired with native MCP `annotations` (`destructiveHint: true`).
+  - **SQL**: Default read-only, server-side `statement_timeout`, auto `LIMIT`, sensitive column masking; when writes are enabled, supports both single statements and `statements[]` transactions (PostgreSQL and SQLite allow transactional DDL. MySQL batches require transactional tables and only INSERT, UPDATE, DELETE or REPLACE. Verify unknown commit or rollback outcomes before retrying.) with per-statement validation (blocking `DROP DATABASE`, `TRUNCATE`, and `UPDATE`/`DELETE` without `WHERE`) paired with native MCP `annotations` (`destructiveHint: true`).
   - **SSH**: Allowlisted read-only diagnostics by default (`;`, `&&`, `||`, `>`, `$(...)` blocked), SFTP symlink escape checks, and credential file blocklist (`.env`, `id_rsa`, `.pem`, `/etc/shadow`).
   - **Audit Observability & Tiered SQLite Compaction**: Stores redacted argument previews (`≤1 KB`) and response head previews (`≤2 KB`) for debugging, with rolling compaction and one-click `VACUUM` + `wal_checkpoint(TRUNCATE)` that preserves 100% of historical metadata and heatmaps.
 

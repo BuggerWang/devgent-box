@@ -45,7 +45,7 @@
 ```text
 Claude Code ┐
 Cursor      │                                       ┌──► Tree-sitter 多语言代码图谱 + FTS5 + Git/SVN
-Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──┼──► PostgreSQL / MySQL / SQLite / Redis（可控读写开关）
+Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──┼──► PG / MySQL / ClickHouse / MSSQL / Oracle / MongoDB / SQLite / Redis
 Codex       │     • 领域聚合裁剪 + 智能折叠切片       ├──► Elasticsearch / Apache Solr 全文检索
 Pi / 其他   ┘     • AES-256-GCM 本地密库             ├──► SSH 指标 / Docker 日志 / 沙箱 SFTP
                   • 12 周 Token 热力图与审计账本     └──► 声明式 HTTP/CLI 工具（如禅道/Jira）& 上游 MCP 池
@@ -97,8 +97,8 @@ make build
 | 层次 | 已内置覆盖 |
 | :--- | :--- |
 | **AI 编程客户端** | Claude Code · Cursor · Antigravity · Codex · Windsurf · Pi · Gemini CLI · VS Code · 自定义 JSON/TOML 客户端 |
-| **代码与项目记忆** | 纯 Go Tree-sitter 代码图谱（Go / TS / JS / Python / Java / Rust / Vue）· Git/SVN 分栏 Diff · 执行计划 · 跨 Agent 交接 · 跨 IDE 规则同步（`AGENTS.md`、`CLAUDE.md`、`.cursor/rules`、`.windsurfrules`） |
-| **数据与检索引擎** | PostgreSQL · MySQL · SQLite · Redis · Elasticsearch · OpenSearch · Apache Solr |
+| **代码与项目记忆** | 纯 Go Tree-sitter 代码图谱（Go / TS / JS / Python / Java / Rust / Vue）· `code_context_pack` 预算上下文包 · 多跳影响面与调用链追踪 · 库表↔代码联动 · 红线约束漂移检测 · Git/SVN 分栏 Diff · 执行计划 · 跨 Agent 交接 · 跨 IDE 规则同步 |
+| **数据与检索引擎** | PostgreSQL · MySQL · ClickHouse · SQL Server · Oracle · MongoDB · SQLite · Redis · Elasticsearch · OpenSearch · Apache Solr |
 | **运维与扩展网关** | SSH 多级跳板 · Docker 日志 · Web PTY 终端 · 沙箱 SFTP · 声明式 HTTP/CLI 工具 · 上游 MCP 进程/会话复用池 |
 
 ---
@@ -111,7 +111,7 @@ make build
 | :--- | :--- | :--- | :---: |
 | **工具 Schema 常驻成本** | 4× `postgres-mcp`（`25,608 tok`）+ `ssh`（`2,920 tok`）等 | `compact` 领域聚合模式仅 **11 工具 / `2,846 tok`** | **常驻 Schema 省 ~89%** |
 | **300 行 SQL 查询** | `postgres-mcp` 吐出 `201.5 KB` 行对象 | 列式 `69.2 KB` → **自动折叠 `1.2 KB` 采样** + `result_slice` 列投影 | **载荷省 ~90%–99%** |
-| **全库符号定位（`ChatRecord`）** | `grep -rn` 返回 637 行 / `81.6 KB` | `code_search`（Tree-sitter + FTS5）返回 8 条排序结果 / **`1.15 KB`** | **压缩 ~70 倍** |
+| **全库符号定位（`ChatRecord`）** | `grep -rn` 返回 637 行 / `81.6 KB` | `code_search` / `code_context_pack`（5,000 文件单路 P95 **`~7.0 ms`**）返回排序行号区间与命中解释 / **`1.15 KB`** | **压缩 ~70 倍** |
 | **项目上下文摸底** | 5–8 次终端命令 + 人工补充配置 | 单次 `project_context(cwd)`（**`1.5 KB`**）全部拿齐 | **1 次抵 6+ 次调用** |
 
 ---
@@ -138,8 +138,8 @@ make build
       <img src="./docs/assets/databases.webp" alt="数据库控制台与自动脱敏" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>4. Tree-sitter 代码图谱与影响面分析</strong><br/>
-      <sub>独立 WAL 库 <code>codegraph.db</code>，提供模块拓扑、PageRank 枢纽排序、AST 符号结构与调用链影响面。</sub><br/><br/>
+      <strong>4. Tree-sitter 代码图谱、多跳影响面与上下文打包</strong><br/>
+      <sub>独立 WAL 库 <code>codegraph.db</code>，提供模块拓扑、结构中心度、多跳爆炸半径（融合 Git 历史共变与测试）、调用链追踪、库表↔代码反查、红线约束漂移检测与 Token 预算上下文包。</sub><br/><br/>
       <img src="./docs/assets/codegraph.webp" alt="Tree-sitter 代码图谱" width="100%" />
     </td>
   </tr>
@@ -197,7 +197,7 @@ make build
 - **纯本地回环运行 · 零遥测**：默认仅监听 `127.0.0.1:7420`，无云端中转、零上报、不安装系统根证书。
 - **Argon2id + AES-256-GCM 密库**：数据库密码、SSH 私钥、API 请求头与 `.env` 密钥全部加密落盘，绝不回传给模型。
 - **多层纵深护栏**：
-  - **SQL**：默认只读、服务端强超时（`statement_timeout`）、自动 `LIMIT`、敏感列脱敏；开启写入后支持单条 SQL 与 `statements[]` 原子批量事务，逐条强制安全校验（拦截 `DROP DATABASE`、`TRUNCATE`、无 `WHERE` 的 `UPDATE`/`DELETE`）并通过 MCP 原生 `annotations` 触发客户端写前确认。
+  - **SQL**：默认只读、服务端强超时（`statement_timeout`）、自动 `LIMIT`、敏感列脱敏；开启写入后支持单条 SQL 与 `statements[]` 批量事务（PostgreSQL 和 SQLite 支持事务内 DDL，MySQL 多条仅支持事务表的 INSERT、UPDATE、DELETE、REPLACE，非事务表无法保证回滚。提交或回滚结果未知时先核对数据再重试），逐条强制安全校验（拦截 `DROP DATABASE`、`TRUNCATE`、无 `WHERE` 的 `UPDATE`/`DELETE`）并通过 MCP 原生 `annotations` 触发客户端写前确认。
   - **SSH**：默认只读命令白名单（拦截 `;`、`&&`、`||`、`>`、`$(...)`）、SFTP 符号链逃逸校验与敏感凭据黑名单（`.env`、`id_rsa`、`.pem`、`/etc/shadow`）。
   - **可观测审计与 SQLite 分层压缩**：记录脱敏入参（≤1 KB）与返回头预览（≤2 KB）方便排错，支持自动滚动压缩与一键清理历史载荷并 `VACUUM` + `wal_checkpoint(TRUNCATE)` 回收磁盘，永久保留统计元数据与热力图。
 
