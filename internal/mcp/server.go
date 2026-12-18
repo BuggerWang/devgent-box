@@ -737,7 +737,7 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request, tok *sto
 		if summary == "" {
 			summary = err.Error()
 		}
-		errTxt := err.Error()
+		errTxt := EnrichSelfHealingError(auditTool, params.Arguments, err, res.Denied)
 		respBytes := len(errTxt)
 		estTok := estimateTokens(respBytes)
 		steps := buildDecisionSteps(cliName, cliVer, tok.Name, auditTool, res.Target, status, summary, elapsed, respBytes, estTok)
@@ -747,22 +747,11 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request, tok *sto
 		return
 	}
 
-	// Compact JSON saves ~20-30% runtime tokens over indented JSON with zero information loss.
-	compact, _ := json.Marshal(res.Data)
-	finalText, _, chunkID, savedTok := s.maybeFoldPayload(tok, auditTool, res.Target, compact)
-	summary := res.PrivacySummary
-	if chunkID != "" {
-		if summary != "" {
-			summary += " · "
-		}
-		summary += fmt.Sprintf("folded %s (saved ~%d tok)", chunkID, savedTok)
-	}
-	respBytes := len(finalText)
-	estTok := estimateTokens(respBytes)
-	steps := buildDecisionSteps(cliName, cliVer, tok.Name, auditTool, res.Target, "allow", summary, elapsed, respBytes, estTok)
-	s.updateSession(sess, auditTool, res.Target, false, estTok)
-	s.recordAudit(tok, cliName, cliVer, auditTool, res.Target, "allow", elapsed, respBytes, estTok, savedTok, summary, steps, argsPreview, redactAndTruncatePreview(finalText, 2048))
-	writeToolText(w, req.ID, finalText, false)
+	wire := s.finalizeToolPayload(sid, tok, auditTool, res.Target, res.PrivacySummary, params.Arguments, res.Data)
+	steps := buildDecisionSteps(cliName, cliVer, tok.Name, auditTool, res.Target, "allow", wire.PrivacySummary, elapsed, wire.ResponseBytes, wire.EstTokens)
+	s.updateSession(sess, auditTool, res.Target, false, wire.EstTokens)
+	s.recordAudit(tok, cliName, cliVer, auditTool, res.Target, "allow", elapsed, wire.ResponseBytes, wire.EstTokens, wire.SavedTokens, wire.PrivacySummary, steps, argsPreview, redactAndTruncatePreview(wire.Text, 2048))
+	writeToolText(w, req.ID, wire.Text, false)
 }
 
 func (s *Server) updateSession(sess *liveSession, tool, target string, denied bool, estTok int) {

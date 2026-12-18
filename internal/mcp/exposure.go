@@ -590,12 +590,20 @@ func (s *Server) registerRouterMetaTools() {
 				if !matchText(spec.Name, dom, spec.Description) {
 					continue
 				}
-				matches = append(matches, map[string]any{
+				briefMode, _ := c.Args["brief"].(bool)
+				entry := map[string]any{
 					"name":        spec.Name,
 					"category":    dom,
+					"signature":   CompactToolSignature(spec.Name, spec.InputSchema),
 					"description": spec.Description,
-					"inputSchema": spec.InputSchema,
-				})
+				}
+				if !briefMode {
+					entry["inputSchema"] = spec.InputSchema
+				}
+				if IsCodingHarnessClient(c.ClientName) && (spec.Name == "repo_diff" || spec.Name == "repo_history") {
+					entry["host_overlap"] = true
+				}
+				matches = append(matches, entry)
 				if len(matches) >= limit {
 					break
 				}
