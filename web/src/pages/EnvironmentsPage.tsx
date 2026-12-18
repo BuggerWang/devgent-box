@@ -49,6 +49,7 @@ import {
   CenterModal,
   ConfirmAction,
   GlassCard,
+  HoldConfirmButton,
   PrimaryButton,
   SecondaryButton,
   SegmentedTabs,
@@ -824,7 +825,7 @@ export function EnvironmentsPage({
                         className={`p-3.5 rounded-xl border transition space-y-1.5 ${
                           m.inherited
                             ? 'border-dashed border-sky-500/35 bg-sky-500/[0.03]'
-                            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/25'
+                            : 'group border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -850,7 +851,7 @@ export function EnvironmentsPage({
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-0.5 shrink-0">
+                          <div className="flex items-center gap-0.5 shrink-0 row-actions-reveal">
                             {m.target_type !== 'search' && (
                               <AppTooltip content={hasLocalLock ? '已启用单独限权锁（点击调整）' : '单独收紧此数据源读写与行数限制'}>
                                 <button
@@ -1024,7 +1025,7 @@ export function EnvironmentsPage({
                         className={`p-3.5 rounded-xl border transition space-y-1.5 ${
                           m.inherited
                             ? 'border-dashed border-sky-500/35 bg-sky-500/[0.03]'
-                            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/25'
+                            : 'group border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1068,17 +1069,20 @@ export function EnvironmentsPage({
                             {isLocalSvc && liveSvc ? (
                               <>
                                 {running ? (
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
+                                  <HoldConfirmButton
+                                    tone="rose"
+                                    holdMs={900}
+                                    icon={<Square className="w-2.5 h-2.5" />}
+                                    label="停止"
+                                    holdLabel="停服中..."
+                                    title="按住 0.9 秒停止该本地服务（防误触）"
+                                    className="px-2 py-0.5 rounded-lg text-[11.5px]"
+                                    onConfirm={async () => {
                                       await api.stopService(liveSvc.id);
                                       toast(`已停止 ${liveSvc.name}`);
                                       await loadAll(activeWorkspace.id);
                                     }}
-                                    className="px-2 py-0.5 rounded-lg bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 text-[11.5px] inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Square className="w-2.5 h-2.5" /> 停止
-                                  </button>
+                                  />
                                 ) : (
                                   <button
                                     type="button"
@@ -1251,7 +1255,7 @@ export function EnvironmentsPage({
                         className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
                           m.inherited
                             ? 'border-dashed border-sky-500/35 bg-sky-500/[0.03]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/25'
+                            : 'group border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)]'
                         }`}
                       >
                         <div className="min-w-0">
@@ -1400,17 +1404,20 @@ export function EnvironmentsPage({
                         </div>
                         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                           {running ? (
-                            <button
-                              type="button"
-                              onClick={async () => {
+                            <HoldConfirmButton
+                              tone="rose"
+                              holdMs={900}
+                              icon={<Square className="w-3 h-3" />}
+                              label="停止"
+                              holdLabel="停服中..."
+                              title="按住 0.9 秒停止该本地服务（防误触）"
+                              className="px-2 py-1 rounded-lg text-[12px]"
+                              onConfirm={async () => {
                                 await api.stopService(sv.id);
                                 toast(`已停止 ${sv.name}`);
                                 await loadAll(activeWorkspace.id);
                               }}
-                              className="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 text-[12px] flex items-center gap-1 cursor-pointer"
-                            >
-                              <Square className="w-3 h-3" /> 停止
-                            </button>
+                            />
                           ) : (
                             <button
                               type="button"

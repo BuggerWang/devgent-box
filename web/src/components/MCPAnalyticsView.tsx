@@ -874,7 +874,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
             <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">暂无匹配的工具消耗记录</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-[12.5px]">
+              <table className="data-grid-lite w-full text-left border-collapse text-[12.5px]">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)] select-none">
                     <th className="py-2 pr-3 font-medium">工具与来源</th>
@@ -883,7 +883,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                         { k: 'calls', label: '调用' },
                         { k: 'tokens', label: '总 Token' },
                         { k: 'avg_tokens', label: '单次均值' },
-                        { k: 'saved_tokens', label: '折叠省下' },
+                        { k: 'saved_tokens', label: '网关省流' },
                         { k: 'p95_latency_ms', label: 'P95 延迟' },
                         { k: 'error_rate', label: '异常率' },
                       ] as const
@@ -941,11 +941,26 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                         <td className="py-2.5 px-2 text-right font-mono-num text-[var(--text-sub)]">
                           {fmtTok(row.avg_tokens)}
                         </td>
-                        <td className="py-2.5 px-2 text-right font-mono-num text-emerald-500">
-                          {row.saved_tokens > 0 ? `+${fmtTok(row.saved_tokens)}` : '—'}
+                        <td className="py-2.5 px-2 text-right font-mono-num">
+                          {row.saved_tokens > 0 ? (
+                            <div className="inline-flex flex-col items-end">
+                              <span className="text-emerald-500 font-medium">+{fmtTok(row.saved_tokens)}</span>
+                              <span className="text-[10px] text-emerald-500/80">
+                                -{Math.round((row.saved_tokens / Math.max(1, row.tokens + row.saved_tokens)) * 100)}%
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[var(--text-muted)]">—</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono-num text-[var(--text-sub)]">
-                          {fmtLatency(row.p95_latency_ms)}
+                          <div>{fmtLatency(row.p95_latency_ms)}</div>
+                          <div className="mt-1 h-1 w-14 ml-auto rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${row.p95_latency_ms > 500 ? 'bg-amber-500' : 'bg-sky-500/80'}`}
+                              style={{ width: `${Math.min(100, Math.max(6, Math.round((row.p95_latency_ms / 600) * 100)))}%` }}
+                            />
+                          </div>
                         </td>
                         <td className="py-2.5 pl-2 text-right font-mono-num">
                           <span className={row.error_rate > 0 ? 'text-rose-400 font-medium' : 'text-[var(--text-muted)]'}>

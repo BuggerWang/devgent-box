@@ -829,7 +829,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
                       {probeDetailTab === 'procs' && (
                         <div className="overflow-x-auto max-h-[260px]">
-                          <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                          <table className="data-grid-lite w-full text-left border-collapse font-mono-num text-[12.5px]">
                             <thead className="text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
                               <tr>
                                 <th className="py-2 pr-3">PID</th>

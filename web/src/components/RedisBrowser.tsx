@@ -427,7 +427,7 @@ export function RedisBrowser({
   return (
     <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
       {/* Left Pane: DB Picker + Pattern Search + Key Tree/List + Load More */}
-      <GlassCard className="lg:col-span-4 h-full min-h-0 p-4 flex flex-col gap-3 overflow-hidden">
+      <GlassCard className="lg:col-span-4 h-full min-h-0 p-3.5 flex flex-col gap-3 overflow-hidden !bg-[var(--bg-tree)]">
         <div className="flex items-center gap-2 shrink-0">
           <div className="w-32 shrink-0">
             <AetherSelect value={String(dbIndex)} onChange={handleDBChange} options={dbOptions} />
@@ -664,7 +664,7 @@ export function RedisBrowser({
                       )}
                     </div>
                     <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
-                      <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                      <table className="data-grid-table w-full text-left border-collapse font-mono-num text-[12.5px]">
                         <thead className="bg-[var(--bg-surface-solid)] text-[var(--text-muted)] sticky top-0">
                           <tr>
                             <th className="py-2 px-3 border-b border-[var(--border-subtle)] w-1/3">Field</th>
@@ -699,7 +699,7 @@ export function RedisBrowser({
                       )}
                     </div>
                     <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
-                      <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                      <table className="data-grid-table w-full text-left border-collapse font-mono-num text-[12.5px]">
                         <thead className="bg-[var(--bg-surface-solid)] text-[var(--text-muted)] sticky top-0">
                           <tr>
                             <th className="py-2 px-3 border-b border-[var(--border-subtle)] w-16 text-right">#</th>
@@ -734,7 +734,7 @@ export function RedisBrowser({
                       )}
                     </div>
                     <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
-                      <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                      <table className="data-grid-table w-full text-left border-collapse font-mono-num text-[12.5px]">
                         <thead className="bg-[var(--bg-surface-solid)] text-[var(--text-muted)] sticky top-0">
                           <tr>
                             <th className="py-2 px-3 border-b border-[var(--border-subtle)]">Member</th>

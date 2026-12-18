@@ -853,7 +853,7 @@ export function AccessPage({
                     </div>
                   </div>
                   <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
-                    <table className="w-full text-left border-collapse font-mono-num text-[13px]">
+                    <table className="data-grid-lite w-full text-left border-collapse font-mono-num text-[13px]">
                       <thead className="bg-[var(--bg-elevated)] text-[var(--text-muted)] sticky top-0 z-10">
                         <tr>
                           <th className="py-3 px-4 border-b border-[var(--border-subtle)]">时间</th>
@@ -871,22 +871,52 @@ export function AccessPage({
                             </td>
                           </tr>
                         ) : (
-                          pagedAudits.map((a) => (
-                            <tr key={a.id} onClick={() => setSelectedAudit(a)} className="hover:bg-[var(--bg-hover)] cursor-pointer transition-colors">
-                              <td className="py-2.5 px-4 text-[var(--text-muted)] whitespace-nowrap">{a.ts.replace('T', ' ').slice(0, 19)}</td>
-                              <td className="py-2.5 px-4 whitespace-nowrap">
-                                {a.client_name ? (
-                                  <span className="text-sky-400 mr-1.5">{a.client_name}</span>
-                                ) : null}
-                                <span className="text-[var(--text-muted)]">{a.token_name}</span>
-                              </td>
-                              <td className="py-2.5 px-4 font-code text-[var(--accent-cyan)] whitespace-nowrap">{a.tool_name}{a.target ? ` · ${a.target}` : ''}</td>
-                              <td className="py-2.5 px-4 text-[var(--text-sub)] max-w-[360px] truncate">{a.privacy_summary}</td>
-                              <td className={`py-2.5 px-4 whitespace-nowrap ${a.status === 'allow' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                {a.status.toUpperCase()} · {a.latency_ms}ms{a.est_tokens ? ` · ≈${fmtTok(a.est_tokens)}` : ''}
-                              </td>
-                            </tr>
-                          ))
+                          (() => {
+                            const maxLat = Math.max(40, ...pagedAudits.map((x) => x.latency_ms || 0));
+                            return pagedAudits.map((a) => {
+                              const latPct = Math.min(100, Math.max(5, Math.round(((a.latency_ms || 1) / maxLat) * 100)));
+                              const barColor =
+                                a.status !== 'allow'
+                                  ? 'bg-rose-500'
+                                  : a.latency_ms > 500
+                                    ? 'bg-amber-500'
+                                    : a.latency_ms > 120
+                                      ? 'bg-sky-500'
+                                      : 'bg-emerald-500';
+                              const savedTok = (a as any).saved_tokens ?? 0;
+                              return (
+                                <tr key={a.id} onClick={() => setSelectedAudit(a)} className="hover:bg-[var(--bg-hover)] cursor-pointer transition-colors">
+                                  <td className="py-2 px-4 text-[var(--text-muted)] whitespace-nowrap">{a.ts.replace('T', ' ').slice(0, 19)}</td>
+                                  <td className="py-2 px-4 whitespace-nowrap">
+                                    {a.client_name ? (
+                                      <span className="text-sky-500 font-medium mr-1.5">{a.client_name}</span>
+                                    ) : null}
+                                    <span className="text-[var(--text-muted)]">{a.token_name}</span>
+                                  </td>
+                                  <td className="py-2 px-4 font-code text-[var(--accent-cyan)] whitespace-nowrap">{a.tool_name}{a.target ? ` · ${a.target}` : ''}</td>
+                                  <td className="py-2 px-4 text-[var(--text-sub)] max-w-[360px] truncate">{a.privacy_summary}</td>
+                                  <td className="py-2 px-4 whitespace-nowrap min-w-[185px]">
+                                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                                      <span className={a.status === 'allow' ? 'text-emerald-500 font-medium' : 'text-rose-500 font-medium'}>
+                                        {a.status.toUpperCase()} · {a.latency_ms}ms
+                                      </span>
+                                      <span className="text-[var(--text-muted)] inline-flex items-center gap-1">
+                                        {a.est_tokens ? `≈${fmtTok(a.est_tokens)}` : ''}
+                                        {savedTok > 0 && (
+                                          <span className="px-1 py-0.5 rounded text-[10px] leading-none bg-emerald-500/12 text-emerald-500 font-medium">
+                                            省{fmtTok(savedTok)}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 h-[3px] w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${latPct}%` }} />
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            });
+                          })()
                         )}
                       </tbody>
                     </table>

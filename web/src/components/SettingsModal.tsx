@@ -363,13 +363,13 @@ export function SettingsModal({
       onClose={onClose}
       footer={
         tab === 'ai' ? (
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[12px] text-[var(--text-muted)]">
+          <div className="flex items-center justify-between gap-3 min-h-[36px]">
+            <span className="text-[12px] text-[var(--text-muted)] truncate min-w-0">
               {aiSettings?.base_url
                 ? `已配置全局内置模型${(aiSettings.models?.length ?? 0) > 0 ? ` · 已缓存 ${aiSettings.models!.length} 个模型供快捷切换` : ''}`
                 : '未配置时仅使用规则扫描'}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <SecondaryButton onClick={onClose}>关闭</SecondaryButton>
               <PrimaryButton onClick={handleSaveAI} disabled={aiSaving}>
                 {aiSaving ? '保存中...' : '保存配置'}
@@ -377,15 +377,15 @@ export function SettingsModal({
             </div>
           </div>
         ) : (
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end min-h-[36px]">
             <SecondaryButton onClick={onClose}>关闭</SecondaryButton>
           </div>
         )
       }
     >
-      <div className="flex flex-col sm:flex-row gap-5 min-h-[340px]">
+      <div className="flex flex-col sm:flex-row gap-5 sm:h-[388px] sm:max-h-[calc(86vh-180px)]">
         {/* Left Category Rail */}
-        <div className="sm:w-[144px] shrink-0 flex sm:flex-col gap-1 overflow-x-auto sm:overflow-visible pb-2 sm:pb-0 border-b sm:border-b-0 sm:border-r border-[var(--border-subtle)] sm:pr-3">
+        <div className="sm:w-[148px] shrink-0 flex sm:flex-col gap-1 overflow-x-auto sm:overflow-visible pb-2 sm:pb-0 border-b sm:border-b-0 sm:border-r border-[var(--border-subtle)] sm:pr-3">
           {navItems.map((it) => {
             const Icon = it.icon;
             const active = tab === it.id;
@@ -408,7 +408,7 @@ export function SettingsModal({
         </div>
 
         {/* Right Detail Pane */}
-        <div className="flex-1 min-w-0 space-y-5">
+        <div className="flex-1 min-w-0 sm:h-full sm:overflow-y-auto px-0.5 py-0.5 space-y-5">
           {tab === 'appearance' && (
             <>
               <div className="space-y-2.5">

@@ -179,7 +179,7 @@ export function PrimaryButton({
       whileTap={{ scale: 0.98 }}
       onClick={onClick}
       className={cn(
-        'cta-primary inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-[14.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+        'cta-primary inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
         className
       )}
     >
@@ -206,7 +206,7 @@ export function SecondaryButton({
       whileTap={{ scale: 0.98 }}
       onClick={onClick}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[14.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+        'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-subtle)] text-[13.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
         className
       )}
     >
@@ -238,9 +238,8 @@ export function ConfirmAction({
 
   return (
     <motion.button
-      layout
       type="button"
-      whileTap={{ scale: 0.95 }}
+      whileTap={{ scale: 0.96 }}
       onClick={(e) => {
         e.stopPropagation();
         if (!armed) {
@@ -259,6 +258,104 @@ export function ConfirmAction({
     >
       {armed ? label : iconOnly ? <Trash2 className="w-3.5 h-3.5" /> : label}
     </motion.button>
+  );
+}
+
+
+// --- Asymmetric Hold-to-Confirm Button (Emil Kowalski GPU clip-path pattern) ---
+
+export function HoldConfirmButton({
+  onConfirm,
+  label,
+  holdLabel,
+  holdMs = 1100,
+  tone = 'amber',
+  icon,
+  title,
+  disabled = false,
+  className = '',
+}: {
+  onConfirm: () => void | Promise<void>;
+  label: React.ReactNode;
+  holdLabel?: React.ReactNode;
+  holdMs?: number;
+  tone?: 'amber' | 'rose';
+  icon?: React.ReactNode;
+  title?: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const [holding, setHolding] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confirmRef = useRef(onConfirm);
+  confirmRef.current = onConfirm;
+
+  const cancelHold = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setHolding(false);
+  }, []);
+
+  const startHold = useCallback(
+    (e: React.SyntheticEvent) => {
+      if (disabled) return;
+      e.stopPropagation();
+      cancelHold();
+      setHolding(true);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        setHolding(false);
+        confirmRef.current();
+      }, holdMs);
+    },
+    [disabled, holdMs, cancelHold],
+  );
+
+  useEffect(() => cancelHold, [cancelHold]);
+
+  const toneCls =
+    tone === 'rose'
+      ? 'border-rose-500/30 bg-rose-500/10 text-rose-500 hover:border-rose-500/50'
+      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] text-[var(--text-sub)] hover:border-amber-500/50 hover:text-amber-500';
+  const fillBg =
+    tone === 'rose' ? 'rgba(244, 63, 94, 0.26)' : 'rgba(245, 158, 11, 0.24)';
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        startHold(e);
+      }}
+      onPointerUp={cancelHold}
+      onPointerLeave={cancelHold}
+      onPointerCancel={cancelHold}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+          e.preventDefault();
+          startHold(e);
+        }
+      }}
+      onKeyUp={cancelHold}
+      onBlur={cancelHold}
+      style={{ ['--hold-ms' as string]: `${holdMs}ms` }}
+      className={cn(
+        'hold-confirm-btn inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[12px] font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+        toneCls,
+        holding && 'is-holding',
+        className,
+      )}
+    >
+      <span className="hold-confirm-fill" style={{ background: fillBg }} />
+      <span className="relative z-10 inline-flex items-center gap-1">
+        {icon}
+        <span>{holding && holdLabel ? holdLabel : label}</span>
+      </span>
+    </button>
   );
 }
 
@@ -356,8 +453,8 @@ export function AetherSelect({
         whileTap={{ scale: 0.985 }}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          'w-full rounded-xl border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
-          isSm ? 'px-2.5 py-1.5 gap-2 text-[13px]' : 'px-3.5 py-2.5 gap-2.5 text-[14px]',
+          'w-full rounded-lg border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
+          isSm ? 'px-2.5 py-1.5 gap-2 text-[12.5px]' : 'px-3 py-2 gap-2 text-[13.5px]',
           open
             ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-soft)] bg-[var(--bg-surface-solid)]'
             : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]',
@@ -431,7 +528,7 @@ export function AetherSelect({
                       }}
                       className={cn(
                         'w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors duration-100 cursor-pointer',
-                        active || focused ? 'bg-[var(--pill-bg)] text-[var(--text-main)]' : 'text-[var(--text-sub)]',
+                        active || focused ? 'bg-[var(--bg-elevated)]/85 text-[var(--text-main)]' : 'text-[var(--text-sub)]',
                       )}
                     >
                       <div className="min-w-0">
@@ -853,7 +950,7 @@ export function SegmentedTabs<T extends string>({
   const groupId = useId();
   const labelsSig = items.map((i) => i.label).join('|');
   return (
-    <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-tree)]">
       {items.map((it) => {
         const active = value === it.id;
         return (
@@ -861,7 +958,7 @@ export function SegmentedTabs<T extends string>({
             key={it.id}
             type="button"
             onClick={() => onChange(it.id)}
-            className={`relative px-4 py-1.5 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`relative px-3 py-1 rounded-md text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               active ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-sub)]'
             }`}
           >
@@ -871,7 +968,7 @@ export function SegmentedTabs<T extends string>({
                 layoutId={`seg-pill-${groupId}`}
                 layoutDependency={`${value}:${labelsSig}`}
                 transition={SPRING_SNAPPY}
-                className="absolute inset-0 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                className="absolute inset-0 rounded-md bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
               />
             )}
             <span className="relative z-10">{it.label}</span>

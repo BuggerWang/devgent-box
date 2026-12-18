@@ -76,6 +76,9 @@ export interface PlaygroundResult {
   saved_tokens?: number;
   chunk_id?: string;
   privacy_summary: string;
+  wire_text?: string;
+  wire_format?: string;
+  rev?: string;
   data?: any;
   error?: string;
 }
@@ -128,6 +131,20 @@ export interface CodeModuleEdge {
   from: string;
   to: string;
   weight: number;
+}
+
+export interface CodeFileEdge {
+  from: string;
+  to: string;
+  kind: string;
+}
+
+export interface CodeFileCatalog {
+  workspace_id: string;
+  total_files: number;
+  total_edges: number;
+  files: CodeFileSummary[];
+  edges: CodeFileEdge[];
 }
 
 interface IndexStatus {
@@ -1379,6 +1396,8 @@ export const api = {
     req<CodeGraphOverview>(`/api/workspaces/${wsId}/codegraph/index${force ? '?force=1' : ''}`, { method: 'POST' }),
   codeGraphOverview: (wsId: string, auto = true) =>
     req<CodeGraphOverview>(`/api/workspaces/${wsId}/codegraph/overview${auto ? '' : '?auto=0'}`),
+  codeGraphFiles: (wsId: string, auto = true) =>
+    req<CodeFileCatalog>(`/api/workspaces/${wsId}/codegraph/files${auto ? '' : '?auto=0'}`),
   codeGraphSearch: (wsId: string, q: string, lang = '', path = '', limit = 25) =>
     req<CodeSearchResult>(
       `/api/workspaces/${wsId}/codegraph/search?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(lang)}&path=${encodeURIComponent(path)}&limit=${limit}`

@@ -1,11 +1,13 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Blocks,
+  Code2,
   Database,
   FolderGit2,
   FolderOpen,
+  KeyRound,
   Layers,
   LayoutGrid,
   Moon,
@@ -16,6 +18,7 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Terminal,
 } from 'lucide-react';
 import { api, type Workspace } from './lib/api';
 import {
@@ -55,6 +58,33 @@ const AccessPage = lazy(() => import('./pages/AccessPage').then((m) => ({ defaul
 
 type TabID = 'overview' | 'databases' | 'search' | 'servers' | 'projects' | 'environments' | 'extensions' | 'access';
 
+const VALID_TABS: TabID[] = [
+  'overview',
+  'databases',
+  'search',
+  'servers',
+  'projects',
+  'environments',
+  'extensions',
+  'access',
+];
+
+const VALID_PROJECT_SUBS: ProjectSubTab[] = [
+  'profile',
+  'environments',
+  'bindings',
+  'services',
+  'plans',
+  'runbooks',
+  'handoffs',
+  'env',
+  'code',
+];
+
+const VALID_ENV_VIEWS: EnvSubView[] = ['resources', 'services', 'vars'];
+const VALID_ACCESS_SUBS: AccessSubTab[] = ['clients', 'tokens', 'audit'];
+const VALID_EXT_SUBS: ExtSubTab[] = ['mcps', 'tools', 'playground'];
+
 const PAGE_TITLES: Record<TabID, string> = {
   overview: '总览',
   databases: '数据库',
@@ -66,15 +96,51 @@ const PAGE_TITLES: Record<TabID, string> = {
   access: '接入',
 };
 
+interface ParsedHashRoute {
+  tab: TabID;
+  wsKey?: string;
+  sub?: string;
+}
+
+function parseHashRoute(hash: string): ParsedHashRoute | null {
+  const clean = hash.replace(/^#\/?/, '').trim();
+  if (!clean) return null;
+  const parts = clean.split('/').map((s) => decodeURIComponent(s));
+  const rawTab = parts[0] as TabID;
+  if (!VALID_TABS.includes(rawTab)) return null;
+  if (rawTab === 'projects' || rawTab === 'environments') {
+    return { tab: rawTab, wsKey: parts[1] || undefined, sub: parts[2] || undefined };
+  }
+  return { tab: rawTab, sub: parts[1] || undefined };
+}
+
 function Shell() {
   const toast = useToast();
-  const [tab, setTab] = useState<TabID>('overview');
-  const [projectSubTab, setProjectSubTab] = useState<ProjectSubTab>('profile');
-  const [envSubView, setEnvSubView] = useState<EnvSubView>('resources');
-  const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>('clients');
-  const [extSubTab, setExtSubTab] = useState<ExtSubTab>('mcps');
+  const initialRoute = useMemo(() => (typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : null), []);
+
+  const [tab, setTab] = useState<TabID>(initialRoute?.tab ?? 'overview');
+  const [projectSubTab, setProjectSubTab] = useState<ProjectSubTab>(() =>
+    initialRoute?.tab === 'projects' && initialRoute.sub && VALID_PROJECT_SUBS.includes(initialRoute.sub as ProjectSubTab)
+      ? (initialRoute.sub as ProjectSubTab)
+      : 'profile'
+  );
+  const [envSubView, setEnvSubView] = useState<EnvSubView>(() =>
+    initialRoute?.tab === 'environments' && initialRoute.sub && VALID_ENV_VIEWS.includes(initialRoute.sub as EnvSubView)
+      ? (initialRoute.sub as EnvSubView)
+      : 'resources'
+  );
+  const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>(() =>
+    initialRoute?.tab === 'access' && initialRoute.sub && VALID_ACCESS_SUBS.includes(initialRoute.sub as AccessSubTab)
+      ? (initialRoute.sub as AccessSubTab)
+      : 'clients'
+  );
+  const [extSubTab, setExtSubTab] = useState<ExtSubTab>(() =>
+    initialRoute?.tab === 'extensions' && initialRoute.sub && VALID_EXT_SUBS.includes(initialRoute.sub as ExtSubTab)
+      ? (initialRoute.sub as ExtSubTab)
+      : 'mcps'
+  );
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [activeWsId, setActiveWsId] = useState('');
+  const [activeWsId, setActiveWsId] = useState(initialRoute?.wsKey ?? '');
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const stored = localStorage.getItem('loreline-theme');
     return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'dark';
@@ -92,7 +158,7 @@ function Shell() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [aiSettingsVersion, setAiSettingsVersion] = useState(0);
   const [health, setHealth] = useState<GatewayHealthInfo | null>(null);
-  const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+  const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
   const openSettings = (targetTab: SettingsTab = 'appearance') => {
     setSettingsTab(targetTab);
@@ -109,15 +175,21 @@ function Shell() {
   const [newWsName, setNewWsName] = useState('');
   const [newWsPath, setNewWsPath] = useState('');
 
-  const activeWs = workspaces.find((w) => w.id === activeWsId) ?? workspaces[0];
+  const activeWs = useMemo(
+    () => workspaces.find((w) => w.id === activeWsId || w.name === activeWsId) ?? workspaces[0],
+    [workspaces, activeWsId]
+  );
 
-  const loadWorkspaces = async () => {
+  const loadWorkspaces = useCallback(async () => {
     const list = await api.listWorkspaces();
     setWorkspaces(list);
-    if (list.length > 0 && !list.some((w) => w.id === activeWsId)) {
-      setActiveWsId(list[0].id);
-    }
-  };
+    setActiveWsId((prev) => {
+      if (prev && list.some((w) => w.id === prev)) return prev;
+      const byName = prev ? list.find((w) => w.name === prev) : undefined;
+      if (byName) return byName.id;
+      return list[0]?.id ?? '';
+    });
+  }, []);
 
   useEffect(() => {
     loadWorkspaces();
@@ -125,7 +197,50 @@ function Shell() {
       .then((r) => (r.ok ? r.json() : null))
       .then((h) => h && setHealth(h))
       .catch(() => {});
-  }, []);
+  }, [loadWorkspaces]);
+
+  // Keep URL hash synchronized so browser refresh & multi-tab project views preserve state
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let nextHash = `#/${tab}`;
+    if (tab === 'projects') {
+      const wsSeg = activeWs?.id || activeWsId || 'default';
+      nextHash = `#/projects/${encodeURIComponent(wsSeg)}/${projectSubTab}`;
+    } else if (tab === 'environments') {
+      const wsSeg = activeWs?.id || activeWsId || 'default';
+      nextHash = `#/environments/${encodeURIComponent(wsSeg)}/${envSubView}`;
+    } else if (tab === 'access' && accessSubTab !== 'clients') {
+      nextHash = `#/access/${accessSubTab}`;
+    } else if (tab === 'extensions' && extSubTab !== 'mcps') {
+      nextHash = `#/extensions/${extSubTab}`;
+    }
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash);
+    }
+  }, [tab, activeWs?.id, activeWsId, projectSubTab, envSubView, accessSubTab, extSubTab]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHashRoute(window.location.hash);
+      if (!parsed) return;
+      setTab(parsed.tab);
+      if (parsed.wsKey && parsed.wsKey !== 'default') {
+        const matched = workspaces.find((w) => w.id === parsed.wsKey || w.name === parsed.wsKey);
+        if (matched) setActiveWsId(matched.id);
+      }
+      if (parsed.tab === 'projects' && parsed.sub && VALID_PROJECT_SUBS.includes(parsed.sub as ProjectSubTab)) {
+        setProjectSubTab(parsed.sub as ProjectSubTab);
+      } else if (parsed.tab === 'environments' && parsed.sub && VALID_ENV_VIEWS.includes(parsed.sub as EnvSubView)) {
+        setEnvSubView(parsed.sub as EnvSubView);
+      } else if (parsed.tab === 'access' && parsed.sub && VALID_ACCESS_SUBS.includes(parsed.sub as AccessSubTab)) {
+        setAccessSubTab(parsed.sub as AccessSubTab);
+      } else if (parsed.tab === 'extensions' && parsed.sub && VALID_EXT_SUBS.includes(parsed.sub as ExtSubTab)) {
+        setExtSubTab(parsed.sub as ExtSubTab);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [workspaces]);
 
   const handleNavigate = (target: string) => {
     if (target === 'data') {
@@ -148,8 +263,9 @@ function Shell() {
       setTab('environments');
       return;
     }
-    if (target === 'projects') {
-      setProjectSubTab('profile');
+    if (target === 'projects' || target.startsWith('projects:')) {
+      const sub = target.split(':')[1] as ProjectSubTab | undefined;
+      setProjectSubTab(sub || 'profile');
       setTab('projects');
       return;
     }
@@ -176,42 +292,154 @@ function Shell() {
       {
         label: '',
         items: [
-          { id: 'overview' as TabID, label: '总览', keywords: 'overview home dashboard telemetry 总览 统计 路由', icon: LayoutGrid, toneClass: 'text-sky-400', badge: '' },
+          {
+            id: 'overview' as TabID,
+            label: '总览',
+            keywords: 'overview home dashboard telemetry 总览 统计 路由',
+            icon: LayoutGrid,
+            toneClass: 'text-sky-400',
+            badge: '',
+          },
         ],
       },
       {
-        label: '资产',
+        label: '资产池',
         items: [
-          { id: 'databases' as TabID, label: '数据库', keywords: 'db database sql postgres mysql clickhouse mssql oracle mongodb sqlite redis schema 数据库 缓存', icon: Database, toneClass: 'text-sky-400', badge: '' },
-          { id: 'search' as TabID, label: '检索', keywords: 'search elasticsearch es solr index core mapping 检索 索引', icon: Search, toneClass: 'text-violet-400', badge: '' },
-          { id: 'servers' as TabID, label: '服务器', keywords: 'ssh server docker sftp pty terminal 服务器 容器 终端', icon: Server, toneClass: 'text-emerald-400', badge: '' },
+          {
+            id: 'databases' as TabID,
+            label: '数据库',
+            keywords: 'db database sql postgres mysql clickhouse mssql oracle mongodb sqlite redis schema 数据库 缓存',
+            icon: Database,
+            toneClass: 'text-sky-400',
+            badge: '',
+          },
+          {
+            id: 'search' as TabID,
+            label: '检索',
+            keywords: 'search elasticsearch es solr index core mapping 检索 索引',
+            icon: Search,
+            toneClass: 'text-violet-400',
+            badge: '',
+          },
+          {
+            id: 'servers' as TabID,
+            label: '服务器',
+            keywords: 'ssh server docker sftp pty terminal 服务器 容器 终端',
+            icon: Server,
+            toneClass: 'text-emerald-400',
+            badge: '',
+          },
         ],
       },
       {
         label: '工作区',
         items: [
-          { id: 'projects' as TabID, label: '项目', keywords: 'project workspace git svn code plan runbook 项目 代码 规划 知识库 画像', icon: FolderGit2, toneClass: 'text-indigo-400', badge: workspaces.length > 0 ? String(workspaces.length) : '' },
-          { id: 'environments' as TabID, label: '环境', keywords: 'environment runtime conda python jdk node go service secret env 环境 服务 密钥 工具链 联调', icon: Layers, toneClass: 'text-teal-400', badge: '' },
+          {
+            id: 'projects' as TabID,
+            label: '项目',
+            keywords: 'project workspace git svn code plan runbook 项目 代码 图谱 规划 知识库',
+            icon: FolderGit2,
+            toneClass: 'text-indigo-400',
+            badge: workspaces.length > 0 ? String(workspaces.length) : '',
+          },
+          {
+            id: 'environments' as TabID,
+            label: '环境',
+            keywords: 'environment runtime conda python jdk node go service secret env 环境 服务 密钥 工具链 联调',
+            icon: Layers,
+            toneClass: 'text-teal-400',
+            badge: '',
+          },
         ],
       },
       {
         label: '网关',
         items: [
-          { id: 'extensions' as TabID, label: '扩展', keywords: 'ext mcp upstream custom http cli tool playground 扩展 插件 自定义 工具 演练场', icon: Blocks, toneClass: 'text-amber-400', badge: '' },
-          { id: 'access' as TabID, label: '接入', keywords: 'mcp token skill audit link agent 接入 审计', icon: ShieldCheck, toneClass: 'text-rose-400', badge: '' },
+          {
+            id: 'extensions' as TabID,
+            label: '扩展',
+            keywords: 'ext mcp upstream custom http cli tool playground 扩展 插件 自定义 工具 演练场',
+            icon: Blocks,
+            toneClass: 'text-amber-400',
+            badge: '',
+          },
+          {
+            id: 'access' as TabID,
+            label: '接入',
+            keywords: 'mcp token skill audit link agent 接入 审计',
+            icon: ShieldCheck,
+            toneClass: 'text-rose-400',
+            badge: '',
+          },
         ],
       },
     ],
     [workspaces.length]
   );
 
-  const flatNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
+  const cmdEntries = useMemo(() => {
+    const pages = navGroups.flatMap((g) =>
+      g.items.map((it) => ({
+        key: `nav:${it.id}`,
+        label: it.label,
+        hint: '页面',
+        keywords: it.keywords,
+        icon: it.icon,
+        toneClass: it.toneClass,
+        run: () => setTab(it.id),
+      }))
+    );
+    const shortcuts = [
+      {
+        key: 'sub:codegraph',
+        label: '代码图谱与目录树',
+        hint: '项目 · 代码',
+        keywords: 'code graph tree ast directory symbol 代码图谱 目录树 依赖',
+        icon: Code2,
+        toneClass: 'text-indigo-400',
+        run: () => handleNavigate('code'),
+      },
+      {
+        key: 'sub:services',
+        label: '本地服务控制台',
+        hint: '环境 · 服务',
+        keywords: 'service process runner logs 本地服务 进程 日志',
+        icon: Terminal,
+        toneClass: 'text-emerald-400',
+        run: () => handleNavigate('environments:services'),
+      },
+      {
+        key: 'sub:vars',
+        label: '环境变量与密钥库',
+        hint: '环境 · 变量',
+        keywords: 'env secret variable dotenv 环境变量 密钥',
+        icon: KeyRound,
+        toneClass: 'text-amber-400',
+        run: () => handleNavigate('environments:vars'),
+      },
+    ];
+    const wsEntries = workspaces.map((w) => ({
+      key: `ws:${w.id}`,
+      label: `切换项目：${w.name}`,
+      hint: w.path,
+      keywords: `project workspace ${w.name.toLowerCase()} ${w.path.toLowerCase()}`,
+      icon: FolderGit2,
+      toneClass: 'text-indigo-400',
+      run: () => {
+        setActiveWsId(w.id);
+        setTab('projects');
+      },
+    }));
+    return [...pages, ...shortcuts, ...wsEntries];
+  }, [navGroups, workspaces]);
 
   const filteredCmds = useMemo(() => {
     const q = cmdQuery.trim().toLowerCase();
-    if (!q) return flatNavItems;
-    return flatNavItems.filter((it) => it.label.toLowerCase().includes(q) || it.keywords.includes(q));
-  }, [cmdQuery, flatNavItems]);
+    if (!q) return cmdEntries.slice(0, 12);
+    return cmdEntries.filter(
+      (it) => it.label.toLowerCase().includes(q) || it.keywords.includes(q) || it.hint.toLowerCase().includes(q)
+    );
+  }, [cmdQuery, cmdEntries]);
 
   useEffect(() => {
     setCmdIdx(0);
@@ -242,7 +470,7 @@ function Shell() {
       }
       if (e.key === 'Enter' && filteredCmds[cmdIdx]) {
         e.preventDefault();
-        setTab(filteredCmds[cmdIdx].id);
+        filteredCmds[cmdIdx].run();
         setCmdOpen(false);
       }
     };
@@ -290,39 +518,43 @@ function Shell() {
     }
   };
 
+  const showWorkspaceCrumb =
+    activeWs && (tab === 'overview' || tab === 'projects' || tab === 'environments' || tab === 'access');
+
   return (
-    <div className="h-[100dvh] w-screen overflow-hidden flex select-none">
-      {/* Left Navigation Sidebar (Clean Grouped Hierarchy: Overview | Global Pool | Projects | Gateway) */}
+    <div className="h-[100dvh] w-screen overflow-hidden flex select-none bg-[var(--bg-base)]">
+      {/* Left Navigation Sidebar — Unified Inverted-L Recessed Chrome */}
       <aside
         className={`${
-          sidebarCollapsed ? 'w-[68px] px-2.5' : 'w-[228px] px-3.5'
-        } shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/88 backdrop-blur-md flex flex-col justify-between py-4 z-20 transition-[width] duration-200 ease-out`}
+          sidebarCollapsed ? 'w-[58px] px-2' : 'w-[208px] px-3'
+        } shrink-0 bg-[var(--bg-sidebar)] flex flex-col justify-between py-3 z-20 transition-[width] duration-200 ease-out`}
       >
-        <div className="space-y-5">
-          {/* Brand Mark */}
-          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-2.5 px-1.5'} pt-0.5`}>
+        <div className="space-y-4">
+          {/* Brand Header */}
+          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-2.5 px-1.5'} h-[34px]`}>
             <AppTooltip content="Devgent Box · MCP Gateway" side="right" disabled={!sidebarCollapsed}>
               <button
                 type="button"
                 onClick={() => setTab('overview')}
-                className="rounded-xl transition hover:scale-[1.03] active:scale-[0.97] shrink-0 cursor-pointer shadow-sm"
+                className="rounded-lg transition hover:scale-[1.03] active:scale-[0.97] shrink-0 cursor-pointer"
               >
-                <BrandMark size={34} />
+                <BrandMark size={28} />
               </button>
             </AppTooltip>
             {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <div className="text-[16px] font-semibold tracking-tight leading-tight truncate text-[var(--text-main)]">Devgent Box</div>
-                <div className="text-[11px] font-medium tracking-wide text-[var(--text-muted)] leading-tight mt-0.5">MCP Gateway</div>
+              <div className="min-w-0 flex items-baseline gap-1.5">
+                <span className="text-[14.5px] font-semibold tracking-tight truncate text-[var(--text-main)]">
+                  Devgent Box
+                </span>
               </div>
             )}
           </div>
 
-          <nav className="space-y-4">
+          <nav className="space-y-3.5">
             {navGroups.map((group, gi) => (
-              <div key={gi} className="space-y-1">
+              <div key={gi} className="space-y-0.5">
                 {!sidebarCollapsed && group.label && (
-                  <div className="px-3 pb-1 text-[12px] font-medium text-[var(--text-muted)]">
+                  <div className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-[var(--text-muted)]">
                     {group.label}
                   </div>
                 )}
@@ -334,29 +566,30 @@ function Shell() {
                       <button
                         onClick={() => setTab(item.id)}
                         className={`relative w-full flex items-center ${
-                          sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between px-3 py-2.5'
-                        } rounded-xl text-[15px] font-medium transition-colors cursor-pointer ${
-                          isAct ? 'text-[var(--text-main)]' : 'text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)]'
+                          sidebarCollapsed ? 'justify-center px-0 py-2' : 'justify-between px-2.5 py-1.5'
+                        } rounded-lg text-[13.5px] transition-colors cursor-pointer ${
+                          isAct
+                            ? 'font-medium text-[var(--text-main)]'
+                            : 'font-normal text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         {isAct && (
                           <motion.span
                             layoutId="sidebar-active-pill"
                             transition={SPRING_SNAPPY}
-                            className="absolute inset-0 rounded-xl bg-[var(--pill-bg)] border border-[var(--pill-active-border)] shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
-                          >
-                            <span
-                              className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full shadow-[0_0_10px_var(--accent-primary)]"
-                              style={{ backgroundColor: 'var(--accent-primary)' }}
-                            />
-                          </motion.span>
+                            className="absolute inset-0 rounded-lg bg-[var(--sidebar-active-bg)] border border-[var(--pill-active-border)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                          />
                         )}
-                        <span className="relative z-10 flex items-center gap-3">
-                          <Icon className={`w-[18px] h-[18px] transition-colors ${isAct ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'}`} />
+                        <span className="relative z-10 flex items-center gap-2.5">
+                          <Icon
+                            className={`w-[16px] h-[16px] transition-colors ${
+                              isAct ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'
+                            }`}
+                          />
                           {!sidebarCollapsed && item.label}
                         </span>
                         {!sidebarCollapsed && item.badge && (
-                          <span className="relative z-10 text-[12.5px] font-mono-num text-[var(--text-muted)]">
+                          <span className="relative z-10 text-[11.5px] font-mono-num px-1.5 py-0.2 rounded bg-[var(--bg-hover)] text-[var(--text-muted)]">
                             {item.badge}
                           </span>
                         )}
@@ -369,11 +602,13 @@ function Shell() {
           </nav>
         </div>
 
-        <div className="pt-3 border-t border-[var(--border-subtle)]/70">
+        <div className="pt-2.5 border-t border-[var(--border-subtle)]/60">
           <AppTooltip
             content={
               sidebarCollapsed
-                ? `设置 · ${health?.status === 'ok' ? '运行中' : '离线'} ${health?.version ? `v${health.version.replace(/^v/i, '')}` : ''}`
+                ? `设置 · ${health?.status === 'ok' ? '运行中' : '离线'} ${
+                    health?.version ? `v${health.version.replace(/^v/i, '')}` : ''
+                  }`
                 : undefined
             }
             side="right"
@@ -382,27 +617,27 @@ function Shell() {
             <button
               type="button"
               onClick={() => openSettings('appearance')}
-              className={`group w-full rounded-xl transition-colors cursor-pointer flex items-center ${
+              className={`group w-full rounded-lg transition-colors cursor-pointer flex items-center ${
                 sidebarCollapsed
-                  ? 'justify-center px-0 py-2.5 hover:bg-[var(--bg-hover)]'
-                  : 'justify-between px-3 py-2.5 hover:bg-[var(--bg-hover)]'
+                  ? 'justify-center px-0 py-2 hover:bg-[var(--bg-hover)]'
+                  : 'justify-between px-2.5 py-1.5 hover:bg-[var(--bg-hover)]'
               } text-[var(--text-sub)] hover:text-[var(--text-main)]`}
             >
-              <span className="flex items-center gap-3 min-w-0">
+              <span className="flex items-center gap-2.5 min-w-0">
                 <span className="relative flex items-center justify-center shrink-0">
-                  <Settings className="w-[18px] h-[18px] text-[var(--text-muted)] group-hover:text-[var(--text-main)] transition-colors" />
+                  <Settings className="w-[15.5px] h-[15.5px] text-[var(--text-muted)] group-hover:text-[var(--text-main)] transition-colors" />
                   {sidebarCollapsed && (
                     <span
-                      className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[var(--bg-sidebar)] ${
+                      className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full ring-2 ring-[var(--bg-sidebar)] ${
                         health?.status === 'ok' ? 'bg-emerald-500' : 'bg-zinc-500'
                       }`}
                     />
                   )}
                 </span>
-                {!sidebarCollapsed && <span className="text-[14.5px] font-medium">设置</span>}
+                {!sidebarCollapsed && <span className="text-[13.5px]">设置</span>}
               </span>
               {!sidebarCollapsed && (
-                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-code text-[var(--text-muted)] shrink-0">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-code text-[var(--text-muted)] shrink-0">
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
                       health?.status === 'ok' ? 'bg-emerald-500' : 'bg-zinc-500'
@@ -416,62 +651,88 @@ function Shell() {
         </div>
       </aside>
 
-      {/* Main Content — True Single-Viewport 100dvh Shell */}
+      {/* Right Column: Top Inverted-L Header + Inset Elevated Workspace Sheet */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <header className="h-[56px] shrink-0 px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-header)]/86 backdrop-blur-md flex items-center justify-between gap-4 z-10">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-[46px] shrink-0 px-3 sm:px-4 bg-[var(--bg-header)] flex items-center justify-between gap-3 z-10">
+          <div className="flex items-center gap-2 min-w-0">
             <AppTooltip content={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'} side="bottom">
-              <motion.button
-                whileTap={{ scale: 0.94 }}
+              <button
+                type="button"
                 onClick={() => setSidebarCollapsed((c) => !c)}
-                className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0"
+                className="w-7 h-7 rounded-md hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0"
               >
                 {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-              </motion.button>
+              </button>
             </AppTooltip>
-            <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-main)]">{PAGE_TITLES[tab]}</h1>
+
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-[14.5px] font-semibold tracking-tight text-[var(--text-main)]">
+                {PAGE_TITLES[tab]}
+              </h1>
+              {showWorkspaceCrumb && (
+                <>
+                  <span className="text-[var(--text-muted)]/55 text-[13px]">/</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (tab !== 'projects' && tab !== 'environments') setTab('projects');
+                      else setCmdOpen(true);
+                    }}
+                    title={`当前工作区：${activeWs.path}`}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-hover)] hover:bg-[var(--sidebar-active-bg)] text-[12.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer max-w-[180px]"
+                  >
+                    <FolderGit2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                    <span className="truncate">{activeWs.name}</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <motion.button
-              whileTap={{ scale: 0.98 }}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
               onClick={() => setCmdOpen(true)}
-              className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[13.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              className="h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-3 transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-1.5">
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" /> 搜索
+                <Search className="w-3.5 h-3.5" />
+                <span>快速跳转...</span>
               </span>
-              <kbd className="font-code text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-sub)]">{shortcutLabel}</kbd>
-            </motion.button>
+              <kbd className="font-code text-[10.5px] px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                {shortcutLabel}
+              </kbd>
+            </button>
 
-            <AppTooltip content={isLight ? '暗色模式' : '亮色模式'} side="bottom">
-              <motion.button
-                whileTap={{ scale: 0.94 }}
+            <AppTooltip content={isLight ? '切换暗色模式' : '切换亮色模式'} side="bottom">
+              <button
+                type="button"
                 onClick={toggleTheme}
-                className="w-8.5 h-8.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+                className="w-7 h-7 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
               >
-                {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-              </motion.button>
+                {isLight ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+              </button>
             </AppTooltip>
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 flex flex-col overflow-hidden px-5 py-4">
-          <div className="w-full max-w-[1840px] mx-auto flex-1 min-h-0 flex flex-col overflow-hidden">
+        {/* Inset Elevated Workspace Sheet (Linear-grade visual separation from global chrome) */}
+        <main className="flex-1 min-h-0 flex flex-col overflow-hidden lg:mr-2.5 lg:mb-2.5 rounded-tl-xl lg:rounded-xl border-t lg:border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 sm:px-5 py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+          <div className="w-full max-w-[1860px] mx-auto flex-1 min-h-0 flex flex-col overflow-hidden">
             <AnimatePresence mode="wait">
               <motion.div
                 key={tab}
-                initial={{ opacity: 0, y: 4 }}
+                initial={{ opacity: 0, y: 3 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
+                transition={{ duration: 0.12, ease: EASE_OUT_EXPO }}
                 className="flex-1 min-h-0 flex flex-col overflow-hidden"
               >
                 <Suspense
                   fallback={
-                    <div className="flex-1 min-h-0 p-4 space-y-3">
-                      <div className="h-12 rounded-2xl shimmer-skeleton" />
-                      <div className="h-64 rounded-2xl shimmer-skeleton" />
+                    <div className="flex-1 min-h-0 p-3 space-y-3">
+                      <div className="h-10 rounded-xl shimmer-skeleton" />
+                      <div className="h-64 rounded-xl shimmer-skeleton" />
                     </div>
                   }
                 >
@@ -534,8 +795,8 @@ function Shell() {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.15, ease: EASE_OUT_EXPO }}
-                className="fixed inset-0 z-[70] flex items-start justify-center pt-[14vh] px-4 bg-black/52 backdrop-blur-[3px]"
+                transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
+                className="fixed inset-0 z-[70] flex items-start justify-center pt-[13vh] px-4 bg-black/48 backdrop-blur-[2px]"
                 onClick={(e) => {
                   if (e.target === e.currentTarget) setCmdOpen(false);
                 }}
@@ -544,41 +805,43 @@ function Shell() {
                   role="dialog"
                   aria-modal="true"
                   aria-label="快捷导航"
-                  initial={{ opacity: 0, scale: 0.965, y: -8 }}
+                  initial={{ opacity: 0, scale: 0.97, y: -6 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.97, y: -6 }}
-                  transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-                  className="w-full max-w-lg rounded-2xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden"
+                  exit={{ opacity: 0, scale: 0.98, y: -4 }}
+                  transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                  className="w-full max-w-lg rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden"
                   style={{ boxShadow: 'var(--popover-shadow)' }}
                 >
-                  <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center gap-3">
+                  <div className="px-3.5 py-3 border-b border-[var(--border-subtle)] flex items-center gap-2.5">
                     <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                     <input
                       ref={cmdInputRef}
                       value={cmdQuery}
                       onChange={(e) => setCmdQuery(e.target.value)}
-                      placeholder="搜索页面或功能..."
-                      className="w-full bg-transparent text-[14.5px] text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
+                      placeholder="搜索页面、代码图谱或切换项目工作区..."
+                      className="w-full bg-transparent text-[13.5px] text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
                     />
-                    <kbd className="text-[11px] font-mono-num px-1.5 py-0.5 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]">ESC</kbd>
+                    <kbd className="text-[10.5px] font-mono-num px-1.5 py-0.5 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                      ESC
+                    </kbd>
                   </div>
-                  <div className="p-2 text-[14px] space-y-0.5">
+                  <div className="p-1.5 max-h-[340px] overflow-y-auto text-[13.5px] space-y-0.5">
                     {filteredCmds.length === 0 ? (
-                      <div className="py-6 text-center text-[13px] text-[var(--text-muted)]">无匹配项</div>
+                      <div className="py-6 text-center text-[12.5px] text-[var(--text-muted)]">无匹配页面或项目</div>
                     ) : (
                       filteredCmds.map((it, idx) => {
                         const Icon = it.icon;
                         const active = idx === cmdIdx;
                         return (
                           <button
-                            key={it.id}
+                            key={it.key}
                             type="button"
                             onMouseEnter={() => setCmdIdx(idx)}
                             onClick={() => {
-                              setTab(it.id);
+                              it.run();
                               setCmdOpen(false);
                             }}
-                            className={`relative w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
+                            className={`relative w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                               active ? 'text-[var(--text-main)]' : 'text-[var(--text-sub)]'
                             }`}
                           >
@@ -586,14 +849,16 @@ function Shell() {
                               <motion.span
                                 layoutId="cmd-palette-active"
                                 transition={SPRING_SNAPPY}
-                                className="absolute inset-0 rounded-xl bg-[var(--pill-bg)] border border-[var(--pill-active-border)]"
+                                className="absolute inset-0 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)]"
                               />
                             )}
-                            <span className="relative z-10 flex items-center gap-3">
-                              <Icon className={`w-4 h-4 ${it.toneClass}`} />
-                              <span className="font-medium">{it.label}</span>
+                            <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                              <Icon className={`w-4 h-4 shrink-0 ${it.toneClass}`} />
+                              <span className="font-medium truncate">{it.label}</span>
                             </span>
-                            <span className="relative z-10 text-[11.5px] font-code text-[var(--text-muted)]">{it.id}</span>
+                            <span className="relative z-10 text-[11.5px] font-code text-[var(--text-muted)] truncate max-w-[180px]">
+                              {it.hint}
+                            </span>
                           </button>
                         );
                       })
@@ -603,16 +868,16 @@ function Shell() {
               </motion.div>
             )}
           </AnimatePresence>,
-          document.body,
+          document.body
         )}
 
-      {/* Add Project Workspace Centered Modal + Native/Built-in Local Folder Picker */}
+      {/* Add Project Workspace Centered Modal */}
       <CenterModal
         open={wsDrawerOpen}
         title="新增项目"
         onClose={() => setWsDrawerOpen(false)}
         footer={
-          <div className="flex justify-end gap-2.5">
+          <div className="flex justify-end gap-2">
             <SecondaryButton onClick={() => setWsDrawerOpen(false)}>取消</SecondaryButton>
             <PrimaryButton onClick={createWs}>创建项目</PrimaryButton>
           </div>
@@ -620,22 +885,27 @@ function Shell() {
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">本地仓库路径</label>
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">本地仓库路径</label>
             <div className="flex items-center gap-2">
               <input
                 value={newWsPath}
                 onChange={(e) => setNewWsPath(e.target.value)}
                 placeholder="/home/user/project/my-service"
-                className="field-input font-mono-num flex-1"
+                className="field-input font-code flex-1"
               />
-              <SecondaryButton onClick={() => setFolderPickerOpen(true)} className="shrink-0 py-2.5">
+              <SecondaryButton onClick={() => setFolderPickerOpen(true)} className="shrink-0">
                 <FolderOpen className="w-4 h-4 text-indigo-400" /> 选择文件夹
               </SecondaryButton>
             </div>
           </div>
           <div>
-            <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">显示名称（可选）</label>
-            <input value={newWsName} onChange={(e) => setNewWsName(e.target.value)} placeholder="默认使用目录名" className="field-input font-mono-num" />
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">显示名称（可选）</label>
+            <input
+              value={newWsName}
+              onChange={(e) => setNewWsName(e.target.value)}
+              placeholder="默认使用目录名"
+              className="field-input"
+            />
           </div>
         </div>
       </CenterModal>

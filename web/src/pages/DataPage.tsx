@@ -7,6 +7,8 @@ import {
   Copy,
   Database,
   Layers,
+  Lock,
+  LockOpen,
   Pencil,
   Play,
   Plus,
@@ -25,6 +27,7 @@ import {
   FormField,
   FormSection,
   GlassCard,
+  HoldConfirmButton,
   PaginationBar,
   PrimaryButton,
   SearchableCombobox,
@@ -36,6 +39,63 @@ import { RecordDetailModal } from '../components/RecordDetailModal';
 import { DatabaseTargetPicker } from '../components/ResourcePickers';
 import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import { RedisBrowser } from '../components/RedisBrowser';
+
+
+function inferSqlColumnBadge(
+  colName: string,
+  rows: any[][],
+  colIdx: number,
+  schemaMap: Map<string, ColumnInfo>,
+): { tag: string; cls: string; isPK: boolean } {
+  const sc = schemaMap.get(colName);
+  const rawType = (sc?.type || '').toLowerCase();
+  const isPK = Boolean(sc?.primary_key);
+
+  const classifyByType = (t: string): { tag: string; cls: string } | null => {
+    if (!t) return null;
+    if (t.includes('json')) return { tag: '{}', cls: 'text-violet-500 bg-violet-500/10' };
+    if (t.includes('bool')) return { tag: 'T/F', cls: 'text-amber-500 bg-amber-500/10' };
+    if (t.includes('uuid')) return { tag: 'UUID', cls: 'text-indigo-500 bg-indigo-500/10' };
+    if (t.includes('time') || t.includes('date')) return { tag: 'TIME', cls: 'text-emerald-500 bg-emerald-500/10' };
+    if (/(int|numeric|decimal|float|double|real|serial|number)/.test(t)) {
+      return { tag: '123', cls: 'text-sky-500 bg-sky-500/10' };
+    }
+    if (/(char|text|clob|string|citext)/.test(t)) {
+      return { tag: 'Abc', cls: 'text-[var(--text-muted)] bg-[var(--bg-subtle)]' };
+    }
+    return null;
+  };
+
+  const fromSchema = classifyByType(rawType);
+  if (fromSchema) return { ...fromSchema, isPK };
+
+  for (let i = 0; i < Math.min(rows.length, 16); i++) {
+    const v = rows[i]?.[colIdx];
+    if (v === null || v === undefined || v === '') continue;
+    if (typeof v === 'boolean') return { tag: 'T/F', cls: 'text-amber-500 bg-amber-500/10', isPK };
+    if (typeof v === 'number') return { tag: '123', cls: 'text-sky-500 bg-sky-500/10', isPK };
+    if (typeof v === 'object') return { tag: '{}', cls: 'text-violet-500 bg-violet-500/10', isPK };
+    const s = String(v).trim();
+    if (/^\d{4}-\d{2}-\d{2}([T\s]\d{2}:\d{2})?/.test(s)) {
+      return { tag: 'TIME', cls: 'text-emerald-500 bg-emerald-500/10', isPK };
+    }
+    if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+      return { tag: '{}', cls: 'text-violet-500 bg-violet-500/10', isPK };
+    }
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) {
+      return { tag: 'UUID', cls: 'text-indigo-500 bg-indigo-500/10', isPK };
+    }
+    return { tag: 'Abc', cls: 'text-[var(--text-muted)] bg-[var(--bg-subtle)]', isPK };
+  }
+
+  if (colName === 'id' || colName.endsWith('_id')) {
+    return { tag: 'ID', cls: 'text-indigo-500 bg-indigo-500/10', isPK };
+  }
+  if (colName.endsWith('_at') || colName.includes('time') || colName.includes('date')) {
+    return { tag: 'TIME', cls: 'text-emerald-500 bg-emerald-500/10', isPK };
+  }
+  return { tag: 'Abc', cls: 'text-[var(--text-muted)] bg-[var(--bg-subtle)]', isPK };
+}
 
 const EMPTY_DB_FORM = {
   id: '',
@@ -867,18 +927,55 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     {active.kind === 'sqlite' ? active.db_name : `${active.host}:${active.port}`}
                   </span>
                   {active.kind !== 'redis' && (
-                    <button
-                      type="button"
-                      onClick={() => openEdit(active)}
-                      title="点击在编辑抽屉中切换只读 / 允许写入开关"
-                      className={`btn-press px-2.5 py-1.5 rounded-xl border text-[12px] font-medium cursor-pointer ${
-                        active.readonly
-                          ? 'border-[var(--border-subtle)] text-[var(--text-sub)] hover:border-[var(--border-bright)]'
-                          : 'border-amber-500/45 bg-amber-500/12 text-amber-500'
-                      }`}
-                    >
-                      {active.readonly ? '只读' : '可写'}
-                    </button>
+                    active.readonly ? (
+                      <HoldConfirmButton
+                        tone="amber"
+                        holdMs={1200}
+                        icon={<Lock className="w-3 h-3" />}
+                        label="只读"
+                        holdLabel="解锁中..."
+                        title="长按 1.2 秒解锁 Agent 写入权限（中途松手自动弹回防误触）"
+                        onConfirm={async () => {
+                          try {
+                            await api.updateDatabase(active.id, {
+                              ...active,
+                              password: '',
+                              clear_password: false,
+                              readonly: false,
+                            } as any);
+                            dbViewCache.delete(active.id);
+                            await reload();
+                            toast(`已解锁 ${active.alias} 写入权限（点击可一键锁回只读）`, 'info');
+                          } catch (e: any) {
+                            toast(e.message || '切换失败', 'err');
+                          }
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await api.updateDatabase(active.id, {
+                              ...active,
+                              password: '',
+                              clear_password: false,
+                              readonly: true,
+                            } as any);
+                            dbViewCache.delete(active.id);
+                            await reload();
+                            toast(`已恢复 ${active.alias} 只读保护`);
+                          } catch (e: any) {
+                            toast(e.message || '切换失败', 'err');
+                          }
+                        }}
+                        title="当前允许 Agent 写入 · 点击立即锁回只读保护"
+                        className="btn-press px-2.5 py-1.5 rounded-xl border border-amber-500/45 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <LockOpen className="w-3 h-3" />
+                        可写 · 锁回
+                      </button>
+                    )
                   )}
                   <button
                     onClick={() => setEphOpen(true)}
@@ -998,7 +1095,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                 {sqlTab === 'query' && (
                   <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
                     {/* Left Compact Database / Schema & Table Explorer (3 cols, viewport-locked) */}
-                    <GlassCard className="lg:col-span-3 h-full min-h-0 p-4 flex flex-col gap-3 overflow-hidden">
+                    <GlassCard className="lg:col-span-3 h-full min-h-0 p-3.5 flex flex-col gap-3 overflow-hidden !bg-[var(--bg-tree)]">
                       {isTwoLevelCatalog(active.kind) ? (
                         <div className="space-y-2.5 shrink-0">
                           <div className="space-y-1.5">
@@ -1124,7 +1221,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                                 onClick={() => inspectTable(t.name)}
                                 className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 transition cursor-pointer ${
                                   sel
-                                    ? 'bg-sky-500/14 text-[var(--accent-cyan)] font-semibold'
+                                    ? 'bg-[var(--bg-surface-solid)] text-[var(--text-main)] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-[var(--accent-border)]'
                                     : 'text-[var(--text-sub)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)]'
                                 }`}
                               >
@@ -1238,7 +1335,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                                 在左侧点击任意数据表查看字段结构与注释
                               </div>
                             ) : (
-                              <table className="w-full text-left border-collapse font-mono-num text-[13px]">
+                              <table className="data-grid-table w-full text-left border-collapse font-mono-num text-[13px]">
                                 <thead className="bg-[var(--bg-surface-solid)] text-[var(--text-muted)] sticky top-0 z-10">
                                   <tr>
                                     <th className="py-2.5 px-4 border-b border-[var(--border-subtle)]">字段</th>
@@ -1340,7 +1437,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                             <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
                               <div className="shrink-0 flex items-center justify-between flex-wrap gap-2 text-[12px] font-mono-num text-[var(--text-muted)]">
                                 <span>
-                                  {queryRes.row_count} rows · {queryRes.duration_ms}ms
+                                  {queryRes.row_count} rows · {queryRes.columns.length} cols · {queryRes.duration_ms}ms
                                   {queryRes.masked_cols?.length ? ` · 脱敏(${queryRes.masked_cols.join(',')})` : ''}
                                 </span>
                                 <div className="flex items-center gap-2">
@@ -1363,15 +1460,38 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                                 </div>
                               </div>
                               <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
-                                <table className="w-full text-left border-collapse font-mono-num text-[14px]">
+                                <table className="data-grid-table w-full text-left border-collapse font-mono-num text-[13.5px]">
                                   <thead className="bg-[var(--bg-surface-solid)] text-[var(--text-muted)] sticky top-0 z-10">
                                     <tr>
-                                      <th className="py-2.5 px-3 border-b border-[var(--border-subtle)] w-12 text-right">#</th>
-                                      {queryRes.columns.map((c: string) => (
-                                        <th key={c} className="py-2.5 px-3.5 border-b border-[var(--border-subtle)] whitespace-nowrap">
-                                          {c}
-                                        </th>
-                                      ))}
+                                      <th className="grid-idx-col py-2 px-3 border-b border-[var(--border-subtle)] w-12 text-right">#</th>
+                                      {(() => {
+                                        const schemaMap = new Map<string, ColumnInfo>(columns.map((col) => [col.name, col]));
+                                        const maskedSet = new Set<string>(queryRes.masked_cols ?? []);
+                                        return queryRes.columns.map((c: string, cIdx: number) => {
+                                          const badge = inferSqlColumnBadge(c, allRows, cIdx, schemaMap);
+                                          const isMasked = maskedSet.has(c);
+                                          return (
+                                            <th key={c} className="py-2 px-3.5 border-b border-[var(--border-subtle)] whitespace-nowrap">
+                                              <div className="inline-flex items-center gap-1.5">
+                                                <span className="text-[var(--text-main)] font-semibold">{c}</span>
+                                                {badge.isPK && (
+                                                  <span className="px-1 py-0.5 rounded text-[9.5px] leading-none font-code font-semibold bg-amber-500/15 text-amber-500">
+                                                    PK
+                                                  </span>
+                                                )}
+                                                <span className={`px-1 py-0.5 rounded text-[9.5px] leading-none font-code font-medium ${badge.cls}`}>
+                                                  {badge.tag}
+                                                </span>
+                                                {isMasked && (
+                                                  <span className="px-1 py-0.5 rounded text-[9.5px] leading-none font-sans bg-emerald-500/12 text-emerald-500">
+                                                    脱敏
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </th>
+                                          );
+                                        });
+                                      })()}
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -1397,11 +1517,17 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                                           title="点击查看完整行数据详情"
                                           className="hover:bg-sky-500/10 cursor-pointer transition-colors"
                                         >
-                                          <td className="py-2.5 px-3 text-[var(--text-muted)] text-right select-none">{pageStart + idx + 1}</td>
+                                          <td className="grid-idx-col py-2 px-3 text-[var(--text-muted)] text-right select-none">{pageStart + idx + 1}</td>
                                           {row.map((cell, ci) => (
-                                            <td key={ci} className="py-2.5 px-3.5 max-w-[320px] truncate">
+                                            <td key={ci} className="py-2 px-3.5 max-w-[320px] truncate">
                                               {cell === null || cell === undefined ? (
-                                                <span className="text-[var(--text-muted)] italic">NULL</span>
+                                                <span className="inline-block px-1.5 py-0.5 rounded text-[10.5px] leading-none font-code italic text-[var(--text-muted)]/80 bg-[var(--bg-subtle)]/85 select-none">
+                                                  NULL
+                                                </span>
+                                              ) : cell === '' ? (
+                                                <span className="text-[11px] font-code text-[var(--text-muted)]/50 select-none" title="空字符串 ('')">
+                                                  ""
+                                                </span>
                                               ) : (
                                                 String(cell)
                                               )}
@@ -1452,7 +1578,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                       <GlassCard className="p-5 space-y-3">
                         <div className="text-[14.5px] font-semibold">当前活跃 / 慢查询 ({metrics.slow_queries.length})</div>
                         <div className="overflow-x-auto">
-                          <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                          <table className="data-grid-lite w-full text-left border-collapse font-mono-num text-[12.5px]">
                             <thead className="text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
                               <tr>
                                 <th className="py-2 pr-3">PID</th>

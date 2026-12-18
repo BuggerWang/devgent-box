@@ -605,10 +605,10 @@ export function SearchPage() {
                       {JSON.stringify(queryResult.hits, null, 2)}
                     </pre>
                   ) : (
-                    <table className="w-full text-left border-collapse text-[13.5px] font-mono-num">
+                    <table className="data-grid-table w-full text-left border-collapse text-[13.5px] font-mono-num">
                       <thead className="sticky top-0 z-10 bg-[var(--bg-surface-solid)] border-b border-[var(--border-subtle)]">
                         <tr>
-                          <th className="px-3 py-2 font-medium text-[var(--text-muted)] w-12 text-right">#</th>
+                          <th className="grid-idx-col px-3 py-2 font-medium text-[var(--text-muted)] w-12 text-right">#</th>
                           {tableCols.map((col) => (
                             <th key={col} className="px-3 py-2 font-medium text-[var(--text-muted)] whitespace-nowrap">
                               {col}
@@ -624,15 +624,26 @@ export function SearchPage() {
                             title="点击查看完整文档详情"
                             className="hover:bg-violet-500/10 cursor-pointer transition-colors"
                           >
-                            <td className="px-3 py-2 text-[var(--text-muted)] text-right select-none">
+                            <td className="grid-idx-col px-3 py-2 text-[var(--text-muted)] text-right select-none">
                               {(page - 1) * sizeVal + idx + 1}
                             </td>
                             {tableCols.map((col) => {
                               const v = row[col];
-                              const display = v === undefined || v === null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
                               return (
                                 <td key={col} className="px-3 py-2 max-w-[260px] truncate text-[var(--text-sub)]">
-                                  {display}
+                                  {v === undefined || v === null ? (
+                                    <span className="inline-block px-1.5 py-0.5 rounded text-[10.5px] leading-none font-code italic text-[var(--text-muted)]/80 bg-[var(--bg-subtle)]/85 select-none">
+                                      NULL
+                                    </span>
+                                  ) : v === '' ? (
+                                    <span className="text-[11px] font-code text-[var(--text-muted)]/50 select-none" title="空字符串 ('')">
+                                      ""
+                                    </span>
+                                  ) : typeof v === 'object' ? (
+                                    JSON.stringify(v)
+                                  ) : (
+                                    String(v)
+                                  )}
                                 </td>
                               );
                             })}
@@ -681,7 +692,7 @@ export function SearchPage() {
                   ) : filteredFields.length === 0 ? (
                     <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">暂无字段信息</div>
                   ) : (
-                    <table className="w-full text-left border-collapse text-[13px] font-mono-num">
+                    <table className="data-grid-table w-full text-left border-collapse text-[13px] font-mono-num">
                       <thead className="sticky top-0 bg-[var(--bg-surface-solid)] border-b border-[var(--border-subtle)]">
                         <tr>
                           <th className="px-4 py-2.5 text-[var(--text-muted)] font-medium">字段名</th>

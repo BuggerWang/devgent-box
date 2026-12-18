@@ -618,7 +618,7 @@ export function CodePage({
           {historyMode === 'commits' && (
             <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden">
               {/* Commit Timeline */}
-              <GlassCard className="lg:col-span-4 flex flex-col min-h-0 overflow-hidden">
+              <GlassCard className="lg:col-span-4 flex flex-col min-h-0 overflow-hidden !bg-[var(--bg-tree)]">
                 <div className="shrink-0 p-3 border-b border-[var(--border-subtle)] flex items-center gap-2">
                   <div className="relative flex-1">
                     <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />

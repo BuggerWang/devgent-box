@@ -183,6 +183,7 @@ export function ExtensionsPage({
   const [pgJsonText, setPgJsonText] = useState('{}');
   const [pgRunning, setPgRunning] = useState(false);
   const [pgResult, setPgResult] = useState<PlaygroundResult | null>(null);
+  const [pgViewMode, setPgViewMode] = useState<'wire' | 'json'>('wire');
 
   useEffect(() => {
     if (activeWorkspace?.id && !pgWsId) {
@@ -1021,6 +1022,16 @@ export function ExtensionsPage({
                             已省 ≈ {pgResult.saved_tokens} tok
                           </span>
                         )}
+                        {pgResult.wire_format === 'toon/v1' && (
+                          <span className="px-2 py-0.5 rounded-md bg-sky-500/12 text-sky-500 font-code text-[11.5px] font-medium">
+                            TOON{pgResult.rev ? ` · ${pgResult.rev}` : ''}
+                          </span>
+                        )}
+                        {pgResult.wire_format === 'unchanged' && (
+                          <span className="px-2 py-0.5 rounded-md bg-violet-500/12 text-violet-400 font-code text-[11.5px] font-medium">
+                            304 短路{pgResult.rev ? ` · ${pgResult.rev}` : ''}
+                          </span>
+                        )}
                         {pgResult.chunk_id && (
                           <button
                             type="button"
@@ -1038,24 +1049,54 @@ export function ExtensionsPage({
                           </button>
                         )}
                         {pgResult.privacy_summary && (
-                          <span className="text-[var(--text-muted)] truncate max-w-[300px]">
+                          <span className="text-[var(--text-muted)] truncate max-w-[320px]">
                             {pgResult.privacy_summary}
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const txt = pgResult.ok
-                            ? JSON.stringify(pgResult.data, null, 2)
-                            : pgResult.error || '';
-                          navigator.clipboard?.writeText(txt);
-                          toast('已复制响应内容');
-                        }}
-                        className="text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" /> 复制
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {pgResult.ok && pgResult.wire_text && (
+                          <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] p-0.5 text-[11.5px]">
+                            <button
+                              type="button"
+                              onClick={() => setPgViewMode('wire')}
+                              className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                                pgViewMode === 'wire'
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                              }`}
+                            >
+                              Agent 实收
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPgViewMode('json')}
+                              className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                                pgViewMode === 'json'
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                              }`}
+                            >
+                              原始 JSON
+                            </button>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = pgResult.ok
+                              ? pgViewMode === 'wire' && pgResult.wire_text
+                                ? pgResult.wire_text
+                                : JSON.stringify(pgResult.data, null, 2)
+                              : pgResult.error || '';
+                            navigator.clipboard?.writeText(txt);
+                            toast('已复制响应内容');
+                          }}
+                          className="text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" /> 复制
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1066,7 +1107,9 @@ export function ExtensionsPage({
                     {!pgResult
                       ? '等待执行...'
                       : pgResult.ok
-                      ? JSON.stringify(pgResult.data, null, 2)
+                      ? pgViewMode === 'wire' && pgResult.wire_text
+                        ? pgResult.wire_text
+                        : JSON.stringify(pgResult.data, null, 2)
                       : `Error: ${pgResult.error}${
                           pgResult.data ? `\n\n${JSON.stringify(pgResult.data, null, 2)}` : ''
                         }`}
