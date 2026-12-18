@@ -353,3 +353,40 @@ func itoaTest(n int) string {
 	}
 	return string(buf[pos:])
 }
+
+func TestGetFileCatalog(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/cat\n\ngo 1.24\n")
+	write("internal/core/store.go", "package core\nfunc LoadConfig() string { return \"ok\" }\n")
+	write("cmd/app/main.go", "package main\nimport \"example.com/cat/internal/core\"\nfunc main() { _ = core.LoadConfig() }\n")
+
+	eng, db, err := OpenStandalone(filepath.Join(t.TempDir(), "cat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := eng.IndexWorkspace(context.Background(), "ws_cat", dir, true); err != nil {
+		t.Fatalf("IndexWorkspace failed: %v", err)
+	}
+	cat, err := eng.GetFileCatalog("ws_cat")
+	if err != nil {
+		t.Fatalf("GetFileCatalog failed: %v", err)
+	}
+	if cat.TotalFiles < 2 || len(cat.Files) != cat.TotalFiles {
+		t.Fatalf("expected >=2 files in catalog, got %+v", cat)
+	}
+	if cat.TotalEdges == 0 || len(cat.Edges) == 0 {
+		t.Fatalf("expected resolved edges in catalog, got %+v", cat)
+	}
+}

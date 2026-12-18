@@ -23,6 +23,7 @@ func (s *Server) registerCodeAndPlanRoutes() {
 	// Pure-Go Tree-sitter CodeGraph & Local fast-context Search
 	s.mux.HandleFunc("POST /api/workspaces/{id}/codegraph/index", s.handleCodeGraphIndex)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/overview", s.handleCodeGraphOverview)
+	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/files", s.handleCodeGraphFiles)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/search", s.handleCodeGraphSearch)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/file", s.handleCodeGraphFile)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/trace", s.handleCodeGraphTrace)
@@ -91,6 +92,30 @@ func (s *Server) handleCodeGraphOverview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, ov)
+}
+
+func (s *Server) handleCodeGraphFiles(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if r.URL.Query().Get("auto") != "0" {
+		if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	cat, err := s.codegraph.GetFileCatalog(ws.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cat)
 }
 
 func (s *Server) handleCodeGraphSearch(w http.ResponseWriter, r *http.Request) {
