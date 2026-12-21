@@ -235,11 +235,22 @@ func (m *Manager) StartInEnv(svc store.ProjectService, envOverride string, human
 		}
 		seenGroups[grp] = true
 		envVars, _ := m.store.ListEnvVars(svc.WorkspaceID, grp, true)
+		if len(envVars) == 0 && resolvedEnv != nil && resolvedEnv.WorkspaceID != "" && resolvedEnv.WorkspaceID != svc.WorkspaceID {
+			envVars, _ = m.store.ListEnvVars(resolvedEnv.WorkspaceID, grp, true)
+		}
+		rawMap := make(map[string]string, len(envVars))
 		for _, ev := range envVars {
-			childEnv = append(childEnv, fmt.Sprintf("%s=%s", ev.VarKey, ev.Value))
+			rawMap[ev.VarKey] = ev.Value
+		}
+		if resolvedEnv != nil && len(rawMap) > 0 {
+			rawMap = m.store.ExpandEnvironmentVariableMap(rawMap, resolvedEnv, true)
+		}
+		for _, ev := range envVars {
+			val := rawMap[ev.VarKey]
+			childEnv = append(childEnv, fmt.Sprintf("%s=%s", ev.VarKey, val))
 			injectedCount++
-			if ev.IsSecret && len(ev.Value) >= 6 {
-				secretVals = append(secretVals, ev.Value)
+			if (ev.IsSecret || val != ev.Value) && len(val) >= 6 {
+				secretVals = append(secretVals, val)
 			}
 		}
 	}

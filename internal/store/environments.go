@@ -80,6 +80,10 @@ type Environment struct {
 	SortOrder       int                  `json:"sort_order"`
 	Note            string               `json:"note"`
 	CreatedAt       string               `json:"created_at"`
+	ReadOnlyLocked  bool                 `json:"read_only_locked"`
+	VerifyCmd       string               `json:"verify_cmd,omitempty"`
+	HealthURL       string               `json:"health_url,omitempty"`
+	IsBranch        bool                 `json:"is_branch,omitempty"`
 }
 
 // MountConfig captures per-environment target coordinate overrides without duplicating global assets.
@@ -94,6 +98,9 @@ type MountConfig struct {
 	Containers       []string `json:"containers,omitempty"`
 	PortOverride     int      `json:"port_override,omitempty"`
 	BaseURL          string   `json:"base_url,omitempty"`
+	BranchOverride   string   `json:"branch_override,omitempty"`
+	VerifyCmd        string   `json:"verify_cmd,omitempty"`
+	HealthURL        string   `json:"health_url,omitempty"`
 }
 
 // EnvironmentMount binds one global or project component into a named slot inside an Environment.
@@ -123,6 +130,8 @@ type EnvironmentMount struct {
 	TargetEndpoint     string               `json:"target_endpoint,omitempty"`
 	TargetWritable     bool                 `json:"target_writable"`
 	TargetMissing      bool                 `json:"target_missing,omitempty"`
+	PoolLocked         bool                 `json:"pool_locked,omitempty"`
+	AccessMode         string               `json:"access_mode,omitempty"`
 	EffectiveGuardrail policy.GuardrailSpec `json:"effective_guardrail"`
 	GuardrailSummary   []string             `json:"guardrail_summary,omitempty"`
 }
@@ -130,15 +139,15 @@ type EnvironmentMount struct {
 // ResolvedEnvironment represents a fully materialized environment after resolving base_env_id inheritance and lattice policies.
 type ResolvedEnvironment struct {
 	Environment
-	BaseEnvSlug        string               `json:"base_env_slug,omitempty"`
-	BaseEnvName        string               `json:"base_env_name,omitempty"`
-	InheritanceChain   []string             `json:"inheritance_chain,omitempty"`
-	PolicyProfile      PolicyProfile        `json:"policy_profile"`
-	EffectivePolicy    policy.GuardrailSpec `json:"effective_policy"`
-	GuardrailSummary   []string             `json:"guardrail_summary"`
-	Mounts             []EnvironmentMount   `json:"mounts"`
-	OwnMountCount      int                  `json:"own_mount_count"`
-	InheritedCount     int                  `json:"inherited_mount_count"`
+	BaseEnvSlug      string               `json:"base_env_slug,omitempty"`
+	BaseEnvName      string               `json:"base_env_name,omitempty"`
+	InheritanceChain []string             `json:"inheritance_chain,omitempty"`
+	PolicyProfile    PolicyProfile        `json:"policy_profile"`
+	EffectivePolicy  policy.GuardrailSpec `json:"effective_policy"`
+	GuardrailSummary []string             `json:"guardrail_summary"`
+	Mounts           []EnvironmentMount   `json:"mounts"`
+	OwnMountCount    int                  `json:"own_mount_count"`
+	InheritedCount   int                  `json:"inherited_mount_count"`
 }
 
 type CloneEnvironmentParams struct {
@@ -152,7 +161,7 @@ type CloneEnvironmentParams struct {
 }
 
 type PolicyDiffItem struct {
-	Field string `json:"field"`
+	Field  string `json:"field"`
 	ValueA string `json:"value_a"`
 	ValueB string `json:"value_b"`
 }
@@ -231,6 +240,10 @@ CREATE TABLE IF NOT EXISTS environments (
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	note TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
+	read_only_locked INTEGER NOT NULL DEFAULT 0,
+	verify_cmd TEXT NOT NULL DEFAULT '',
+	health_url TEXT NOT NULL DEFAULT '',
+	is_branch INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(workspace_id, slug)
 );
 
@@ -256,6 +269,8 @@ CREATE INDEX IF NOT EXISTS idx_env_mounts_env ON environment_mounts(env_id, slot
 	if _, err := s.db.Exec(ddl); err != nil {
 		return fmt.Errorf("migrate environments tables: %w", err)
 	}
+	s.migrateEnvironmentsV2()
+	s.migrateTasksV2()
 
 	if err := s.seedBuiltinPolicyProfiles(); err != nil {
 		return err
@@ -798,7 +813,7 @@ func (s *Store) syncBindingToLocalEnvironment(b WorkspaceBinding) {
 
 func (s *Store) listRawEnvironments(workspaceID string) ([]Environment, error) {
 	rows, err := s.rDB().Query(`
-		SELECT id, workspace_id, slug, name, base_env_id, policy_profile_id, policy_override_json, is_active, sort_order, note, created_at
+		SELECT id, workspace_id, slug, name, base_env_id, policy_profile_id, policy_override_json, is_active, sort_order, note, created_at, read_only_locked, verify_cmd, health_url, is_branch
 		FROM environments
 		WHERE workspace_id = ?
 		ORDER BY sort_order ASC, created_at ASC
@@ -820,7 +835,7 @@ func (s *Store) listRawEnvironments(workspaceID string) ([]Environment, error) {
 
 func (s *Store) GetEnvironment(envID string) (*Environment, error) {
 	row := s.rDB().QueryRow(`
-		SELECT id, workspace_id, slug, name, base_env_id, policy_profile_id, policy_override_json, is_active, sort_order, note, created_at
+		SELECT id, workspace_id, slug, name, base_env_id, policy_profile_id, policy_override_json, is_active, sort_order, note, created_at, read_only_locked, verify_cmd, health_url, is_branch
 		FROM environments
 		WHERE id = ?
 	`, strings.TrimSpace(envID))
@@ -837,14 +852,17 @@ func (s *Store) GetEnvironment(envID string) (*Environment, error) {
 func scanEnvironment(r rowScanner) (Environment, error) {
 	var e Environment
 	var overrideJSON string
-	var active int
+	var active, roLocked, isBranch int
 	if err := r.Scan(
 		&e.ID, &e.WorkspaceID, &e.Slug, &e.Name, &e.BaseEnvID, &e.PolicyProfileID,
 		&overrideJSON, &active, &e.SortOrder, &e.Note, &e.CreatedAt,
+		&roLocked, &e.VerifyCmd, &e.HealthURL, &isBranch,
 	); err != nil {
 		return Environment{}, err
 	}
 	e.IsActive = active != 0
+	e.ReadOnlyLocked = roLocked != 0
+	e.IsBranch = isBranch != 0
 	_ = json.Unmarshal([]byte(overrideJSON), &e.PolicyOverride)
 	e.PolicyOverride = e.PolicyOverride.Normalized()
 	if e.PolicyProfileID == "" {
@@ -928,6 +946,7 @@ func scanEnvironmentMount(r rowScanner) (EnvironmentMount, error) {
 }
 
 type assetCatalogLookup struct {
+	workspaces map[string]Workspace
 	dbs        map[string]DatabaseConfig
 	ssh        map[string]SSHHost
 	search     map[string]SearchEngine
@@ -938,6 +957,7 @@ type assetCatalogLookup struct {
 
 func (s *Store) loadAssetCatalogLookup(workspaceID string) assetCatalogLookup {
 	cat := assetCatalogLookup{
+		workspaces: map[string]Workspace{},
 		dbs:        map[string]DatabaseConfig{},
 		ssh:        map[string]SSHHost{},
 		search:     map[string]SearchEngine{},
@@ -960,9 +980,23 @@ func (s *Store) loadAssetCatalogLookup(workspaceID string) assetCatalogLookup {
 			cat.search[se.ID] = se
 		}
 	}
-	if svcs, err := s.ListProjectServices(workspaceID); err == nil {
-		for _, sv := range svcs {
-			cat.services[sv.ID] = sv
+	if wss, err := s.ListWorkspaces(); err == nil {
+		for _, w := range wss {
+			cat.workspaces[w.ID] = w
+			if workspaceID == "" {
+				if svcs, sErr := s.ListProjectServices(w.ID); sErr == nil {
+					for _, sv := range svcs {
+						cat.services[sv.ID] = sv
+					}
+				}
+			}
+		}
+	}
+	if workspaceID != "" {
+		if svcs, err := s.ListProjectServices(workspaceID); err == nil {
+			for _, sv := range svcs {
+				cat.services[sv.ID] = sv
+			}
 		}
 	}
 	if tcs, err := s.ListToolchains(); err == nil {
@@ -1075,7 +1109,11 @@ func materializeResolvedEnvironment(
 		prof = fallbackFreeDevProfile()
 	}
 	effPolicy := policy.ApplyGuardrailOverride(prof.Spec, target.PolicyOverride)
-	effPolicy = policy.IntersectGuardrails(effPolicy)
+	if target.ReadOnlyLocked {
+		effPolicy = policy.IntersectGuardrails(effPolicy, readOnlyProtectionSpec())
+	} else {
+		effPolicy = policy.IntersectGuardrails(effPolicy)
+	}
 
 	// 3. Fold mounts from root ancestor down to target by (slot_kind, slot_key)
 	type slotEntry struct {
@@ -1166,6 +1204,8 @@ func materializeResolvedEnvironment(
 
 func slotKindRank(k string) int {
 	switch k {
+	case "code_repo":
+		return 0
 	case "datastore":
 		return 1
 	case "workload":
@@ -1245,6 +1285,18 @@ func enrichMountTargetAndPolicy(m *EnvironmentMount, envPolicy policy.GuardrailS
 		} else {
 			m.TargetMissing = true
 		}
+	case "workspace":
+		if ws, ok := cat.workspaces[m.TargetID]; ok {
+			m.TargetAlias = ws.Name
+			m.TargetKind = ws.VCSKind
+			if m.TargetKind == "" {
+				m.TargetKind = "git"
+			}
+			m.TargetEndpoint = ws.Path
+			m.TargetWritable = envPolicy.DataMutate.Normalize() != policy.GateDeny || !envPolicy.IsForceReadOnlyTx()
+		} else {
+			m.TargetMissing = true
+		}
 	case "env_vault":
 		m.TargetAlias = ".env:" + m.TargetID
 		m.TargetKind = "env_vault"
@@ -1254,6 +1306,7 @@ func enrichMountTargetAndPolicy(m *EnvironmentMount, envPolicy policy.GuardrailS
 
 	m.EffectiveGuardrail = policy.IntersectGuardrails(intrinsic, envPolicy, m.PolicyOverride)
 	m.GuardrailSummary = policy.SummarizeGuardrail(m.EffectiveGuardrail)
+	computeMountAccessSummary(m, cat)
 }
 
 func fallbackFreeDevProfile() PolicyProfile {
@@ -1272,8 +1325,11 @@ func fallbackFreeDevProfile() PolicyProfile {
 // --- Environment Create / Update / Activate / Delete / Mounts / Clone / Compare ---
 
 func (s *Store) CreateEnvironment(e Environment) (*ResolvedEnvironment, error) {
-	if _, err := s.EnsureWorkspaceDefaultEnvironment(e.WorkspaceID); err != nil {
-		return nil, err
+	e.WorkspaceID = strings.TrimSpace(e.WorkspaceID)
+	if e.WorkspaceID != "" {
+		if _, err := s.EnsureWorkspaceDefaultEnvironment(e.WorkspaceID); err != nil {
+			return nil, err
+		}
 	}
 	slug, err := NormalizeEnvSlug(e.Slug)
 	if err != nil {
@@ -1289,7 +1345,10 @@ func (s *Store) CreateEnvironment(e Environment) (*ResolvedEnvironment, error) {
 	}
 	if e.BaseEnvID != "" {
 		base, bErr := s.GetEnvironment(e.BaseEnvID)
-		if bErr != nil || base == nil || base.WorkspaceID != e.WorkspaceID {
+		if bErr != nil || base == nil {
+			return nil, errors.New("base_env_id not found")
+		}
+		if e.WorkspaceID != "" && base.WorkspaceID != "" && base.WorkspaceID != e.WorkspaceID {
 			return nil, errors.New("base_env_id must belong to the same workspace")
 		}
 	}
@@ -1313,13 +1372,16 @@ func (s *Store) CreateEnvironment(e Environment) (*ResolvedEnvironment, error) {
 		}
 	}
 	if _, err := tx.Exec(`
-		INSERT INTO environments(id, workspace_id, slug, name, base_env_id, policy_profile_id, policy_override_json, is_active, sort_order, note, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, e.ID, e.WorkspaceID, e.Slug, e.Name, e.BaseEnvID, e.PolicyProfileID, string(ovB), boolToInt(e.IsActive), e.SortOrder, e.Note, e.CreatedAt); err != nil {
+		INSERT INTO environments(id, workspace_id, slug, name, base_env_id, policy_profile_id, policy_override_json, is_active, sort_order, note, created_at, read_only_locked, verify_cmd, health_url, is_branch)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, e.ID, e.WorkspaceID, e.Slug, e.Name, e.BaseEnvID, e.PolicyProfileID, string(ovB), boolToInt(e.IsActive), e.SortOrder, e.Note, e.CreatedAt, boolToInt(e.ReadOnlyLocked), strings.TrimSpace(e.VerifyCmd), strings.TrimSpace(e.HealthURL), boolToInt(e.IsBranch)); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if e.WorkspaceID == "" {
+		return s.ResolveGlobalEnvironment(e.ID, "")
 	}
 	return s.ResolveWorkspaceEnvironment(e.WorkspaceID, e.ID)
 }
@@ -1353,12 +1415,24 @@ func (s *Store) UpdateEnvironment(e Environment) (*ResolvedEnvironment, error) {
 	ov := e.PolicyOverride.Normalized()
 	ovB, _ := json.Marshal(ov)
 
+	verifyCmd := strings.TrimSpace(e.VerifyCmd)
+	if verifyCmd == "" && cur.VerifyCmd != "" && e.VerifyCmd == "" {
+		verifyCmd = strings.TrimSpace(e.VerifyCmd)
+	}
+	healthURL := strings.TrimSpace(e.HealthURL)
 	if _, err := s.db.Exec(`
 		UPDATE environments
-		SET slug = ?, name = ?, base_env_id = ?, policy_profile_id = ?, policy_override_json = ?, note = ?
+		SET slug = ?, name = ?, base_env_id = ?, policy_profile_id = ?, policy_override_json = ?, note = ?,
+		    read_only_locked = ?, verify_cmd = ?, health_url = ?
 		WHERE id = ?
-	`, slug, name, e.BaseEnvID, profID, string(ovB), e.Note, cur.ID); err != nil {
+	`, slug, name, e.BaseEnvID, profID, string(ovB), e.Note, boolToInt(e.ReadOnlyLocked), verifyCmd, healthURL, cur.ID); err != nil {
 		return nil, err
+	}
+	if cur.WorkspaceID == "" {
+		return s.ResolveGlobalEnvironment(cur.ID, "")
+	}
+	if cur.WorkspaceID == "" {
+		return s.ResolveGlobalEnvironment(cur.ID, "")
 	}
 	return s.ResolveWorkspaceEnvironment(cur.WorkspaceID, cur.ID)
 }
@@ -1412,6 +1486,9 @@ func (s *Store) ActivateEnvironment(envID string) (*ResolvedEnvironment, error) 
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if cur.WorkspaceID == "" {
+		return s.ResolveGlobalEnvironment(cur.ID, "")
+	}
 	return s.ResolveWorkspaceEnvironment(cur.WorkspaceID, cur.ID)
 }
 
@@ -1463,7 +1540,7 @@ func (s *Store) UpsertEnvironmentMount(m EnvironmentMount) (*ResolvedEnvironment
 		return nil, errors.New("slot_kind, target_type, and target_id are required")
 	}
 	switch m.SlotKind {
-	case "datastore", "workload", "toolchain", "env_group":
+	case "code_repo", "datastore", "workload", "toolchain", "env_group":
 	default:
 		return nil, fmt.Errorf("unsupported slot_kind %q", m.SlotKind)
 	}
@@ -1527,6 +1604,9 @@ func (s *Store) UpsertEnvironmentMount(m EnvironmentMount) (*ResolvedEnvironment
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if env.WorkspaceID == "" {
+		return s.ResolveGlobalEnvironment(env.ID, "")
+	}
 	return s.ResolveWorkspaceEnvironment(env.WorkspaceID, env.ID)
 }
 
@@ -1541,6 +1621,8 @@ func defaultSlotKeyForMount(m EnvironmentMount) string {
 			return "primary-search"
 		case "ssh":
 			return "primary-ssh"
+		case "workspace":
+			return "primary-repo"
 		case "env_vault":
 			return "primary-env"
 		}
@@ -1562,13 +1644,22 @@ func (s *Store) DeleteEnvironmentMount(mountID string) (*ResolvedEnvironment, er
 	if _, err := s.db.Exec(`DELETE FROM environment_mounts WHERE id = ?`, mnt.ID); err != nil {
 		return nil, err
 	}
+	if env.WorkspaceID == "" {
+		return s.ResolveGlobalEnvironment(env.ID, "")
+	}
 	return s.ResolveWorkspaceEnvironment(env.WorkspaceID, env.ID)
 }
 
 // CloneEnvironment performs an atomic 1-click clone of an environment in either "snapshot" or "inherit" mode,
 // optionally duplicating encrypted .env variables directly in SQLite without decrypting secrets.
 func (s *Store) CloneEnvironment(workspaceID, sourceEnvID string, params CloneEnvironmentParams) (*ResolvedEnvironment, error) {
-	srcResolved, err := s.ResolveWorkspaceEnvironment(workspaceID, sourceEnvID)
+	var srcResolved *ResolvedEnvironment
+	var err error
+	if strings.TrimSpace(workspaceID) == "" {
+		srcResolved, err = s.ResolveGlobalEnvironment(sourceEnvID, "")
+	} else {
+		srcResolved, err = s.ResolveWorkspaceEnvironment(workspaceID, sourceEnvID)
+	}
 	if err != nil || srcResolved == nil {
 		return nil, errors.New("source environment not found")
 	}
@@ -1689,6 +1780,9 @@ func (s *Store) CloneEnvironment(workspaceID, sourceEnvID string, params CloneEn
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(workspaceID) == "" {
+		return s.ResolveGlobalEnvironment(newEnvID, "")
 	}
 	return s.ResolveWorkspaceEnvironment(workspaceID, newEnvID)
 }

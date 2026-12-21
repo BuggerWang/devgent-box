@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/vault"
+	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
@@ -1590,22 +1590,22 @@ type AgentRuntimeSummary struct {
 }
 
 type AuditAnalytics struct {
-	Range          string              `json:"range"`
-	TotalCalls     int                 `json:"total_calls"`
-	AllowCalls     int                 `json:"allow_calls"`
-	DenyCalls      int                 `json:"deny_calls"`
-	ErrorCalls     int                 `json:"error_calls"`
-	AvgLatencyMs   int                 `json:"avg_latency_ms"`
-	P95LatencyMs   int                 `json:"p95_latency_ms"`
+	Range            string              `json:"range"`
+	TotalCalls       int                 `json:"total_calls"`
+	AllowCalls       int                 `json:"allow_calls"`
+	DenyCalls        int                 `json:"deny_calls"`
+	ErrorCalls       int                 `json:"error_calls"`
+	AvgLatencyMs     int                 `json:"avg_latency_ms"`
+	P95LatencyMs     int                 `json:"p95_latency_ms"`
 	MaskedHits       int                 `json:"masked_hits"`
 	TotalBytes       int64               `json:"total_bytes"`
 	TotalEstTokens   int                 `json:"total_est_tokens"`
 	TotalSavedTokens int                 `json:"total_saved_tokens"`
 	Buckets          []AnalyticsBucket   `json:"buckets"`
-	TopTools       []ToolUsageStat     `json:"top_tools"`
-	TopTargets     []TargetUsageStat   `json:"top_targets"`
-	ByToken        []TokenUsageStat    `json:"by_token"`
-	ToolFootprint  []ToolFootprintStat `json:"tool_footprint"`
+	TopTools         []ToolUsageStat     `json:"top_tools"`
+	TopTargets       []TargetUsageStat   `json:"top_targets"`
+	ByToken          []TokenUsageStat    `json:"by_token"`
+	ToolFootprint    []ToolFootprintStat `json:"tool_footprint"`
 }
 
 func toolCategory(tool string) string {

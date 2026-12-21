@@ -16,20 +16,20 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/BuggerWang/devgent-box/internal/netutil"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
 	"github.com/BuggerWang/devgent-box/internal/telemetry"
 	"github.com/BuggerWang/devgent-box/internal/vault"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
 
 const (
-	sshPoolIdleTTL       = 3 * time.Minute
-	sshMaxConcPerHost    = 6
-	sshMaxRetainedJobs   = 100
+	sshPoolIdleTTL     = 3 * time.Minute
+	sshMaxConcPerHost  = 6
+	sshMaxRetainedJobs = 100
 )
 
 // TunnelDialer decouples downstream DB/Redis/Search connectors from SSH transport details.

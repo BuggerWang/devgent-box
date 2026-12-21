@@ -30,9 +30,9 @@ import (
 )
 
 const (
-	dbPoolIdleTTL        = 5 * time.Minute
-	dbMaxConcPerTarget   = 6
-	dbMaxPoolsPerTarget  = 12
+	dbPoolIdleTTL       = 5 * time.Minute
+	dbMaxConcPerTarget  = 6
+	dbMaxPoolsPerTarget = 12
 )
 
 // Concurrency-safe global dial router for go-sql-driver/mysql (registered once in init).
@@ -127,14 +127,14 @@ func (r routedNetDialer) HostName() string {
 }
 
 type connPoolHub struct {
-	mu      sync.Mutex
-	pg      map[string]*pooledPG
-	mysql   map[string]*pooledMySQL
+	mu         sync.Mutex
+	pg         map[string]*pooledPG
+	mysql      map[string]*pooledMySQL
 	sqlGeneric map[string]*pooledSQL
-	mongo   map[string]*pooledMongo
-	redis   map[string]*pooledRedis
-	sems    map[string]chan struct{}
-	stopCh  chan struct{}
+	mongo      map[string]*pooledMongo
+	redis      map[string]*pooledRedis
+	sems       map[string]chan struct{}
+	stopCh     chan struct{}
 }
 
 func newConnPoolHub() *connPoolHub {

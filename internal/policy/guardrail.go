@@ -315,10 +315,10 @@ func SummarizeGuardrail(g GuardrailSpec) []string {
 
 // PolicyUIMeta stores visual presentation tokens completely decoupled from execution semantics.
 type PolicyUIMeta struct {
-	Color  string `json:"color"`            // emerald | sky | amber | rose | violet | slate
-	Icon   string `json:"icon"`             // terminal | flask | layers | shield-alert | lock
-	Banner bool   `json:"banner"`           // show protective top banner when environment is active
-	Badge  string `json:"badge,omitempty"`  // short pill label
+	Color  string `json:"color"`           // emerald | sky | amber | rose | violet | slate
+	Icon   string `json:"icon"`            // terminal | flask | layers | shield-alert | lock
+	Banner bool   `json:"banner"`          // show protective top banner when environment is active
+	Badge  string `json:"badge,omitempty"` // short pill label
 }
 
 type BuiltinPolicyPreset struct {

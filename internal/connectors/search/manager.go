@@ -25,10 +25,10 @@ import (
 )
 
 const (
-	searchPoolIdleTTL   = 5 * time.Minute
-	searchMaxConc       = 6
-	searchMaxBodyBytes  = 1 * 1024 * 1024 // 1MB response cap
-	searchHardMaxRows   = 100
+	searchPoolIdleTTL  = 5 * time.Minute
+	searchMaxConc      = 6
+	searchMaxBodyBytes = 1 * 1024 * 1024 // 1MB response cap
+	searchHardMaxRows  = 100
 )
 
 type TunnelDialer interface {
