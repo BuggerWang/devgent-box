@@ -184,7 +184,19 @@ Windows 静默无黑框构建：`make build-win`
     <td width="50%" valign="top">
       <strong>4. Tree-sitter 代码图谱、多语言源码预览与上下文打包</strong><br/>
       <sub>独立 WAL 库 <code>codegraph.db</code>，提供三栏源码/Markdown 预览、符号行号跳转、模块拓扑、多跳影响分析与 Token 预算上下文包。</sub><br/><br/>
-      <img src="./docs/assets/codegraph.webp" alt="Tree-sitter 代码图谱" width="100%" />
+      <img src="./docs/assets/codegraph.webp" alt="Tree-sitter 代码图谱与源码预览" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>5. 全局多环境编排与一键只读保护</strong><br/>
+      <sub>统一编排多仓库、数据源、本地服务与加密变量，支持一键只读锁、分支端口隔离与闭环 <code>verify</code>。</sub><br/><br/>
+      <img src="./docs/assets/environments.webp" alt="全局多环境与只读保护" width="100%" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>6. 跨 Agent 任务中心与交接时间线</strong><br/>
+      <sub>任务绑定运行环境与目标文件，点击文件直达源码高亮预览，支持 Claude Code / Cursor / Codex 无缝接力。</sub><br/><br/>
+      <img src="./docs/assets/tasks.webp" alt="跨 Agent 任务中心与交接时间线" width="100%" />
     </td>
   </tr>
 </table>

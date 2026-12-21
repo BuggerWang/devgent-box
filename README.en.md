@@ -175,6 +175,18 @@ Measured against standalone MCP servers on the same PostgreSQL instance and a 2,
       <img src="./docs/assets/codegraph.webp" alt="Tree-sitter CodeGraph" width="100%" />
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>5. Global Environments &amp; Read-Only Locks</strong><br/>
+      <sub>Orchestrate multi-repo workspaces, datastores, local services &amp; encrypted vars with one-click read-only freeze and branch isolation.</sub><br/><br/>
+      <img src="./docs/assets/environments.webp" alt="Global Environments" width="100%" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>6. Cross-Agent Tasks &amp; Handoff Timeline</strong><br/>
+      <sub>Bind tasks to environments &amp; target files with click-to-preview code jumps and structured checkpoints across Claude Code, Cursor &amp; Codex.</sub><br/><br/>
+      <img src="./docs/assets/tasks.webp" alt="Cross-Agent Tasks & Handoff Timeline" width="100%" />
+    </td>
+  </tr>
 </table>
 
 ---
