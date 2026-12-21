@@ -4,8 +4,8 @@
 
 <h1>Devgent Box</h1>
 
-<p><strong>The local tool infrastructure for AI coding agents.</strong><br/>
-Unify CodeGraph, databases, search, SSH/Docker, and project memory behind one encrypted MCP gateway — built for minimal token overhead.</p>
+<p><strong>An all-in-one local engineering control plane for the AI coding era.</strong><br/>
+One zero-dependency static binary unifying <strong>CodeGraph · Multi-Environments &amp; Read-Only Locks · Cross-Agent Tasks &amp; Handoffs · Mainstream Databases / Search / SSH</strong> and a <strong>Lossless-First Token Engine</strong>—making Claude Code, Cursor, Antigravity, and Codex faster, leaner, and more accurate.</p>
 
 <p>
   <a href="https://github.com/BuggerWang/devgent-box/releases"><img src="https://img.shields.io/github/v/release/BuggerWang/devgent-box?style=flat-square&logo=github&logoColor=white&labelColor=1e232a&color=10b981" alt="Release" /></a>
@@ -19,18 +19,26 @@ Unify CodeGraph, databases, search, SSH/Docker, and project memory behind one en
 <table>
   <tbody>
     <tr>
-      <td align="center"><a href="#quick-start"><strong>Quick Start</strong></a></td>
-      <td align="center"><a href="#benchmarks"><strong>Benchmarks</strong></a></td>
-      <td align="center"><a href="#feature-gallery"><strong>Gallery</strong></a></td>
-      <td align="center"><a href="#security--privacy"><strong>Security</strong></a></td>
-      <td align="center"><a href="./README.md"><strong>简体中文</strong></a></td>
+      <td align="center"><strong>~89% Less Schema Tokens</strong><br/><sub>Adaptive Pruning + Domain Aggregation</sub></td>
+      <td align="center"><strong>60%–99% Smaller Payloads</strong><br/><sub>304 Short-Circuit + TOON v4 + Slicing</sub></td>
+      <td align="center"><strong>~7ms Search on 5K Files</strong><br/><sub>Pure-Go Tree-sitter + SHA-256 Incremental</sub></td>
+      <td align="center"><strong>Single Static Binary</strong><br/><sub>100% Local Loopback + AES-256 Vault</sub></td>
     </tr>
   </tbody>
 </table>
 
+<p>
+  <a href="#quick-start"><strong>Quick Start</strong></a> ·
+  <a href="#core-capabilities"><strong>Core Capabilities</strong></a> ·
+  <a href="#benchmarks"><strong>Benchmarks</strong></a> ·
+  <a href="#interface-preview"><strong>Interface</strong></a> ·
+  <a href="#security--privacy"><strong>Security</strong></a> ·
+  <a href="./README.md"><strong>简体中文</strong></a>
+</p>
+
 <br />
 
-<img src="./docs/assets/demo.gif" alt="Devgent Box Live Console Tour — Token Heatmap, SQL Console, CodeGraph & Multi-Agent Control Plane" width="100%" />
+<img src="./docs/assets/demo.gif" alt="Devgent Box Live Console — Optical Flow, Token Heatmap, Database Masking, CodeGraph & Multi-Client Control" width="100%" />
 
 </div>
 
@@ -38,18 +46,53 @@ Unify CodeGraph, databases, search, SSH/Docker, and project memory behind one en
 
 ## Why Devgent Box?
 
-Modern AI coding workflows quickly devolve into MCP sprawl: four separate Postgres servers, two SSH servers, a search server, and ad-hoc scripts — burning tens of thousands of tokens on duplicate tool schemas, scattering plaintext passwords across editor configs, and losing all project state every time you switch agents.
+When you work across **Claude Code, Cursor, Antigravity, Codex, Windsurf, and Pi**, wiring separate standalone MCP servers for every database, SSH box, search cluster, and internal tool breaks down fast:
 
-**Devgent Box consolidates your entire local engineering stack into one encrypted MCP control plane** — no root CA certificate, no HTTPS MITM proxy, no IDE patches, and zero runtime dependencies.
+| Pain Point | Ad-Hoc MCPs & Raw CLI | **Devgent Box** |
+| :--- | :--- | :--- |
+| **Token Bloat & Slow Turns** | Multiple `postgres-mcp` + SSH + ES instances burn 25K+ schema tokens every turn; large SQL dumps 200KB JSON into context | **Lossless-First Wire Pipeline** (`304 ETag` → `TOON v4` → `result_slice`) + adaptive MCP exposure pruning |
+| **Blind Full-Repo Grepping** | Text grep dumps hundreds of noisy lines; editing high-centrality files misses upstream callers & tests | **Pure-Go Tree-sitter CodeGraph**: SHA-256 cross-branch incremental indexing, multi-hop impact, DB table↔code reverse lookup, budgeted `code_context_pack` |
+| **Environment Drift & Prod Risk** | Plaintext credentials scattered across IDE configs; agents mix up dev/prod connections | **Global Environments & Read-Only Locks**: bundle repos, datastores, services & vars into switchable environments with one-click read-only freeze and port-isolated branch envs |
+| **Context Amnesia Across Agents** | Switching agents or starting a fresh session wipes root-cause findings, task progress, and verification proof | **Unified Task & Handoff Hub (`task_hub`)**: binds tasks to environments & target files, runs environment `verify` checks, and persists structured handoff timelines |
 
 ```text
-Claude Code ┐
-Cursor      │                                       ┌──► Tree-sitter CodeGraph + FTS5 + Git/SVN
-Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──┼──► PG / MySQL / ClickHouse / MSSQL / Oracle / MongoDB / SQLite / Redis
-Codex       │     • Domain Aggregation + Folding    ├──► Elasticsearch / Apache Solr
-Pi / Others ┘     • AES-256-GCM Local Vault         ├──► SSH Metrics / Docker Logs / Sandboxed SFTP
-                  • 12-Week Token Heatmap & Audit   └──► Custom HTTP/CLI Tools & Upstream MCP Pool
+Claude Code ┐                                           ┌──► CodeGraph (Pure-Go Tree-sitter · SHA-256 Incremental · Code/MD Preview)
+Cursor      │                                           ├──► Global Environments (Multi-Repo · Read-Only Lock · Branch Isolation · Verify)
+Antigravity ├──► Devgent Box (127.0.0.1:7420/mcp) ──────┼──► Unified Task Hub (Steps · Cross-Agent Handoffs · Click-to-Preview Files)
+Codex       │     • Wire Pipeline: 304 → TOON v4 → Slice ├──► Mainstream Databases (PG/MySQL/CK/MSSQL/Oracle/Mongo/SQLite/Redis...)
+Pi / Others ┘     • Domain Aggregation + Dynamic Skills ├──► Full-Text Search (Elasticsearch / OpenSearch / Apache Solr)
+                  • Argon2id + AES-256-GCM Local Vault  └──► SSH Bastions / Docker / SFTP / Web PTY & Custom/Upstream MCP Pool
 ```
+
+---
+
+## Core Capabilities
+
+### 1. Lossless-First Token Engine
+- **Upfront Schema Pruning**: Switch seamlessly between `compact` (recommended domain aggregation), `adaptive` (asset-aware pruning), `router` (ultra-lean routing), and `full`, with automatic dynamic `SKILL.md` synchronization to local clients.
+- **Outbound Wire Pipeline** ([wire_pipeline.go](./internal/mcp/wire_pipeline.go)):
+  1. **Stage 1 · Session `304` Short-Circuit**: `if_none_match` fingerprint check returns `UNCHANGED rev=xxx` when state has not changed (~100% savings).
+  2. **Stage 2 · TOON v4 Lossless Encoding**: Structurally compresses medium JSON payloads with zero field loss and no extra round-trip.
+  3. **Stage 3 · Post-TOON Precision Slicing**: Only payloads still exceeding 12 KB after TOON fold into head+tail samples with a `chunk_id` for exact column/line retrieval via `result_slice`.
+
+### 2. Pure-Go CodeGraph & 3-Pane IDE Studio
+- **SHA-256 Cross-Branch Incremental Indexing**: Switching Git branches re-parses only files whose content hash changed.
+- **Built for AI Agents**: `code_context_pack(cwd, query, token_budget)` packs ranked line ranges in one call; `code_graph` provides multi-hop impact (blending AST callers, Git co-changes, and tests), call-path tracing, DB table↔code linkage, and constraint drift checks.
+- **Built for Humans**: 3-pane workspace with compact directory explorer, **multi-language syntax-highlighted code preview & GFM Markdown renderer**, clickable AST symbol outline with smooth line jump, module architecture graph, and one-click local VS Code launch.
+
+### 3. Global Environments & Closed-Loop Verification (`env_context` / `env_service`)
+- **Full-Stack Environment Blueprints**: Group multiple repositories, databases, Redis, ES/Solr, SSH hosts, local services, host runtimes (auto-scanned Go/Node/Python/Java/Rust/Conda), and encrypted `.env` groups.
+- **Session Auto-Routing**: Once an agent runs `env_context(action="use", env|task_id)`, all subsequent `db`, `search`, `ops`, and `env_service` calls auto-route defaults and obey environment read-only locks.
+- **Branch Isolation & Verification**: Fork branch environments with automatic port/prefix offsets, reference dynamic placeholders (`${{primary-db.url}}`), tail local service logs, and execute `env_service(action="verify")` smoke checks.
+
+### 4. Cross-Agent Tasks & Handoff Timeline (`task_hub`)
+- **Seamless Human Workflow**: Create a task directly from CodeGraph Impact or Context Pack with affected files pre-populated; click any task or checkpoint file to open it straight in the syntax-highlighted code viewer; run environment verification from the task header and append pass/fail proof as a checkpoint.
+- **Zero Cold-Start Agent Handoffs**: `project_context(cwd)` bootstraps `active_environment`, `active_tasks` (including `next_step`), and bound defaults in a single call.
+
+### 5. Unified Data, Search, Ops & Extension Pool
+- **Mainstream Databases (Pure-Go Drivers)**: Built-in support for PostgreSQL, MySQL, ClickHouse, SQL Server, Oracle, MongoDB, SQLite, Redis, and more—with connection-string parsing, SSH tunnels, L1/L2 schema caching, automatic sensitive-column masking, and transactional `statements[]` execution.
+- **Search & Remote Ops**: Read-only Elasticsearch / OpenSearch / Apache Solr queries; multi-hop SSH with `~/.ssh/config` import, Docker logs, WebSocket PTY terminal, and sandboxed SFTP.
+- **Custom Tools & Upstream MCP Pool**: Declaratively wrap internal HTTP/CLI endpoints (e.g., Jira/ZenTao) with vault-encrypted headers—zero glue code—or absorb third-party STDIO/HTTP MCPs into a persistent process pool with full token observability.
 
 ---
 
@@ -59,16 +102,16 @@ Pi / Others ┘     • AES-256-GCM Local Vault         ├──► SSH Metrics
 <tr>
 <td width="50%" valign="top">
 
-### Prebuilt Binary (Recommended)
+### Prebuilt Single Binary (Recommended)
 
-Zero runtime dependencies (no Go, Node.js, or Python needed). Grab the latest binary for **Linux, macOS, or Windows** from [Releases](../../releases/latest):
+No Go, Node.js, or Python runtime required. Download the binary for **Linux / macOS / Windows** from [Releases](../../releases/latest):
 
 ```bash
 chmod +x devgent-box-*
 ./devgent-box-* serve
 ```
 
-Open **`http://127.0.0.1:7420`** → **Access** → click **Link** on your coding agents.
+Open **`http://127.0.0.1:7420`** → **Access** → click **One-Click Connect** for your AI client.
 
 </td>
 <td width="50%" valign="top">
@@ -84,7 +127,7 @@ make build
 ./bin/devgent-box serve
 ```
 
-Cross-compile all platforms: `./scripts/build-release.sh`
+Silent Windows GUI-subsystem build: `make build-win`
 
 </td>
 </tr>
@@ -92,153 +135,60 @@ Cross-compile all platforms: `./scripts/build-release.sh`
 
 ---
 
-## What It Connects
-
-| Layer | Supported Ecosystem |
-| :--- | :--- |
-| **Coding Agents** | Claude Code · Cursor · Antigravity · Codex · Windsurf · Pi · Gemini CLI · VS Code · Custom JSON/TOML clients |
-| **Code & Memory** | Pure-Go Tree-sitter CodeGraph (Go / TS / JS / Python / Java / Rust / Vue) · `code_context_pack` Token-Budgeted Packs · Multi-Hop Impact & Call Tracing · DB Table ↔ Code Linkage · Drift-Checked Redline Constraints · Git/SVN Diffs · Plans · Handoffs · Cross-IDE Rules |
-| **Data & Search** | PostgreSQL · MySQL · ClickHouse · SQL Server · Oracle · MongoDB · SQLite · Redis · Elasticsearch · OpenSearch · Apache Solr |
-| **Ops & Extensions** | SSH Jump Chains · Docker Logs · Web PTY · Sandboxed SFTP · Declarative HTTP/CLI Tools · Pooled Upstream MCPs |
-
----
-
 ## Benchmarks
 
-Measured head-to-head against standalone MCP servers on the same PostgreSQL database and a 2,530-file Python/TypeScript repository:
+Measured against standalone MCP servers on the same PostgreSQL instance and a 2,530-file Python/TypeScript repository:
 
-| Workload | Standalone MCPs / Shell | **Devgent Box** | Reduction |
+| Scenario | Standalone MCPs / CLI | **Devgent Box** | Savings |
 | :--- | :--- | :--- | :---: |
-| **Resident Tool Schemas** | 4× `postgres-mcp` (`25,608 tok`) + `ssh` (`2,920 tok`) + others | **11 domain tools (`2,846 tok`)** in `compact` mode | **~89% fewer schema tokens** |
-| **300-Row SQL Query** | `postgres-mcp`: `201.5 KB` raw row JSON | Columnar `69.2 KB` → **auto-folded `1.2 KB` preview** + `result_slice(columns=...)` | **~90%–99% smaller payload** |
-| **Symbol Search (`ChatRecord`)** | `grep -rn`: 637 lines / `81.6 KB` | `code_search` / `code_context_pack` (5,000-file P95 **`~7.0 ms`**): ranked line ranges + `why_matched` / **`1.15 KB`** | **~70× smaller** |
-| **Repo & Asset Onboarding** | 5–8 shell calls + manual credential lookup | Single `project_context(cwd)` (**`1.5 KB`**) | **1 call vs 6+ calls** |
+| **Always-On Schema Overhead** | 4× `postgres-mcp` (`25,608 tok`) + `ssh` (`2,920 tok`) | `compact` mode: **11–13 tools / `~2.8K–3.7K tok`** | **~85%–89% fewer schema tokens** |
+| **300-Row SQL Query** | `postgres-mcp` returns `201.5 KB` row objects | TOON lossless / `1.2 KB` folded sample + `result_slice` | **~60%–99% payload reduction** |
+| **Repo-Wide Symbol Lookup** | `grep -rn` returns 637 lines / `81.6 KB` | `code_search` / `code_context_pack` (5K-file P95 **`~7.0 ms`**): **`1.15 KB`** | **~70× smaller** |
+| **Repo & Env Bootstrap** | 5–8 shell commands + manual prompts | Single `project_context(cwd)` call | **1 call vs 6+ calls** |
 
 ---
 
-## Feature Gallery
+## Interface Preview
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <strong>1. Multi-Agent Access &amp; 4 Exposure Modes</strong><br/>
-      <sub>Auto-detect 11+ clients, switch between <code>compact</code> / <code>adaptive</code> / <code>router</code> / <code>full</code>, and push dynamic bilingual <code>SKILL.md</code>.</sub><br/><br/>
+      <strong>1. Multi-Client Connect &amp; Flexible Exposure Modes</strong><br/>
+      <sub>Auto-detects major local AI clients, switches <code>compact</code> / <code>adaptive</code> / <code>router</code> / <code>full</code>, and syncs dynamic <code>SKILL.md</code>.</sub><br/><br/>
       <img src="./docs/assets/agent-access.webp" alt="Agent Access & Exposure Modes" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>2. Client Asset Inventory &amp; One-Click Adoption</strong><br/>
-      <sub>Toggle installed MCPs &amp; Skills per client, or adopt third-party MCPs directly into the encrypted gateway pool.</sub><br/><br/>
-      <img src="./docs/assets/client-inventory.webp" alt="Client Asset Inventory & Adoption" width="100%" />
+      <strong>2. Client Inventory &amp; Upstream MCP Absorption</strong><br/>
+      <sub>Toggle installed MCPs &amp; Skills across clients, or absorb third-party MCPs into the pooled gateway.</sub><br/><br/>
+      <img src="./docs/assets/client-inventory.webp" alt="Client Inventory" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>3. Database Console, Masking &amp; Write Toggle</strong><br/>
-      <sub>L1/L2 schema cache, live SQL queries, automatic column masking, per-DB write switches, and row/column folding.</sub><br/><br/>
-      <img src="./docs/assets/databases.webp" alt="Database Console with Masking" width="100%" />
+      <strong>3. Database Console, Masking &amp; Guarded Writes</strong><br/>
+      <sub>L1/L2 schema cache, live SQL query, automatic column masking, per-DB write toggle, and result slicing.</sub><br/><br/>
+      <img src="./docs/assets/databases.webp" alt="Database Console" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <strong>4. Tree-sitter CodeGraph, Multi-Hop Impact &amp; Context Packs</strong><br/>
-      <sub>Isolated WAL <code>codegraph.db</code> with module topology, centrality hubs, multi-hop blast radius (fused with Git co-changes &amp; tests), call-chain tracing, DB-table-to-code linkage, drift-checked constraints, and token-budgeted context packs.</sub><br/><br/>
+      <strong>4. Tree-sitter CodeGraph, Code Preview &amp; Context Pack</strong><br/>
+      <sub>Dedicated WAL <code>codegraph.db</code> with 3-pane syntax-highlighted preview, Markdown rendering, symbol jump, impact analysis &amp; context packing.</sub><br/><br/>
       <img src="./docs/assets/codegraph.webp" alt="Tree-sitter CodeGraph" width="100%" />
     </td>
   </tr>
 </table>
 
-<details>
-<summary><strong>More Screenshots</strong> (12-Week Heatmap Dark/Light · Config Modals · Cross-IDE Rules Sync · Custom Tools)</summary>
-
-<br />
-
-<div align="center">
-  <p><strong>12-Week Token Heatmap &amp; Tool Observability (Auto Dark / Light)</strong></p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.webp" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.webp" />
-    <img src="./docs/assets/hero-dark.webp" alt="12-Week Token Heatmap & Tool Observability" width="96%" />
-  </picture>
-</div>
-
-<br />
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Centered DB Config Modal</strong><br/>
-      <sub>Connection string parser, per-DB write toggle &amp; progressive disclosure.</sub><br/><br/>
-      <img src="./docs/assets/db-config-modal.webp" alt="Database Config Modal" width="100%" />
-    </td>
-    <td width="50%" valign="top">
-      <strong>SSH Server &amp; Sandbox Modal</strong><br/>
-      <sub>One-click <code>~/.ssh/config</code> import, jump hosts &amp; <code>allowedRoots</code>.</sub><br/><br/>
-      <img src="./docs/assets/servers.webp" alt="SSH Server Config Modal" width="100%" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Cross-IDE Rules Sync</strong><br/>
-      <sub>Marker-scoped sync to <code>AGENTS.md</code>, <code>CLAUDE.md</code>, Cursor &amp; Windsurf.</sub><br/><br/>
-      <img src="./docs/assets/rules-sync.webp" alt="Cross-IDE Rules Sync" width="100%" />
-    </td>
-    <td width="50%" valign="top">
-      <strong>Custom HTTP/CLI Tools &amp; Playground</strong><br/>
-      <sub>Wrap internal APIs or scripts (Jira, ZenTao) with Vault-encrypted secrets.</sub><br/><br/>
-      <img src="./docs/assets/extensions.webp" alt="Custom Tools & Playground" width="100%" />
-    </td>
-  </tr>
-</table>
-
-</details>
-
 ---
 
 ## Security & Privacy
 
-- **Loopback-Only & Zero Telemetry**: Listens strictly on `127.0.0.1:7420` by default — no cloud relay, no analytics, no system root CA.
-- **Argon2id + AES-256-GCM Vault**: Database passwords, SSH keys, API headers, and `.env` secrets are encrypted at rest and never exposed to LLMs.
-- **Defense-in-Depth Guardrails**:
-  - **SQL**: Default read-only, server-side `statement_timeout`, auto `LIMIT`, sensitive column masking; when writes are enabled, supports both single statements and `statements[]` transactions (PostgreSQL and SQLite allow transactional DDL. MySQL batches require transactional tables and only INSERT, UPDATE, DELETE or REPLACE. Verify unknown commit or rollback outcomes before retrying.) with per-statement validation (blocking `DROP DATABASE`, `TRUNCATE`, and `UPDATE`/`DELETE` without `WHERE`) paired with native MCP `annotations` (`destructiveHint: true`).
-  - **SSH**: Allowlisted read-only diagnostics by default (`;`, `&&`, `||`, `>`, `$(...)` blocked), SFTP symlink escape checks, and credential file blocklist (`.env`, `id_rsa`, `.pem`, `/etc/shadow`).
-  - **Audit Observability & Tiered SQLite Compaction**: Stores redacted argument previews (`≤1 KB`) and response head previews (`≤2 KB`) for debugging, with rolling compaction and one-click `VACUUM` + `wal_checkpoint(TRUNCATE)` that preserves 100% of historical metadata and heatmaps.
+- **100% Local Loopback · Zero Telemetry**: Binds `127.0.0.1:7420` by default—no cloud relay, no telemetry, no system root CA.
+- **Argon2id + AES-256-GCM Vault**: Database passwords, SSH keys, custom API headers, and `.env` secrets are encrypted at rest and never exposed to LLMs.
+- **Orthogonal Policy Engine & Read-Only Locks**: Environment-level read-only locks freeze writes across all mounted datastores, SSH hosts, and services; SQL guardrails enforce timeouts, `LIMIT`, sensitive-column masking, and destructive-statement blocking; SSH/SFTP enforces command whitelists, `allowedRoots` sandboxing, and symlink escape protection.
 
 ---
 
-## Architecture
+## Feedback & License
 
-<details>
-<summary><strong>Inspect repository layout</strong> (Pure-Go zero-CGO backend + embedded React 19 console)</summary>
-
-```text
-cmd/devgent-box/          Single-binary CLI entrypoint (serve / run / doctor / version)
-internal/
-  vault/                  Argon2id + AES-256-GCM local credential vault
-  store/                  Pure-Go SQLite (WAL mode) & tiered audit compaction
-  policy/                 Static SQL / Redis / SSH / path safety guardrails & token scopes
-  agentlink/              11+ local client detector, config patcher, Skill sync & asset inventory
-  engine/codegraph/       Pure-Go Tree-sitter AST + FTS5 + PageRank (isolated codegraph.db)
-  engine/scm/             Git & SVN history, structured diffs, co-change & revert analysis
-  engine/envvault/        .env parser, diff, AI-safe schema & in-memory runner
-  connectors/db/          PG / MySQL / SQLite / Redis drivers + SSH tunnel + L1/L2 cache
-  connectors/search/      Elasticsearch & Apache Solr read-only connectors
-  connectors/ssh/         SSH jump-chain dialer, live metrics, Docker & sandboxed SFTP
-  connectors/ext/         Declarative HTTP/CLI tool runner & pooled Stdio/HTTP upstream MCP client
-  mcp/                    Streamable HTTP MCP server, domain aggregators, folding & prompts
-  api/                    REST API, SSE event stream, WebSocket PTY & embedded SPA
-web/                      Embedded React 19 + TypeScript + Tailwind CSS v4 console
-```
-
-</details>
-
----
-
-## Status & Feedback
-
-Devgent Box is under active development. The core workflow is ready for daily use, while we continue refining cross-platform ergonomics, client integrations, and edge-case stability.
-
-If you run into bugs, have ideas for new connectors or agent clients, or spot rough edges in the UX, please open a [GitHub Issue](https://github.com/BuggerWang/devgent-box/issues) or submit a Pull Request — every piece of feedback helps shape the roadmap. If you find Devgent Box useful, consider giving it a Star.
-
----
-
-## License
+Devgent Box is under active development. Issues, feature requests, and PRs are always welcome via [GitHub Issues](https://github.com/BuggerWang/devgent-box/issues).
 
 MIT License — see [LICENSE](./LICENSE).
