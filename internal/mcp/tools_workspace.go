@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/BuggerWang/devgent-box/internal/engine/project"
-	"github.com/BuggerWang/devgent-box/internal/vault"
 	"github.com/BuggerWang/devgent-box/internal/engine/scm"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
+	"github.com/BuggerWang/devgent-box/internal/vault"
 )
 
 func (s *Server) resolveWorkspace(c ToolCallContext) *store.Workspace {
@@ -46,7 +46,16 @@ func (s *Server) requireProjectWorkspace(c ToolCallContext) (*store.Workspace, e
 	if c.Workspace != nil {
 		return c.Workspace, nil
 	}
-	return nil, errors.New("workspace not found; pass cwd of a registered project")
+	if sessEnv := s.getSessionEnv(c); sessEnv != "" {
+		if gEnv, err := s.store.ResolveGlobalEnvironment(sessEnv, ""); err == nil && gEnv != nil {
+			if pid := store.PrimaryWorkspaceIDForEnv(gEnv); pid != "" {
+				if ws, _ := s.store.GetWorkspace(pid); ws != nil {
+					return ws, nil
+				}
+			}
+		}
+	}
+	return nil, errors.New("workspace not found; pass cwd of a registered repository or bind an environment via env_context(action='use')")
 }
 
 // buildGlobalResourceCatalog lists authorized resources in the global shared pool (aliases & kinds only, zero secrets).
@@ -128,7 +137,7 @@ func (s *Server) registerWorkspaceAndRepoTools() {
 	// 0. Project Context Discovery (Maps cwd -> bound DBs/Schemas, SSH hosts/containers, rules, and .env keys)
 	s.register(ToolSpec{
 		Name:        "project_context",
-		Description: "Discover workspace profile, bound DB/Redis/Search/SSH defaults, active_plans, active_handoffs, runbooks, and rules.",
+		Description: "One-shot workspace bootstrap: active environment & guardrails, active tasks & handoffs, bound DB/Redis/Search/SSH defaults, and runbooks.",
 		InputSchema: objSchema(map[string]any{
 			"cwd": prop("string", "Optional current working directory path to auto-match a registered project workspace"),
 			"env": prop("string", "Optional workspace environment slug (defaults to active environment)"),
@@ -421,15 +430,57 @@ func (s *Server) registerWorkspaceAndRepoTools() {
 				}
 			}
 
+			activeTasks := make([]map[string]any, 0)
+			if tList, err := s.store.ListTasks(store.TaskFilter{WorkspaceID: ws.ID, Status: "active"}); err == nil {
+				for _, t := range tList {
+					doneCnt := 0
+					nextStep := ""
+					for _, st := range t.Steps {
+						if st.Status == "done" {
+							doneCnt++
+						} else if nextStep == "" {
+							nextStep = st.Title
+						}
+					}
+					item := map[string]any{
+						"id":       t.ID,
+						"title":    t.Title,
+						"status":   t.Status,
+						"progress": fmt.Sprintf("%d/%d", doneCnt, len(t.Steps)),
+					}
+					if t.EnvSlug != "" {
+						item["env"] = t.EnvSlug
+					}
+					if t.Branch != "" {
+						item["branch"] = t.Branch
+					}
+					if nextStep != "" {
+						item["next_step"] = nextStep
+					}
+					if t.HandoffCount > 0 {
+						item["handoff_count"] = t.HandoffCount
+					}
+					activeTasks = append(activeTasks, item)
+					if len(activeTasks) >= 4 {
+						break
+					}
+				}
+			}
+
 			envCatalog := make([]map[string]any, 0, len(allEnvs))
 			for _, ev := range allEnvs {
-				envCatalog = append(envCatalog, map[string]any{
-					"slug":         ev.Slug,
-					"name":         ev.Name,
-					"is_active":    ev.IsActive,
-					"policy":       ev.PolicyProfile.Name,
-					"mount_count":  len(ev.Mounts),
-				})
+				entry := map[string]any{
+					"slug":             ev.Slug,
+					"name":             ev.Name,
+					"is_active":        ev.IsActive,
+					"read_only_locked": ev.ReadOnlyLocked,
+					"policy":           ev.PolicyProfile.Name,
+					"mount_count":      len(ev.Mounts),
+				}
+				if ev.VerifyCmd != "" {
+					entry["verify_cmd"] = ev.VerifyCmd
+				}
+				envCatalog = append(envCatalog, entry)
 			}
 			respData := map[string]any{
 				"scope":              "project",
@@ -440,6 +491,7 @@ func (s *Server) registerWorkspaceAndRepoTools() {
 				"profile":            profile,
 				"bound_databases":    boundDBs,
 				"global_resources":   s.buildGlobalResourceCatalog(c.Token.Scopes),
+				"active_tasks":       activeTasks,
 				"active_handoffs":    activeHandoffs,
 				"active_plans":       activePlans,
 			}

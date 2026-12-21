@@ -128,7 +128,7 @@ func (s *Server) registerOpsTools() {
 		Description: "Run a policy-checked shell command on an authorized SSH host.",
 		InputSchema: objSchemaReq(map[string]any{
 			"cwd":        prop("string", "Optional project directory"),
-			"env":  prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"host":       prop("string", "Optional SSH host alias"),
 			"command":    prop("string", "Shell command to run"),
 			"background": prop("boolean", "Run asynchronously for long tasks and return job_id"),
@@ -272,7 +272,7 @@ func (s *Server) registerOpsTools() {
 		Description: "Download a remote file directly to a local path via SFTP (zero-token transfer, up to 512MB).",
 		InputSchema: objSchemaReq(map[string]any{
 			"cwd":        prop("string", "Optional project directory"),
-			"env":  prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"host":       prop("string", "Optional SSH host alias"),
 			"path":       prop("string", "Absolute remote file path inside allowedRoots"),
 			"local_path": prop("string", "Local destination file path or directory"),
@@ -316,7 +316,7 @@ func (s *Server) registerOpsTools() {
 		Description: "Upload a local file directly to a remote path via SFTP (zero-token transfer, up to 512MB, requires writable host).",
 		InputSchema: objSchemaReq(map[string]any{
 			"cwd":        prop("string", "Optional project directory"),
-			"env":  prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"host":       prop("string", "Optional SSH host alias"),
 			"local_path": prop("string", "Local source file path"),
 			"path":       prop("string", "Remote destination file path or directory inside allowedRoots"),
@@ -367,7 +367,7 @@ func (s *Server) registerOpsTools() {
 		Description: "Write UTF-8 text content to a remote file inside allowedRoots (auto .bak backup, requires writable host).",
 		InputSchema: objSchemaReq(map[string]any{
 			"cwd":     prop("string", "Optional project directory"),
-			"env":  prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":     prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"host":    prop("string", "Optional SSH host alias"),
 			"path":    prop("string", "Absolute remote file path inside allowedRoots"),
 			"content": prop("string", "UTF-8 file content to write (max 2MB)"),
@@ -442,7 +442,7 @@ func (s *Server) registerOpsTools() {
 		Description: "Fetch recent secret-scrubbed logs from a remote Docker container.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":       prop("string", "Optional project directory"),
-			"env":  prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":       prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"host":      prop("string", "Optional SSH host alias"),
 			"container": prop("string", "Optional container name (auto-selected when project binds 1 container)"),
 			"tail":      prop("integer", "Number of lines (default 100)"),

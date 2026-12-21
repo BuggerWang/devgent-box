@@ -81,7 +81,7 @@ func (s *Server) registerExtensionTools() {
 		Description: "List Elasticsearch/Solr clusters or indices/cores (defaults to bound cluster).",
 		InputSchema: objSchema(map[string]any{
 			"cwd":    prop("string", "Optional current working directory path for automatic project routing"),
-			"env":   prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":    prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":  prop("string", "Optional search engine alias (omit to use project default or list all clusters)"),
 			"search": prop("string", "Optional substring filter for index/core names"),
 		}),
@@ -186,7 +186,7 @@ func (s *Server) registerExtensionTools() {
 		Description: "Run read-only search on Elasticsearch (DSL/query_string) or Solr with field masking.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":    prop("string", "Optional current working directory path for automatic project routing"),
-			"env":   prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":    prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":  prop("string", "Optional search engine alias (omit to use project bound default)"),
 			"index":  prop("string", "Optional index or Solr core name (omit to use project bound default)"),
 			"query":  prop("string", "Elasticsearch JSON DSL / query_string, or Solr q parameter (default *:*)"),
@@ -275,7 +275,7 @@ func (s *Server) registerExtensionTools() {
 		Description: "Inspect Devgent Box managed local services and recent secret-scrubbed logs.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":     prop("string", "Optional current working directory path to match project"),
-			"env":   prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":     prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"service": prop("string", "Optional service name (omit to list all local services and their status)"),
 			"lines":   prop("integer", "Number of recent log lines to return (default 120, max 300)"),
 		}),

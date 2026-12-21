@@ -35,6 +35,7 @@ func (s *Server) registerEnvironmentRoutes() {
 	s.mux.HandleFunc("POST /api/environments/{envId}/mounts", s.handleUpsertEnvironmentMount)
 	s.mux.HandleFunc("PUT /api/environment-mounts/{mountId}", s.handleUpdateEnvironmentMount)
 	s.mux.HandleFunc("DELETE /api/environment-mounts/{mountId}", s.handleDeleteEnvironmentMount)
+	s.registerEnvAndTaskV2Routes()
 }
 
 func (s *Server) handleListPolicyProfiles(w http.ResponseWriter, r *http.Request) {

@@ -118,7 +118,8 @@ type Server struct {
 	sessMu        sync.RWMutex
 	sessions      map[string]*liveSession // keyed by Mcp-Session-Id
 	latestByToken map[string]*liveSession // fallback for stateless clients
-	activeDB      map[string]dbSelection  // keyed by "sess:<sid>:<dbID>" or "tok:<tokID>:<dbID>"
+	activeDB      map[string]dbSelection
+	activeEnv     map[string]string // keyed by "sess:<sid>:<dbID>" or "tok:<tokID>:<dbID>"
 	lastReapAt    time.Time
 	notifMu       sync.RWMutex
 	notifSubs     map[chan string]struct{} // live GET /mcp SSE notification streams
@@ -136,11 +137,13 @@ func NewServer(st *store.Store, sshMgr *sshconn.Manager, dbMgr *dbconn.Manager, 
 		sessions:      make(map[string]*liveSession),
 		latestByToken: make(map[string]*liveSession),
 		activeDB:      make(map[string]dbSelection),
+		activeEnv:     make(map[string]string),
 		notifSubs:     make(map[chan string]struct{}),
 		chunks:        newPayloadStore(),
 	}
 	s.registerDefaultTools()
 	s.registerEnvCompareTool()
+	s.registerEnvAndTaskV2Tools()
 	s.registerExtensionTools()
 	s.registerExtMetaTools()
 	s.registerPhase2Tools()

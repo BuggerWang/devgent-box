@@ -16,17 +16,40 @@ import (
 func (s *Server) resolveCallEnvironment(c ToolCallContext) (*store.Workspace, *store.ResolvedEnvironment, error) {
 	ws := s.resolveWorkspace(c)
 	envArg := strings.TrimSpace(argStr(c.Args, "env"))
-	if ws == nil {
-		if envArg != "" {
-			return nil, nil, fmt.Errorf("environment %q requires a registered project workspace; pass cwd of the project", envArg)
+	explicitEnv := envArg != ""
+	if envArg == "" {
+		envArg = s.getSessionEnv(c)
+	}
+	if ws != nil {
+		resolved, err := s.store.ResolveWorkspaceEnvironment(ws.ID, envArg)
+		if err == nil && resolved != nil {
+			return ws, resolved, nil
 		}
-		return nil, nil, nil
+		// Try global / cross-repo environment lookup
+		if gEnv, gErr := s.store.ResolveGlobalEnvironment(envArg, ws.ID); gErr == nil && gEnv != nil {
+			return ws, gEnv, nil
+		}
+		if explicitEnv {
+			return ws, nil, err
+		}
+		resolved, _ = s.store.ResolveWorkspaceEnvironment(ws.ID, "")
+		return ws, resolved, nil
 	}
-	resolved, err := s.store.ResolveWorkspaceEnvironment(ws.ID, envArg)
-	if err != nil {
-		return ws, nil, err
+	// No cwd/workspace explicitly passed: resolve global environment if specified or session-bound
+	if envArg != "" {
+		gEnv, gErr := s.store.ResolveGlobalEnvironment(envArg, "")
+		if gErr != nil {
+			if explicitEnv {
+				return nil, nil, gErr
+			}
+			return nil, nil, nil
+		}
+		if pid := store.PrimaryWorkspaceIDForEnv(gEnv); pid != "" {
+			ws, _ = s.store.GetWorkspace(pid)
+		}
+		return ws, gEnv, nil
 	}
-	return ws, resolved, nil
+	return nil, nil, nil
 }
 
 type resolvedDBRoute struct {
@@ -72,19 +95,32 @@ func (s *Server) resolveEnvDBRoute(c ToolCallContext, alias, schema string, want
 				}
 			}
 		} else {
-			cand, gErr := s.store.GetDatabaseByAlias("", alias)
-			if gErr != nil || cand == nil {
-				return route, fmt.Errorf("database %q not found", alias)
-			}
-			if (cand.Kind == "redis") != wantRedis {
-				return route, fmt.Errorf("resource %q has kind %q", alias, cand.Kind)
-			}
-			cfg = cand
+			// First match semantic mount role / slot_key inside the active environment
 			for i := range env.Mounts {
 				m := &env.Mounts[i]
-				if m.Enabled && m.SlotKind == "datastore" && m.TargetID == cand.ID {
-					matchedMount = m
+				if m.Enabled && m.SlotKind == "datastore" && m.TargetType == targetType && strings.EqualFold(m.SlotKey, alias) {
+					if cand, gErr := s.store.GetDatabaseWithSecret(m.TargetID); gErr == nil && cand != nil {
+						cfg = cand
+						matchedMount = m
+					}
 					break
+				}
+			}
+			if cfg == nil {
+				cand, gErr := s.store.GetDatabaseByAlias("", alias)
+				if gErr != nil || cand == nil {
+					return route, fmt.Errorf("database %q not found", alias)
+				}
+				if (cand.Kind == "redis") != wantRedis {
+					return route, fmt.Errorf("resource %q has kind %q", alias, cand.Kind)
+				}
+				cfg = cand
+				for i := range env.Mounts {
+					m := &env.Mounts[i]
+					if m.Enabled && m.SlotKind == "datastore" && m.TargetID == cand.ID {
+						matchedMount = m
+						break
+					}
 				}
 			}
 		}
@@ -355,10 +391,10 @@ func buildEnvironmentContextSummary(env *store.ResolvedEnvironment) map[string]a
 		}
 		if m.SlotKind == "toolchain" && m.TargetAlias != "" {
 			toolchains = append(toolchains, map[string]string{
-				"slot":     m.SlotKey,
-				"alias":    m.TargetAlias,
-				"kind":     m.TargetKind,
-				"bin_dir":  m.TargetEndpoint,
+				"slot":    m.SlotKey,
+				"alias":   m.TargetAlias,
+				"kind":    m.TargetKind,
+				"bin_dir": m.TargetEndpoint,
 			})
 		}
 		if m.SlotKind == "env_group" && m.TargetID != "" {

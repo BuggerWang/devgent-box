@@ -532,7 +532,7 @@ func (s *Server) registerDatabaseTools() {
 		Description: "Execute write SQL (or MongoDB write JSON op) on a writable DB. Multi-statement statements[] runs in an ACID transaction where supported (PG/MySQL/MSSQL/Oracle/SQLite). Confirm with user first.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":        prop("string", "Optional project directory"),
-			"env":      prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":      prop("string", "Optional database alias (omit for project default)"),
 			"database":   prop("string", "Optional target database name"),
 			"schema":     prop("string", "Optional schema name"),
@@ -709,7 +709,7 @@ func (s *Server) registerDatabaseTools() {
 		Description: "Scan Redis keys safely via cursor SCAN (never KEYS *).",
 		InputSchema: objSchema(map[string]any{
 			"cwd":     prop("string", "Optional project directory"),
-			"env":      prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"env":     prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":   prop("string", "Optional Redis alias"),
 			"pattern": prop("string", "Glob pattern (default *)"),
 			"cursor":  prop("integer", "Scan cursor (default 0)"),

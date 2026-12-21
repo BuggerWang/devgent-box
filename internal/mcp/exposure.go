@@ -19,6 +19,7 @@ type assetAvailability struct {
 	HasSSH            bool
 	HasWritableSSH    bool
 	HasServices       bool
+	HasVerifyCmd      bool
 	HasEnv            bool
 	HasCustomTools    bool
 	HasLazyUpstream   bool
@@ -68,6 +69,14 @@ func (s *Server) detectAssets() assetAvailability {
 		}
 	}
 	a.HasServices = s.store.CountProjectServices() > 0
+	if envs, err := s.store.ListAllResolvedEnvironments(); err == nil {
+		for _, ev := range envs {
+			if strings.TrimSpace(ev.VerifyCmd) != "" || strings.TrimSpace(ev.HealthURL) != "" {
+				a.HasVerifyCmd = true
+				break
+			}
+		}
+	}
 	a.HasEnv = s.store.CountEnvVars() > 0
 
 	if cts, err := s.store.ListCustomTools(); err == nil {
@@ -96,7 +105,7 @@ func (s *Server) detectAssets() assetAvailability {
 // toolDomain classifies every built-in tool for asset pruning, kit filtering, and hub_search_tools.
 func toolDomain(name string) string {
 	switch name {
-	case "project_context", "env_compare", "result_slice", "project_runbooks", "project_handoff", "project_plan", "project_save_analysis":
+	case "project_context", "env_context", "env_service", "task_hub", "env_compare", "result_slice", "project_runbooks", "project_handoff", "project_plan", "project_save_analysis":
 		return "core"
 	case "code_search", "code_graph", "code_context_pack", "repo_history", "repo_diff", "repo_risk_radar":
 		return "code"
@@ -179,7 +188,7 @@ func annotationsForSpec(spec ToolSpec) *ToolAnnotations {
 	switch spec.Name {
 	case "db_execute", "ssh_exec", "ssh_upload", "ssh_write_file":
 		return writeHints(spec.Name, true)
-	case "project_plan", "project_handoff", "project_save_analysis", "db_switch":
+	case "project_plan", "project_handoff", "task_hub", "env_service", "project_save_analysis", "db_switch":
 		return writeHints(spec.Name, false)
 	case "hub_call_tool", "ext_call_tool":
 		return &ToolAnnotations{Title: spec.Name, ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true}
@@ -317,7 +326,10 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 
 	if mode == "compact" && (kit == "" || kit == "all") {
 		assets := s.detectAssets()
-		compactNames := []string{"project_context", "env_compare", "code_search", "code_graph", "code_context_pack", "repo", "project_plan", "project_handoff", "result_slice"}
+		compactNames := []string{"project_context", "env_context", "task_hub", "code_search", "code_graph", "code_context_pack", "repo", "result_slice"}
+		if assets.HasServices || assets.HasVerifyCmd {
+			compactNames = append(compactNames, "env_service")
+		}
 		if assets.HasSQL || assets.HasRedis {
 			compactNames = append(compactNames, "db")
 		}
@@ -328,7 +340,7 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 			compactNames = append(compactNames, "ops")
 		}
 		if assets.HasEnv {
-			compactNames = append(compactNames, "env_schema")
+			compactNames = append(compactNames, "env_schema", "env_compare")
 		}
 		if assets.HasLazyUpstream {
 			compactNames = append(compactNames, "ext_search_tools", "ext_call_tool")
@@ -416,7 +428,7 @@ func (s *Server) BuildInitializeInstructions(scopes policy.Scopes, kit string) s
 	mode := s.currentExposureMode()
 	assets := s.detectAssets()
 
-	domains := []string{"CodeGraph", "Plans", "Runbooks", "Handoffs"}
+	domains := []string{"CodeGraph", "Environments", "Tasks"}
 	if assets.HasSQL && len(scopes.DBAliases) > 0 {
 		domains = append(domains, "SQL DB")
 	}
@@ -443,14 +455,14 @@ func (s *Server) BuildInitializeInstructions(scopes policy.Scopes, kit string) s
 		b.WriteString(" (kit=" + kit + ")")
 	}
 	b.WriteString(".\nWorkflow:\n")
-	b.WriteString("1. Call project_context(cwd) once per repository to load bound DB/Search/SSH defaults, active_plans, active_handoffs, and runbooks.\n")
-	b.WriteString("2. Use code_context_pack(cwd, query) or code_search + code_graph(action=\"impact|trace_path|table_impact\") before blind grepping; omit alias/schema when passing cwd to auto-route project defaults.\n")
+	b.WriteString("1. Start with project_context(cwd) once to load active_environment, active_tasks, bound DB/Search/SSH defaults, and runbooks; use env_context(action=\"use\", env|task_id) to switch session environment.\n")
+	b.WriteString("2. Use code_context_pack(cwd, query) or code_search + code_graph(action=\"impact|trace_path|table_impact\") before blind grepping; omit alias/schema when passing cwd or session env.\n")
 	if mode == "router" {
-		b.WriteString("3. Router mode active: call hub_search_tools(query) to discover schemas for code_context_pack/code_graph/DB/Redis/Search/SSH/Docker/Git/Plan/External tools, then invoke via hub_call_tool(tool, arguments).\n")
+		b.WriteString("3. Router mode active: call hub_search_tools(query) to discover schemas for env_context/env_service/task_hub/code_graph/DB/Redis/Search/SSH/External tools, then invoke via hub_call_tool(tool, arguments).\n")
 	} else if mode == "compact" {
-		b.WriteString("3. Compact domain mode active: use db(action=...), search(action=...), ops(action=...), repo(action=...) plus direct code_context_pack/code_search/code_graph/project_plan and custom tools.\n")
+		b.WriteString("3. Compact mode active: use env_context/env_service for env & verify loops, task_hub(action=\"step|handoff\") for task continuity, plus db/search/ops/repo and custom tools.\n")
 	} else {
-		b.WriteString("3. Follow active_plans via project_plan(action=\"update_step\") as steps finish; confirm with the user before any db_execute write.\n")
+		b.WriteString("3. Use env_service(action=\"verify|logs\") after code edits and task_hub(action=\"step|handoff\") to record progress & cross-Agent checkpoints.\n")
 	}
 	b.WriteString("4. If any response returns folded:true with chunk_id, inspect targeted lines via result_slice(chunk_id, grep) instead of re-querying.")
 	return b.String()
@@ -473,7 +485,7 @@ func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSumma
 	}
 
 	assets := s.detectAssets()
-	activeDomains := []string{"代码图谱", "开发规划", "Runbook/便签"}
+	activeDomains := []string{"代码图谱", "多环境", "任务与交接"}
 	if assets.HasSQL {
 		activeDomains = append(activeDomains, "SQL 数据库")
 	}

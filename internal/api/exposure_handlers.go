@@ -183,7 +183,7 @@ func (s *Server) renderDynamicSkill() string {
 	extra.WriteString("\n\n## 4. Active Gateway Configuration\n\n")
 	switch mode {
 	case "compact":
-		extra.WriteString("- **Exposure Mode**: `compact` (Domain-Aggregator mode). Use unified domain roots `db(action=...)`, `search(action=...)`, `ops(action=...)`, `repo(action=...)`, plus direct `project_context`, `code_context_pack`, `code_search`, `code_graph`, `project_plan`, `project_handoff`, `result_slice`, and all custom tools.\n")
+		extra.WriteString("- **Exposure Mode**: `compact` (Domain-Aggregator mode). Use `project_context(cwd)` to bootstrap, `env_context` / `env_service` for environments & verification, `task_hub` for tasks & cross-Agent handoffs, `code_context_pack` / `code_search` / `code_graph` for code intelligence, unified domain roots `db(action=...)` / `search(action=...)` / `ops(action=...)` / `repo(action=...)`, `result_slice` for folded chunks, plus all enabled custom tools.\n")
 	case "router":
 		extra.WriteString("- **Exposure Mode**: `router` (Ultra-Lean 5-tool mode). Only `project_context`, `code_search`, `hub_search_tools`, `hub_call_tool`, and `result_slice` are exposed upfront. Always call `hub_search_tools(query)` first to fetch exact schemas for DB, Redis, Search, SSH, Docker, Git, Plan, or Extension tools, then execute via `hub_call_tool(tool, arguments)`.\n")
 	case "full":
