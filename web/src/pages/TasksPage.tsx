@@ -1058,7 +1058,9 @@ export function TasksPage({
                           value={cpFilesRaw}
                           onChange={(e) => setCpFilesRaw(e.target.value)}
                         />
-                        <PrimaryButton onClick={handleAppendTaskCheckpoint}>追加交接</PrimaryButton>
+                        <PrimaryButton onClick={handleAppendTaskCheckpoint} className="shrink-0 whitespace-nowrap">
+                          追加交接
+                        </PrimaryButton>
                       </div>
                     </div>
 
