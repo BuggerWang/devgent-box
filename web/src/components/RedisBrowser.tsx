@@ -440,7 +440,7 @@ export function RedisBrowser({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') doScan(pattern, 0, dbIndex, false);
               }}
-              placeholder="前缀如 user:* 或 *"
+              placeholder="user:*"
               className="field-input py-1.5 pl-8 pr-7 text-[12.5px] font-mono-num"
             />
             {pattern && pattern !== '*' && (

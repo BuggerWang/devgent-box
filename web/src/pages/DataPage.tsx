@@ -1,6 +1,7 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Activity,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -14,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Table2,
 } from 'lucide-react';
 import { api, type CodeTableImpactResult, type ColumnInfo, type DatabaseConfig, type DatabaseListResult, type EphemeralStatus, type SchemaListResult, type SSHHost } from '../lib/api';
@@ -30,6 +32,7 @@ import {
   HoldConfirmButton,
   PaginationBar,
   PrimaryButton,
+  SecondaryButton,
   SearchableCombobox,
   SegmentedTabs,
   SparkAreaChart,
@@ -37,7 +40,8 @@ import {
 } from '../components/Primitives';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { DatabaseTargetPicker } from '../components/ResourcePickers';
-import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { RedisBrowser } from '../components/RedisBrowser';
 
 
@@ -301,8 +305,9 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [dbs, setDbs] = useState<DatabaseConfig[]>([]);
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [activeId, setActiveId] = useState<string>(lastActiveDbId);
-  const [sqlTab, setSqlTab] = useState<'monitor' | 'query' | 'note'>('query');
-  const [redisTab, setRedisTab] = useState<'monitor' | 'scan' | 'note'>('scan');
+  const [sqlTab, setSqlTab] = useState<'monitor' | 'query'>('query');
+  const [redisTab, setRedisTab] = useState<'monitor' | 'scan'>('scan');
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [resultPane, setResultPane] = useState<'rows' | 'schema' | 'explain' | 'code'>('rows');
   const [tableCodeRefs, setTableCodeRefs] = useState<CodeTableImpactResult | null>(null);
   const [loadingTableRefs, setLoadingTableRefs] = useState(false);
@@ -886,48 +891,44 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         </div>
       ) : (
         <>
-          {/* Compact Full-Width Top Data Source Strip */}
-          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-2.5">
-            <AssetSwitcherBar
-              items={switcherItems}
-              activeId={active?.id ?? ''}
-              onSelect={setActiveId}
-              onAdd={openCreate}
-              addLabel="添加"
-              searchPlaceholder="搜索库名、类型、地址或备注..."
-            />
-
-            {active && (
-              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between flex-wrap gap-3">
-                {active.kind === 'redis' ? (
-                  <SegmentedTabs
-                    tone="rose"
-                    value={redisTab}
-                    onChange={setRedisTab}
-                    items={[
-                      { id: 'scan', label: 'Key 浏览' },
-                      { id: 'monitor', label: '运行监控' },
-                      { id: 'note', label: '口径与脱敏' },
-                    ]}
-                  />
-                ) : (
-                  <SegmentedTabs
-                    value={sqlTab}
-                    onChange={setSqlTab}
-                    items={[
-                      { id: 'query', label: active.kind === 'mongodb' ? '集合与查询' : '表结构与查询' },
-                      { id: 'monitor', label: '运行监控' },
-                      { id: 'note', label: '口径与脱敏' },
-                    ]}
-                  />
-                )}
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="hidden md:inline text-[12px] font-mono-num text-[var(--text-muted)] mr-1">
-                    {active.kind === 'sqlite' ? active.db_name : `${active.host}:${active.port}`}
-                  </span>
-                  {active.kind !== 'redis' && (
-                    active.readonly ? (
+          <TopbarSlot
+            context={
+              <>
+                <ContextPickerPill
+                  items={switcherItems}
+                  activeId={active?.id ?? ''}
+                  onSelect={setActiveId}
+                  onAdd={openCreate}
+                  addLabel="添加数据源"
+                  searchPlaceholder="搜索库名、类型、地址或备注..."
+                />
+                {active &&
+                  (active.kind === 'redis' ? (
+                    <UnderlineTabs
+                      value={redisTab}
+                      onChange={setRedisTab}
+                      items={[
+                        { id: 'scan', label: 'Key 浏览', icon: <Search className="w-3.5 h-3.5" /> },
+                        { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                      ]}
+                    />
+                  ) : (
+                    <UnderlineTabs
+                      value={sqlTab}
+                      onChange={setSqlTab}
+                      items={[
+                        { id: 'query', label: active.kind === 'mongodb' ? '集合与查询' : '表结构与查询', icon: <Table2 className="w-3.5 h-3.5" /> },
+                        { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                      ]}
+                    />
+                  ))}
+              </>
+            }
+            actions={
+              active ? (
+                <>
+                  {active.kind !== 'redis' &&
+                    (active.readonly ? (
                       <HoldConfirmButton
                         tone="amber"
                         holdMs={1200}
@@ -970,47 +971,63 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                           }
                         }}
                         title="当前允许 Agent 写入 · 点击立即锁回只读保护"
-                        className="btn-press px-2.5 py-1.5 rounded-xl border border-amber-500/45 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-press h-[30px] px-2.5 rounded-lg border border-amber-500/45 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <LockOpen className="w-3 h-3" />
                         可写 · 锁回
                       </button>
-                    )
-                  )}
-                  <button
+                    ))}
+                  <TopbarButton
+                    onClick={() => setNoteModalOpen(true)}
+                    title="配置脱敏字段与查询业务口径"
+                    className={maskedDraft.trim().length > 0 || noteDraft.trim().length > 0 ? 'border-emerald-500/35 text-emerald-400' : ''}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span className="hidden xl:inline">脱敏与注释</span>
+                  </TopbarButton>
+                  <TopbarButton
                     onClick={() => setEphOpen(true)}
-                    className={`btn-press px-2.5 py-1.5 rounded-xl border text-[12.5px] font-mono-num flex items-center gap-1.5 cursor-pointer ${
-                      ephStatus.active
-                        ? 'border-amber-500/45 bg-amber-500/12 text-amber-400'
-                        : 'border-[var(--border-subtle)] text-[var(--text-sub)] hover:border-[var(--border-bright)]'
-                    }`}
+                    className={ephStatus.active ? 'border-amber-500/45 bg-amber-500/12 text-amber-400' : ''}
+                    title="配置临时访问凭据"
                   >
                     <Clock className="w-3.5 h-3.5" />
-                    {ephStatus.active ? `临时凭据 ${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时凭据'}
-                  </button>
-                  <button
-                    onClick={() => fetchMetrics(active, activeDatabase, true, false, false)}
-                    className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-[var(--accent-cyan)] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" /> 采集
-                  </button>
-                  <button
-                    onClick={() => openEdit(active)}
-                    className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" /> 编辑
-                  </button>
+                    <span className="hidden xl:inline">
+                      {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时凭据'}
+                    </span>
+                  </TopbarButton>
+                  {((active.kind === 'redis' && redisTab === 'monitor') || (active.kind !== 'redis' && sqlTab === 'monitor')) && (
+                    <TopbarButton
+                      onClick={() => fetchMetrics(active, activeDatabase, true, false, false)}
+                      title="立即采集最新监控指标"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                      <span className="hidden 2xl:inline">采集</span>
+                    </TopbarButton>
+                  )}
+                  <TopbarButton onClick={() => openEdit(active)} title="编辑数据源连接配置">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </TopbarButton>
                   <ConfirmAction
+                    className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
                     onConfirm={async () => {
                       await api.deleteDatabase(active.id);
                       reload();
                       toast(`已删除 ${active.alias}`);
                     }}
                   />
-                </div>
-              </div>
-            )}
-          </div>
+                  <TopbarButton primary onClick={openCreate} title="添加数据源">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>新增</span>
+                  </TopbarButton>
+                </>
+              ) : (
+                <TopbarButton primary onClick={openCreate} title="添加数据源">
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>新增数据源</span>
+                </TopbarButton>
+              )
+            }
+          />
 
           {metricErr && <div className="p-3.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[13px] font-mono-num text-rose-400">{metricErr}</div>}
 
@@ -1069,25 +1086,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                   </div>
                 )}
 
-                {redisTab === 'note' && (
-                  <GlassCard className="p-6 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[15px] font-semibold">Key 口径与脱敏</span>
-                      <button
-                        onClick={async () => {
-                          await api.updateDatabaseNote(active.id, noteDraft, maskedDraft.split(',').map((s) => s.trim()).filter(Boolean));
-                          reload();
-                          toast('已保存');
-                        }}
-                        className="btn-press px-4 py-1.5 rounded-xl border border-[var(--border-bright)] text-[13px] text-[var(--accent-cyan)] cursor-pointer"
-                      >
-                        保存
-                      </button>
-                    </div>
-                    <input value={maskedDraft} onChange={(e) => setMaskedDraft(e.target.value)} placeholder="脱敏前缀: session:, token:" className="field-input font-mono-num" />
-                    <textarea rows={4} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="Key 前缀业务说明" className="field-input font-mono-num text-[13.5px]" />
-                  </GlassCard>
-                )}
+
               </div>
             ) : (
               <>
@@ -1483,7 +1482,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                                                   {badge.tag}
                                                 </span>
                                                 {isMasked && (
-                                                  <span className="px-1 py-0.5 rounded text-[9.5px] leading-none font-sans bg-emerald-500/12 text-emerald-500">
+                                                  <span className="px-1 py-0.5 rounded text-[11.5px] leading-none font-sans bg-emerald-500/12 text-emerald-500">
                                                     脱敏
                                                   </span>
                                                 )}
@@ -1617,32 +1616,65 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                 )}
 
                 {/* SQL TAB 3: NOTES & MASKING */}
-                {sqlTab === 'note' && (
-                  <div className="flex-1 min-h-0 overflow-y-auto pr-1">
-                    <GlassCard className="p-6 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[15px] font-semibold">口径与脱敏</span>
-                      <button
-                        onClick={async () => {
-                          await api.updateDatabaseNote(active.id, noteDraft, maskedDraft.split(',').map((s) => s.trim()).filter(Boolean));
-                          reload();
-                          toast('已保存');
-                        }}
-                        className="btn-press px-4 py-1.5 rounded-xl border border-[var(--border-bright)] text-[13px] text-[var(--accent-cyan)] cursor-pointer"
-                      >
-                        保存
-                      </button>
-                    </div>
-                    <input value={maskedDraft} onChange={(e) => setMaskedDraft(e.target.value)} placeholder="脱敏字段: phone, id_card" className="field-input font-mono-num" />
-                      <textarea rows={5} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="查询口径说明" className="field-input font-mono-num text-[13.5px]" />
-                    </GlassCard>
-                  </div>
-                )}
+
               </>
             )
           )}
         </>
       )}
+
+      {/* Masking & Business Semantics Drawer */}
+      <CenterModal
+        open={noteModalOpen && !!active}
+        title={active?.kind === 'redis' ? `Key 脱敏与业务口径 · ${active?.alias ?? ''}` : `字段脱敏与查询口径 · ${active?.alias ?? ''}`}
+        subtitle="网关在返回给 Agent 前自动对命中字段/前缀做不可逆掩码保护，并将业务口径注入工具上下文"
+        size="md"
+        onClose={() => setNoteModalOpen(false)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <SecondaryButton onClick={() => setNoteModalOpen(false)}>取消</SecondaryButton>
+            <PrimaryButton
+              onClick={async () => {
+                if (!active) return;
+                await api.updateDatabaseNote(
+                  active.id,
+                  noteDraft,
+                  maskedDraft.split(',').map((s) => s.trim()).filter(Boolean)
+                );
+                await reload();
+                setNoteModalOpen(false);
+                toast('已保存脱敏与注释配置');
+              }}
+            >
+              保存配置
+            </PrimaryButton>
+          </div>
+        }
+      >
+        <div className="space-y-3.5">
+          <div className="space-y-1.5">
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)]">
+              {active?.kind === 'redis' ? '脱敏 Key 前缀（逗号分隔）' : '自动脱敏列名（逗号分隔）'}
+            </label>
+            <input
+              value={maskedDraft}
+              onChange={(e) => setMaskedDraft(e.target.value)}
+              className="field-input font-mono-num"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)]">
+              {active?.kind === 'redis' ? 'Key 命名规范与说明' : '表业务口径与查询说明'}
+            </label>
+            <textarea
+              rows={5}
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              className="field-input font-mono-num text-[13px]"
+            />
+          </div>
+        </div>
+      </CenterModal>
 
       {/* Create / Edit DB Drawer */}
       <CenterModal
@@ -1795,7 +1827,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
             {form.kind === 'sqlite' ? (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <FormField label="别名" required>
-                  <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} placeholder="local-sqlite" className="field-input font-mono-num" />
+                  <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} className="field-input font-mono-num" />
                 </FormField>
                 <FormField label="文件路径" required className="sm:col-span-2">
                   <input value={form.db_name} onChange={(e) => setForm({ ...form, db_name: e.target.value })} placeholder="/path/to/app.db" className="field-input font-mono-num" />
@@ -1803,19 +1835,18 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-                  <FormField label="别名" required className="sm:col-span-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <FormField label="别名" required>
                     <input
                       value={form.alias}
                       onChange={(e) => setForm({ ...form, alias: e.target.value })}
-                      placeholder={`dev-${shortBadgeForKind(form.kind).toLowerCase()}`}
                       className="field-input font-mono-num"
                     />
                   </FormField>
-                  <FormField label="主机地址" required className="sm:col-span-5">
+                  <FormField label="主机地址" required>
                     <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="127.0.0.1" className="field-input font-mono-num" />
                   </FormField>
-                  <FormField label="端口" required hint={form.kind === 'clickhouse' ? '9000/8123' : undefined} className="sm:col-span-3">
+                  <FormField label="端口" required hint={form.kind === 'clickhouse' ? '9000/8123' : undefined}>
                     <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} className="field-input font-mono-num" />
                   </FormField>
                 </div>
@@ -1831,19 +1862,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         mode="catalog"
                         value={form.db_name}
                         onChange={(v) => setForm({ ...form, db_name: v })}
-                        placeholder={
-                          form.kind === 'clickhouse'
-                            ? 'default'
-                            : form.kind === 'mssql'
-                            ? 'master'
-                            : form.kind === 'oracle'
-                            ? 'ORCL / FREEPDB1'
-                            : form.kind === 'mongodb'
-                            ? 'test'
-                            : form.kind === 'mysql'
-                            ? 'app_db'
-                            : 'postgres'
-                        }
                       />
                     )}
                   </FormField>
@@ -1853,19 +1871,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                       autoComplete="off"
                       value={form.username}
                       onChange={(e) => setForm({ ...form, username: e.target.value })}
-                      placeholder={
-                        form.kind === 'redis' || form.kind === 'mongodb'
-                          ? '无鉴权留空'
-                          : form.kind === 'mysql'
-                          ? 'root'
-                          : form.kind === 'clickhouse'
-                          ? 'default'
-                          : form.kind === 'mssql'
-                          ? 'sa'
-                          : form.kind === 'oracle'
-                          ? 'system'
-                          : 'postgres'
-                      }
                       className="field-input font-mono-num"
                     />
                   </FormField>
@@ -1886,13 +1891,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         autoComplete="new-password"
                         value={form.password}
                         onChange={(e) => setForm({ ...form, password: e.target.value, clear_password: false })}
-                        placeholder={
-                          form.clear_password
-                            ? '保存时将清空密码'
-                            : form.kind === 'redis' || form.kind === 'clickhouse' || form.kind === 'mongodb'
-                            ? '无密码留空'
-                            : '••••••••'
-                        }
+                        placeholder={form.clear_password ? '保存时将清空密码' : undefined}
                         className="field-input font-mono-num flex-1 min-w-0"
                       />
                       {form.id && form.has_secret && !form.password && (
@@ -1959,12 +1958,11 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
             {form.kind !== 'redis' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <FormField label={form.kind === 'mongodb' ? '认证库 (authSource)' : '默认 Schema'} hint="可选">
+                <FormField label={form.kind === 'mongodb' ? '认证库 (authSource)' : '默认 Schema'}>
                   {form.kind === 'mongodb' ? (
                     <input
                       value={form.default_schema}
                       onChange={(e) => setForm({ ...form, default_schema: e.target.value })}
-                      placeholder="admin"
                       className="field-input font-mono-num"
                     />
                   ) : (
@@ -1974,15 +1972,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                       mode="schema"
                       value={form.default_schema}
                       onChange={(v) => setForm({ ...form, default_schema: v })}
-                      placeholder={
-                        form.kind === 'postgres'
-                          ? 'public'
-                          : form.kind === 'mssql'
-                          ? 'dbo'
-                          : form.kind === 'oracle'
-                          ? 'APP_OWNER'
-                          : 'tenant_default'
-                      }
                     />
                   )}
                 </FormField>
@@ -1994,14 +1983,14 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     multiple
                     value={form.allowed_schemas}
                     onChange={(v) => setForm({ ...form, allowed_schemas: v })}
-                    placeholder={form.kind === 'mongodb' ? 'app_*, analytics' : 'tenant_*, public'}
+                    placeholder={form.kind === 'mongodb' ? 'app_*' : 'tenant_*'}
                   />
                 </FormField>
               </div>
             )}
 
             <FormField label="脱敏字段" hint="逗号分隔">
-              <input value={form.masked_columns} onChange={(e) => setForm({ ...form, masked_columns: e.target.value })} placeholder="password, phone, id_card" className="field-input font-mono-num" />
+              <input value={form.masked_columns} onChange={(e) => setForm({ ...form, masked_columns: e.target.value })} className="field-input font-mono-num" />
             </FormField>
           </CollapsibleSection>
         </div>
@@ -2048,7 +2037,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         <div className="space-y-4">
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">堡垒机 / 数据库短期令牌</label>
-            <input name="dgb-db-eph" type="password" autoComplete="new-password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} placeholder="粘贴临时密码或 Token" className="field-input font-mono-num" />
+            <input name="dgb-db-eph" type="password" autoComplete="new-password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} className="field-input font-mono-num" />
           </div>
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">自动过期时间</label>

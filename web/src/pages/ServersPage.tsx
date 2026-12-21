@@ -2,6 +2,8 @@ import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUp,
+  BookOpen,
+  Box,
   ChevronRight,
   Clock,
   Copy,
@@ -10,6 +12,7 @@ import {
   ExternalLink,
   FileText,
   Folder,
+  FolderOpen,
   HardDrive,
   Maximize2,
   Minimize2,
@@ -19,6 +22,7 @@ import {
   RefreshCw,
   Search,
   Server,
+  Terminal,
   Terminal as TerminalIcon,
 } from 'lucide-react';
 import {
@@ -49,7 +53,8 @@ import {
 import { WebTerminal } from '../components/WebTerminal';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { RemoteDirPicker } from '../components/ResourcePickers';
-import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 
 const EMPTY_SSH_FORM = {
   id: '',
@@ -562,39 +567,40 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
         </div>
       ) : (
         <>
-          {/* Compact Full-Width Top Resource Strip */}
-          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-2.5">
-            <AssetSwitcherBar
-              items={switcherItems}
-              activeId={active?.id ?? ''}
-              onSelect={setActiveId}
-              onAdd={openCreate}
-              addLabel="添加"
-              searchPlaceholder="搜索主机别名、IP、用户或备注..."
-            />
-
-            {active && (
-              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between flex-wrap gap-3">
-                <SegmentedTabs
-                  value={tab}
-                  onChange={setTab}
-                  items={[
-                    { id: 'monitor', label: '探针监控' },
-                    { id: 'docker', label: 'Docker' },
-                    { id: 'pty', label: '终端' },
-                    { id: 'sftp', label: 'SFTP' },
-                    { id: 'memo', label: '记忆' },
-                  ]}
+          <TopbarSlot
+            context={
+              <>
+                <ContextPickerPill
+                  items={switcherItems}
+                  activeId={active?.id ?? ''}
+                  onSelect={setActiveId}
+                  onAdd={openCreate}
+                  addLabel="添加服务器"
+                  searchPlaceholder="搜索主机别名、IP、用户或备注..."
                 />
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="hidden md:inline text-[12px] font-mono-num text-[var(--text-muted)] mr-1">
-                    {active.username}@{active.host}{active.port && active.port !== 22 ? `:${active.port}` : ''}
-                  </span>
+                {active && (
+                  <UnderlineTabs
+                    value={tab}
+                    onChange={setTab}
+                    items={[
+                      { id: 'monitor', label: '监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                      { id: 'docker', label: '容器', icon: <Box className="w-3.5 h-3.5" /> },
+                      { id: 'pty', label: '终端', icon: <Terminal className="w-3.5 h-3.5" /> },
+                      { id: 'sftp', label: '文件', icon: <FolderOpen className="w-3.5 h-3.5" /> },
+                      { id: 'memo', label: '运维笔记', icon: <BookOpen className="w-3.5 h-3.5" /> },
+                    ]}
+                  />
+                )}
+              </>
+            }
+            actions={
+              active ? (
+                <>
                   <button
                     type="button"
                     onClick={() => openEdit(active)}
-                    className={`px-2.5 py-1.5 rounded-xl border text-[12px] font-medium cursor-pointer transition ${
+                    title={`${active.username}@${active.host}${active.port && active.port !== 22 ? `:\${active.port}` : ''} · 点击调整读写策略`}
+                    className={`h-[30px] px-2.5 rounded-lg border text-[12.5px] font-medium cursor-pointer transition ${
                       active.read_only === false
                         ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
                         : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
@@ -607,38 +613,33 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                       href={active.web_url}
                       target="_blank"
                       rel="noreferrer"
-                      className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-[var(--accent-cyan)] flex items-center gap-1.5"
+                      title="打开外部 Web 堡垒机"
+                      className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--accent-cyan)] inline-flex items-center gap-1"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" /> Web 堡垒机
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span className="hidden 2xl:inline">堡垒机</span>
                     </a>
                   )}
-                  <button
+                  <TopbarButton
                     onClick={() => setEphOpen(true)}
-                    className={`btn-press px-2.5 py-1.5 rounded-xl border text-[12.5px] font-mono-num flex items-center gap-1.5 cursor-pointer ${
-                      ephStatus.active
-                        ? 'border-amber-500/45 bg-amber-500/12 text-amber-400'
-                        : 'border-[var(--border-subtle)] text-[var(--text-sub)] hover:border-[var(--border-bright)]'
-                    }`}
+                    className={ephStatus.active ? 'border-amber-500/45 bg-amber-500/12 text-amber-400' : ''}
+                    title="临时运维授权令牌"
                   >
                     <Clock className="w-3.5 h-3.5" />
-                    {ephStatus.active ? `临时令牌 ${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
-                  </button>
+                    <span className="hidden xl:inline">
+                      {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
+                    </span>
+                  </TopbarButton>
                   {tab === 'monitor' && (
-                    <button
-                      onClick={() => fetchMetrics(active, true)}
-                      disabled={probing}
-                      className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-emerald-400 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} /> 刷新
-                    </button>
+                    <TopbarButton onClick={() => fetchMetrics(active, true)} disabled={probing} title="立即刷新探针指标">
+                      <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${probing ? 'animate-spin' : ''}`} />
+                    </TopbarButton>
                   )}
-                  <button
-                    onClick={() => openEdit(active)}
-                    className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" /> 编辑
-                  </button>
+                  <TopbarButton onClick={() => openEdit(active)} title="编辑服务器配置">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </TopbarButton>
                   <ConfirmAction
+                    className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
                     onConfirm={async () => {
                       await api.deleteServer(active.id);
                       serverViewCache.delete(active.id);
@@ -646,10 +647,19 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                       toast(`已删除 ${active.alias}`);
                     }}
                   />
-                </div>
-              </div>
-            )}
-          </div>
+                  <TopbarButton primary onClick={openCreate} title="添加服务器">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>新增</span>
+                  </TopbarButton>
+                </>
+              ) : (
+                <TopbarButton primary onClick={openCreate} title="添加服务器">
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>添加服务器</span>
+                </TopbarButton>
+              )
+            }
+          />
 
           {active && updated > 0 && <div className="text-xs text-[var(--text-sub)]">
             {tab === 'docker' ? '容器列表' : tab === 'sftp' ? '目录' : '监控'}更新于 {new Date(updated).toLocaleString()}
@@ -751,11 +761,11 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                       </div>
                       <div className="mt-3 grid grid-cols-2 gap-3 font-mono-num">
                         <div>
-                          <div className="text-[11px] text-[var(--text-muted)]">入站 RX</div>
+                          <div className="text-[11.5px] text-[var(--text-muted)]">入站 RX</div>
                           <div className="text-[18px] font-semibold text-emerald-400">{cur?.net_rx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
                         </div>
                         <div>
-                          <div className="text-[11px] text-[var(--text-muted)]">出站 TX</div>
+                          <div className="text-[11.5px] text-[var(--text-muted)]">出站 TX</div>
                           <div className="text-[18px] font-semibold text-sky-400">{cur?.net_tx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
                         </div>
                       </div>
@@ -1002,7 +1012,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                     <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 flex items-center justify-between gap-3 flex-wrap">
                       <div className="flex items-center gap-2 font-mono-num text-[13px] min-w-0">
                         <span className="font-semibold truncate">{logContainer || '选择左侧容器查看日志'}</span>
-                        {logContainer && <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[11px]">已脱敏</span>}
+                        {logContainer && <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[11.5px]">已脱敏</span>}
                       </div>
                       {logContainer && (
                         <div className="flex items-center gap-2">
@@ -1164,7 +1174,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                         {filePreview && (
                           <div className="flex items-center gap-2 shrink-0">
                             {filePreview.truncated && (
-                              <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400">已截断</span>
+                              <span className="text-[11.5px] font-mono-num px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400">已截断</span>
                             )}
                             <button
                               onClick={async () => {
@@ -1214,9 +1224,9 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                     value={rootsDraft}
                     onChange={setRootsDraft}
                     allowedRoots={active.allowed_roots}
-                    placeholder="allowedRoots: /var/log, /srv"
+                    placeholder="/var/log, /srv"
                   />
-                  <textarea rows={5} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="服务目录、日志路径、运维说明" className="field-input font-mono-num text-[13.5px]" />
+                  <textarea rows={5} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="运维说明" className="field-input font-mono-num text-[13.5px]" />
                     {active.fingerprint && <div className="text-[12.5px] font-mono-num text-emerald-400">指纹: {active.fingerprint}</div>}
                   </GlassCard>
                 </div>
@@ -1301,19 +1311,19 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
               <FormField label="别名" required className="sm:col-span-4">
-                <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} placeholder="api-staging-01" className="field-input font-mono-num" />
+                <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} className="field-input font-mono-num" />
               </FormField>
-              <FormField label="主机地址" required className="sm:col-span-6">
+              <FormField label="主机地址" required className="sm:col-span-5">
                 <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="10.20.8.11" className="field-input font-mono-num" />
               </FormField>
-              <FormField label="端口" required className="sm:col-span-2">
+              <FormField label="端口" required className="sm:col-span-3">
                 <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} className="field-input font-mono-num" />
               </FormField>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end">
               <FormField label="用户名" required className="sm:col-span-4">
-                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="root" className="field-input font-mono-num" />
+                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="field-input font-mono-num" />
               </FormField>
               <FormField label="认证方式" className="sm:col-span-8">
                 <ChoicePills
@@ -1330,18 +1340,18 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
             {form.auth_type === 'password' && (
               <FormField label="登录密码" hint={form.id ? '留空不变' : undefined}>
-                <input name="dgb-ssh-secret" type="password" autoComplete="new-password" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="••••••••" className="field-input font-mono-num" />
+                <input name="dgb-ssh-secret" type="password" autoComplete="new-password" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} className="field-input font-mono-num" />
               </FormField>
             )}
 
             {form.auth_type === 'key' && (
               <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <FormField label="私钥路径">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                  <FormField label="私钥路径" className="sm:col-span-9">
                     <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-mono-num" />
                   </FormField>
-                  <FormField label="私钥口令" hint="可选">
-                    <input name="dgb-ssh-passphrase" type="password" autoComplete="new-password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} placeholder="Passphrase" className="field-input font-mono-num" />
+                  <FormField label="私钥口令" className="sm:col-span-3">
+                    <input name="dgb-ssh-passphrase" type="password" autoComplete="new-password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} className="field-input font-mono-num" />
                   </FormField>
                 </div>
                 <FormField label="内联私钥内容" hint="可选 · 优先于路径">
@@ -1446,7 +1456,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
         <div className="space-y-4">
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">短期 Token / 一次性密码</label>
-            <input type="password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} placeholder="粘贴 JumpServer / 堡垒机短期令牌" className="field-input font-mono-num" />
+            <input type="password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} className="field-input font-mono-num" />
           </div>
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">有效期</label>

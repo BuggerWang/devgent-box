@@ -17,12 +17,14 @@ export function EnvPage({
   workspaceName,
   fixedEnvName,
   onChanged,
+  onCountChange,
 }: {
   workspaceId: string;
   workspaceName: string;
   /** When provided by EnvironmentsPage, binds directly to the selected environment's .env namespace */
   fixedEnvName?: string;
   onChanged?: () => void;
+  onCountChange?: (count: number) => void;
 }) {
   const toast = useToast();
   const [mode, setMode] = useState<'dev' | 'staging' | 'prod' | 'diff'>('dev');
@@ -44,7 +46,9 @@ export function EnvPage({
     if (!fixedEnvName && mode === 'diff') {
       setDiffList(await api.diffEnv(workspaceId, 'dev', 'staging'));
     } else {
-      setVars(await api.listEnv(workspaceId, activeEnv));
+      const list = await api.listEnv(workspaceId, activeEnv);
+      setVars(list);
+      onCountChange?.(list.length);
     }
   };
 
@@ -83,9 +87,8 @@ export function EnvPage({
           <div className="flex items-center gap-2 text-[13px] text-[var(--text-sub)]">
             <KeyRound className="w-4 h-4 text-amber-400" />
             <span>
-              当前变量组 <span className="font-code font-medium text-[var(--text-main)]">{fixedEnvName}</span>
+              变量组 <span className="font-code font-medium text-[var(--text-main)]">{fixedEnvName}</span>
             </span>
-            <span className="text-[var(--text-muted)]">· 进程启动时仅注入内存，不写入磁盘</span>
           </div>
         ) : (
           <SegmentedTabs
@@ -159,12 +162,20 @@ export function EnvPage({
           <GlassCard className="p-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
               <input
+                name="devgent_env_key"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
                 value={newKey}
                 onChange={(e) => setNewKey(e.target.value)}
-                placeholder="变量名 (例如 DATABASE_URL)"
+                placeholder="变量名"
                 className="field-input md:col-span-3 font-mono-num text-[13px]"
               />
               <input
+                name="devgent_env_val"
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore="true"
                 value={newVal}
                 onChange={(e) => setNewVal(e.target.value)}
                 type={newSecret ? 'password' : 'text'}
@@ -172,9 +183,11 @@ export function EnvPage({
                 className="field-input md:col-span-4 font-mono-num text-[13px]"
               />
               <input
+                name="devgent_env_note"
+                autoComplete="off"
                 value={newNote}
                 onChange={(e) => setNewNote(e.target.value)}
-                placeholder="备注（可选）"
+                placeholder="备注"
                 className="field-input md:col-span-2 text-[13px]"
               />
               <div className="md:col-span-1 flex items-center justify-center gap-1.5 text-[12.5px] text-[var(--text-sub)]">

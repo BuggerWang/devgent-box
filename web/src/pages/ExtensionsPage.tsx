@@ -1,3 +1,4 @@
+import { TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Blocks,
@@ -519,36 +520,38 @@ export function ExtensionsPage({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
-      {/* Top Bar */}
-      <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap">
-        <SegmentedTabs
-          value={subTab}
-          onChange={setSubTab}
-          items={[
-            { id: 'mcps', label: `外部 MCP (${mcps.length})` },
-            { id: 'tools', label: `自定义工具 (${customTools.length})` },
-            { id: 'playground', label: `演练场 (${pgTools.length})` },
-          ]}
-        />
-
-        <div className="flex items-center gap-2">
-          {subTab === 'mcps' && (
-            <PrimaryButton onClick={openCreateMCP}>
-              <Plus className="w-4 h-4" /> 添加外部 MCP
-            </PrimaryButton>
-          )}
-          {subTab === 'tools' && (
-            <PrimaryButton onClick={() => openCreateTool()}>
-              <Plus className="w-4 h-4" /> 新建工具
-            </PrimaryButton>
-          )}
-          {subTab === 'playground' && (
-            <SecondaryButton onClick={loadAll}>
-              <RefreshCw className="w-3.5 h-3.5" /> 刷新工具
-            </SecondaryButton>
-          )}
-        </div>
-      </div>
+      <TopbarSlot
+        context={
+          <UnderlineTabs
+            value={subTab}
+            onChange={setSubTab}
+            items={[
+              { id: 'mcps', label: '外部 MCP', badge: mcps.length, icon: <Blocks className="w-3.5 h-3.5" /> },
+              { id: 'tools', label: '自定义工具', badge: customTools.length, icon: <Wrench className="w-3.5 h-3.5" /> },
+              { id: 'playground', label: '调试台', badge: pgTools.length, icon: <Play className="w-3.5 h-3.5" /> },
+            ]}
+          />
+        }
+        actions={
+          <>
+            {subTab === 'mcps' && (
+              <TopbarButton primary onClick={openCreateMCP}>
+                <Plus className="w-3.5 h-3.5" /> 添加外部 MCP
+              </TopbarButton>
+            )}
+            {subTab === 'tools' && (
+              <TopbarButton primary onClick={() => openCreateTool()}>
+                <Plus className="w-3.5 h-3.5" /> 新建工具
+              </TopbarButton>
+            )}
+            {subTab === 'playground' && (
+              <TopbarButton onClick={loadAll}>
+                <RefreshCw className="w-3.5 h-3.5" /> 刷新工具
+              </TopbarButton>
+            )}
+          </>
+        }
+      />
 
       {/* TAB 1: UPSTREAM MCP AGGREGATOR */}
       {subTab === 'mcps' && (
@@ -585,12 +588,12 @@ export function ExtensionsPage({
                           {m.expose_mode === 'lazy' ? '按需懒加载 · 省 Token' : '直出工具列表'}
                         </span>
                         {m.env_keys?.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-num bg-amber-500/12 text-amber-500">
+                          <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-amber-500/12 text-amber-500">
                             密库 Env ×{m.env_keys.length}
                           </span>
                         )}
                         {m.header_keys?.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-num bg-amber-500/12 text-amber-500">
+                          <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-amber-500/12 text-amber-500">
                             密库 Header ×{m.header_keys.length}
                           </span>
                         )}
@@ -670,7 +673,7 @@ export function ExtensionsPage({
                                     `ext_${m.alias.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '')}__${t.name.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '')}`.slice(0, 64)
                                   )
                                 }
-                                title="在演练场试调"
+                                title="在调试台试调"
                                 className="px-1.5 py-1 border-l border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] cursor-pointer"
                               >
                                 <Play className="w-3 h-3" />
@@ -729,7 +732,7 @@ export function ExtensionsPage({
                             {ct.kind === 'cli' ? 'CLI' : `HTTP ${ct.http_method}`}
                           </span>
                           {ct.readonly && (
-                            <span className="px-1.5 py-0.5 rounded-md text-[10.5px] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                            <span className="px-1.5 py-0.5 rounded-md text-[11.5px] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
                               只读
                             </span>
                           )}
@@ -1152,7 +1155,6 @@ export function ExtensionsPage({
                 <input
                   value={mcpForm.alias}
                   onChange={(e) => setMcpForm({ ...mcpForm, alias: e.target.value })}
-                  placeholder="github / zentao"
                   className="field-input w-full font-code"
                 />
               </FormField>
@@ -1171,7 +1173,6 @@ export function ExtensionsPage({
                     <input
                       value={mcpForm.command}
                       onChange={(e) => setMcpForm({ ...mcpForm, command: e.target.value })}
-                      placeholder="npx / uvx"
                       className="field-input w-full font-code"
                     />
                   </FormField>
@@ -1179,7 +1180,6 @@ export function ExtensionsPage({
                     <input
                       value={mcpForm.argsText}
                       onChange={(e) => setMcpForm({ ...mcpForm, argsText: e.target.value })}
-                      placeholder="-y @modelcontextprotocol/server-github"
                       className="field-input w-full font-code"
                     />
                   </FormField>
@@ -1243,20 +1243,18 @@ export function ExtensionsPage({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {mcpForm.transport === 'stdio' && (
-                <FormField label="工作目录" hint="可选">
+                <FormField label="工作目录">
                   <input
                     value={mcpForm.work_dir}
                     onChange={(e) => setMcpForm({ ...mcpForm, work_dir: e.target.value })}
-                    placeholder="/path/to/dir"
                     className="field-input w-full font-code"
                   />
                 </FormField>
               )}
-              <FormField label="用途备注" hint="可选" className={mcpForm.transport === 'stdio' ? '' : 'sm:col-span-2'}>
+              <FormField label="备注" className={mcpForm.transport === 'stdio' ? '' : 'sm:col-span-2'}>
                 <input
                   value={mcpForm.note}
                   onChange={(e) => setMcpForm({ ...mcpForm, note: e.target.value })}
-                  placeholder="用途说明"
                   className="field-input w-full"
                 />
               </FormField>
@@ -1274,7 +1272,7 @@ export function ExtensionsPage({
         footer={
           <div className="flex items-center justify-between gap-2">
             <div className="text-[12px] text-[var(--text-muted)]">
-              已定义 <span className="font-mono-num text-[var(--text-main)]">{toolForm.params.length}</span> 个参数 · {toolForm.readonly ? '只读护栏' : '允许写入'}
+              已定义 <span className="font-mono-num text-[var(--text-main)]">{toolForm.params.length}</span> 个参数 · {toolForm.readonly ? '只读策略' : '允许写入'}
             </div>
             <div className="flex justify-end gap-2.5">
               <SecondaryButton onClick={() => setToolDrawerOpen(false)}>取消</SecondaryButton>
@@ -1315,24 +1313,21 @@ export function ExtensionsPage({
                     <input
                       value={toolForm.name}
                       onChange={(e) => setToolForm({ ...toolForm, name: e.target.value })}
-                      placeholder="zentao_read_task"
                       className="field-input w-full font-code"
                     />
                   </FormField>
-                  <FormField label="中文名称" hint="可选">
+                  <FormField label="中文名称">
                     <input
                       value={toolForm.title}
                       onChange={(e) => setToolForm({ ...toolForm, title: e.target.value })}
-                      placeholder="查询禅道任务"
                       className="field-input w-full"
                     />
                   </FormField>
                 </div>
-                <FormField label="给 Agent 看的触发描述" required>
+                <FormField label="工具描述（供 Agent 识别触发）" required>
                   <input
                     value={toolForm.description}
                     onChange={(e) => setToolForm({ ...toolForm, description: e.target.value })}
-                    placeholder="按禅道 URL 或任务/需求 ID 查询标题、描述与验收标准"
                     className="field-input w-full"
                   />
                 </FormField>
@@ -1384,11 +1379,10 @@ export function ExtensionsPage({
                         className="field-input w-full font-code"
                       />
                     </FormField>
-                    <FormField label="工作目录" hint="留空则跟随当前项目目录">
+                    <FormField label="工作目录" hint="留空跟随当前代码库">
                       <input
                         value={toolForm.cli_work_dir}
                         onChange={(e) => setToolForm({ ...toolForm, cli_work_dir: e.target.value })}
-                        placeholder="可选"
                         className="field-input w-full font-code"
                       />
                     </FormField>
@@ -1434,7 +1428,7 @@ export function ExtensionsPage({
                               params: f.params.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it)),
                             }))
                           }
-                          placeholder="参数名 (如 target)"
+                          placeholder="参数名"
                           className="field-input col-span-4 py-1.5 text-[12.5px] font-code"
                         />
                         <div className="col-span-4">
@@ -1487,7 +1481,7 @@ export function ExtensionsPage({
                               params: f.params.map((it, i) => (i === idx ? { ...it, description: e.target.value } : it)),
                             }))
                           }
-                          placeholder="参数说明（给 Agent 看）"
+                          placeholder="参数说明"
                           className="field-input col-span-2 py-1.5 text-[12.5px]"
                         />
                         <input
@@ -1498,7 +1492,7 @@ export function ExtensionsPage({
                               params: f.params.map((it, i) => (i === idx ? { ...it, default: e.target.value } : it)),
                             }))
                           }
-                          placeholder="默认值（可选）"
+                          placeholder="默认值"
                           className="field-input py-1.5 text-[12.5px] font-code"
                         />
                       </div>
@@ -1553,8 +1547,8 @@ export function ExtensionsPage({
                   </FormField>
                   <div className="px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/60 flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-[12.5px] font-medium">只读护栏</div>
-                      <div className="text-[11px] text-[var(--text-muted)]">影响 MCP 确认提示与 HTTP 写方法拦截</div>
+                      <div className="text-[12.5px] font-medium">只读策略</div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">开启后拦截 HTTP 写方法</div>
                     </div>
                     <AetherSwitch checked={toolForm.readonly} onChange={(v) => setToolForm({ ...toolForm, readonly: v })} />
                   </div>

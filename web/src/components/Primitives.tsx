@@ -251,7 +251,7 @@ export function ConfirmAction({
       }}
       className={`cursor-pointer transition rounded-lg ${
         armed
-          ? 'px-2 py-0.5 bg-rose-500/15 border border-rose-500/40 text-rose-500 text-[12px] font-mono-num'
+          ? 'h-[30px] px-2.5 inline-flex items-center bg-rose-500/15 border border-rose-500/40 text-rose-500 text-[12px] font-mono-num'
           : `p-1.5 text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10 ${className}`
       }`}
       title={armed ? '再次点击确认' : '删除'}
@@ -344,7 +344,7 @@ export function HoldConfirmButton({
       onBlur={cancelHold}
       style={{ ['--hold-ms' as string]: `${holdMs}ms` }}
       className={cn(
-        'hold-confirm-btn inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[12px] font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+        'hold-confirm-btn inline-flex items-center justify-center gap-1.5 h-[30px] px-2.5 rounded-lg border text-[12.5px] font-medium cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed',
         toneCls,
         holding && 'is-holding',
         className,
@@ -453,8 +453,8 @@ export function AetherSelect({
         whileTap={{ scale: 0.985 }}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          'w-full rounded-lg border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
-          isSm ? 'px-2.5 py-1.5 gap-2 text-[12.5px]' : 'px-3 py-2 gap-2 text-[13.5px]',
+          'w-full border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
+          isSm ? 'h-[30px] rounded-lg px-2.5 py-0 gap-2 text-[12.5px]' : 'h-[38px] rounded-[9px] px-3 py-0 gap-2 text-[13.5px]',
           open
             ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-soft)] bg-[var(--bg-surface-solid)]'
             : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]',
@@ -1079,7 +1079,7 @@ export function SearchableCombobox({
           </span>
           <span className="flex items-center gap-2 shrink-0">
             {totalCount > 0 && (
-              <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded bg-sky-500/12 text-[var(--accent-cyan)]">
+              <span className="text-[11.5px] font-mono-num px-1.5 py-0.5 rounded bg-sky-500/12 text-[var(--accent-cyan)]">
                 {totalCount.toLocaleString()} {fromCache ? '缓存' : '实时'}
               </span>
             )}
@@ -1472,7 +1472,7 @@ export function PaginationBar({
           显示 <strong className="text-[var(--text-main)]">{startItem}–{endItem}</strong> / 共 <strong className="text-[var(--text-main)]">{total.toLocaleString()}</strong> 条
         </span>
         {maxWindow && total > maxWindow && (
-          <span className="text-[11px] text-amber-400">（安全窗口上限 {maxWindow.toLocaleString()} 条）</span>
+          <span className="text-[11.5px] text-amber-400">（安全窗口上限 {maxWindow.toLocaleString()} 条）</span>
         )}
       </div>
 

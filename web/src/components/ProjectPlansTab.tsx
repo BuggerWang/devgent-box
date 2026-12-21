@@ -508,7 +508,6 @@ export function ProjectPlansTab({
               <input
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
-                placeholder="例如：订单导出支持异步任务与进度查询"
                 className="field-input w-full text-[13px]"
               />
             </div>
@@ -537,11 +536,10 @@ export function ProjectPlansTab({
           </div>
 
           <div>
-            <label className="block text-[12px] text-[var(--text-sub)] mb-1">核心目标 (Goal)</label>
+            <label className="block text-[12px] text-[var(--text-sub)] mb-1">核心目标</label>
             <input
               value={form.goal}
               onChange={(e) => setForm({ ...form, goal: e.target.value })}
-              placeholder="一句话说明本次改动要解决的业务/技术问题"
               className="field-input w-full text-[13px]"
             />
           </div>
@@ -576,7 +574,6 @@ export function ProjectPlansTab({
                       next[idx] = { ...step, title: e.target.value };
                       setForm({ ...form, steps: next });
                     }}
-                    placeholder={`步骤 ${idx + 1} 描述`}
                     className="field-input flex-1 py-1.5 text-[12.5px]"
                   />
                   {form.steps.length > 1 && (
@@ -594,24 +591,22 @@ export function ProjectPlansTab({
           </div>
 
           <div>
-            <label className="block text-[12px] text-[var(--text-sub)] mb-1">涉及目标文件（每行一个路径）</label>
+            <label className="block text-[12px] text-[var(--text-sub)] mb-1">涉及文件（每行一个路径）</label>
             <textarea
               rows={3}
               value={form.target_files_text}
               onChange={(e) => setForm({ ...form, target_files_text: e.target.value })}
-              placeholder={'internal/api/export.go\nweb/src/pages/ExportPage.tsx'}
               className="field-input w-full font-code text-[12px]"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[12px] text-[var(--text-sub)] mb-1">技术设计要点 (Markdown)</label>
+              <label className="block text-[12px] text-[var(--text-sub)] mb-1">技术设计 (Markdown)</label>
               <textarea
                 rows={4}
                 value={form.design_md}
                 onChange={(e) => setForm({ ...form, design_md: e.target.value })}
-                placeholder="接口契约、表结构、关键边界..."
                 className="field-input w-full font-code text-[12px]"
               />
             </div>
@@ -621,7 +616,6 @@ export function ProjectPlansTab({
                 rows={4}
                 value={form.acceptance_md}
                 onChange={(e) => setForm({ ...form, acceptance_md: e.target.value })}
-                placeholder="- go test 全量通过\n- 前端构建无类型报错"
                 className="field-input w-full font-code text-[12px]"
               />
             </div>
@@ -672,12 +666,11 @@ export function ProjectPlansTab({
         }
       >
         <div>
-          <label className="block text-[12.5px] text-[var(--text-sub)] mb-1.5">描述你要开发的功能或改造目标</label>
+          <label className="block text-[12.5px] text-[var(--text-sub)] mb-1.5">需求或改造目标</label>
           <textarea
             rows={5}
             value={aiRequirement}
             onChange={(e) => setAiRequirement(e.target.value)}
-            placeholder="例如：为数据库查询增加只读慢查询超时保护（超过 5 秒自动取消），并在审计日志中记录慢查询标记..."
             className="field-input w-full text-[13px] leading-relaxed"
           />
         </div>

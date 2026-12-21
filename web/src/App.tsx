@@ -10,6 +10,7 @@ import {
   KeyRound,
   Layers,
   LayoutGrid,
+  ListTodo,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -46,23 +47,26 @@ import type { ProjectSubTab } from './pages/ProjectsPage';
 import type { EnvSubView } from './pages/EnvironmentsPage';
 import type { AccessSubTab } from './pages/AccessPage';
 import type { ExtSubTab } from './pages/ExtensionsPage';
+import type { TaskFilterView } from './pages/TasksPage';
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
 const DataPage = lazy(() => import('./pages/DataPage').then((m) => ({ default: m.DataPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
 const ServersPage = lazy(() => import('./pages/ServersPage').then((m) => ({ default: m.ServersPage })));
+const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
 const EnvironmentsPage = lazy(() => import('./pages/EnvironmentsPage').then((m) => ({ default: m.EnvironmentsPage })));
 const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then((m) => ({ default: m.ExtensionsPage })));
 const AccessPage = lazy(() => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })));
 
-type TabID = 'overview' | 'databases' | 'search' | 'servers' | 'projects' | 'environments' | 'extensions' | 'access';
+type TabID = 'overview' | 'databases' | 'search' | 'servers' | 'tasks' | 'projects' | 'environments' | 'extensions' | 'access';
 
 const VALID_TABS: TabID[] = [
   'overview',
   'databases',
   'search',
   'servers',
+  'tasks',
   'projects',
   'environments',
   'extensions',
@@ -82,6 +86,7 @@ const VALID_PROJECT_SUBS: ProjectSubTab[] = [
 ];
 
 const VALID_ENV_VIEWS: EnvSubView[] = ['resources', 'services', 'vars'];
+const VALID_TASK_FILTERS: TaskFilterView[] = ['active', 'all', 'completed', 'checkpoints'];
 const VALID_ACCESS_SUBS: AccessSubTab[] = ['clients', 'tokens', 'audit'];
 const VALID_EXT_SUBS: ExtSubTab[] = ['mcps', 'tools', 'playground'];
 
@@ -90,7 +95,8 @@ const PAGE_TITLES: Record<TabID, string> = {
   databases: '数据库',
   search: '检索',
   servers: '服务器',
-  projects: '项目',
+  tasks: '任务',
+  projects: '代码库',
   environments: '环境',
   extensions: '扩展',
   access: '接入',
@@ -108,8 +114,17 @@ function parseHashRoute(hash: string): ParsedHashRoute | null {
   const parts = clean.split('/').map((s) => decodeURIComponent(s));
   const rawTab = parts[0] as TabID;
   if (!VALID_TABS.includes(rawTab)) return null;
-  if (rawTab === 'projects' || rawTab === 'environments') {
-    return { tab: rawTab, wsKey: parts[1] || undefined, sub: parts[2] || undefined };
+  if (rawTab === 'projects') {
+    if (parts[2] === 'plans' || parts[2] === 'handoffs') {
+      return { tab: 'tasks', wsKey: parts[1] || undefined, sub: parts[2] === 'handoffs' ? 'checkpoints' : 'active' };
+    }
+    return { tab: 'projects', wsKey: parts[1] || undefined, sub: parts[2] || undefined };
+  }
+  if (rawTab === 'environments') {
+    if (parts[1] && VALID_ENV_VIEWS.includes(parts[1] as EnvSubView)) {
+      return { tab: 'environments', sub: parts[1] };
+    }
+    return { tab: 'environments', wsKey: parts[1] || undefined, sub: parts[2] || undefined };
   }
   return { tab: rawTab, sub: parts[1] || undefined };
 }
@@ -119,10 +134,16 @@ function Shell() {
   const initialRoute = useMemo(() => (typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : null), []);
 
   const [tab, setTab] = useState<TabID>(initialRoute?.tab ?? 'overview');
+  const [pendingCodeFile, setPendingCodeFile] = useState<{ path: string; nonce: number } | null>(null);
   const [projectSubTab, setProjectSubTab] = useState<ProjectSubTab>(() =>
     initialRoute?.tab === 'projects' && initialRoute.sub && VALID_PROJECT_SUBS.includes(initialRoute.sub as ProjectSubTab)
       ? (initialRoute.sub as ProjectSubTab)
       : 'profile'
+  );
+  const [taskFilter, setTaskFilter] = useState<TaskFilterView>(() =>
+    initialRoute?.tab === 'tasks' && initialRoute.sub && VALID_TASK_FILTERS.includes(initialRoute.sub as TaskFilterView)
+      ? (initialRoute.sub as TaskFilterView)
+      : 'active'
   );
   const [envSubView, setEnvSubView] = useState<EnvSubView>(() =>
     initialRoute?.tab === 'environments' && initialRoute.sub && VALID_ENV_VIEWS.includes(initialRoute.sub as EnvSubView)
@@ -206,9 +227,10 @@ function Shell() {
     if (tab === 'projects') {
       const wsSeg = activeWs?.id || activeWsId || 'default';
       nextHash = `#/projects/${encodeURIComponent(wsSeg)}/${projectSubTab}`;
+    } else if (tab === 'tasks') {
+      nextHash = taskFilter === 'active' ? '#/tasks' : `#/tasks/${taskFilter}`;
     } else if (tab === 'environments') {
-      const wsSeg = activeWs?.id || activeWsId || 'default';
-      nextHash = `#/environments/${encodeURIComponent(wsSeg)}/${envSubView}`;
+      nextHash = envSubView === 'resources' ? '#/environments' : `#/environments/${envSubView}`;
     } else if (tab === 'access' && accessSubTab !== 'clients') {
       nextHash = `#/access/${accessSubTab}`;
     } else if (tab === 'extensions' && extSubTab !== 'mcps') {
@@ -217,7 +239,7 @@ function Shell() {
     if (window.location.hash !== nextHash) {
       window.history.replaceState(null, '', nextHash);
     }
-  }, [tab, activeWs?.id, activeWsId, projectSubTab, envSubView, accessSubTab, extSubTab]);
+  }, [tab, activeWs?.id, activeWsId, taskFilter, projectSubTab, envSubView, accessSubTab, extSubTab]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -228,7 +250,9 @@ function Shell() {
         const matched = workspaces.find((w) => w.id === parsed.wsKey || w.name === parsed.wsKey);
         if (matched) setActiveWsId(matched.id);
       }
-      if (parsed.tab === 'projects' && parsed.sub && VALID_PROJECT_SUBS.includes(parsed.sub as ProjectSubTab)) {
+      if (parsed.tab === 'tasks' && parsed.sub && VALID_TASK_FILTERS.includes(parsed.sub as TaskFilterView)) {
+        setTaskFilter(parsed.sub as TaskFilterView);
+      } else if (parsed.tab === 'projects' && parsed.sub && VALID_PROJECT_SUBS.includes(parsed.sub as ProjectSubTab)) {
         setProjectSubTab(parsed.sub as ProjectSubTab);
       } else if (parsed.tab === 'environments' && parsed.sub && VALID_ENV_VIEWS.includes(parsed.sub as EnvSubView)) {
         setEnvSubView(parsed.sub as EnvSubView);
@@ -252,6 +276,13 @@ function Shell() {
       setTab('projects');
       return;
     }
+    if (target.startsWith('code:file:')) {
+      const fp = target.slice('code:file:'.length).trim();
+      if (fp) setPendingCodeFile({ path: fp, nonce: Date.now() });
+      setProjectSubTab('code');
+      setTab('projects');
+      return;
+    }
     if (target === 'env') {
       setEnvSubView('vars');
       setTab('environments');
@@ -261,6 +292,22 @@ function Shell() {
       const sub = target.split(':')[1] as EnvSubView | undefined;
       setEnvSubView(sub || 'resources');
       setTab('environments');
+      return;
+    }
+    if (target === 'tasks' || target.startsWith('tasks:')) {
+      const sub = target.split(':')[1] as TaskFilterView | undefined;
+      setTaskFilter(sub && VALID_TASK_FILTERS.includes(sub) ? sub : 'active');
+      setTab('tasks');
+      return;
+    }
+    if (target === 'plans' || target === 'projects:plans') {
+      setTaskFilter('active');
+      setTab('tasks');
+      return;
+    }
+    if (target === 'handoffs' || target === 'projects:handoffs') {
+      setTaskFilter('checkpoints');
+      setTab('tasks');
       return;
     }
     if (target === 'projects' || target.startsWith('projects:')) {
@@ -335,20 +382,28 @@ function Shell() {
         label: '工作区',
         items: [
           {
-            id: 'projects' as TabID,
-            label: '项目',
-            keywords: 'project workspace git svn code plan runbook 项目 代码 图谱 规划 知识库',
-            icon: FolderGit2,
-            toneClass: 'text-indigo-400',
-            badge: workspaces.length > 0 ? String(workspaces.length) : '',
+            id: 'tasks' as TabID,
+            label: '任务',
+            keywords: 'task plan handoff checkpoint step 任务 计划 交接 步骤 进度',
+            icon: ListTodo,
+            toneClass: 'text-sky-400',
+            badge: '',
           },
           {
             id: 'environments' as TabID,
             label: '环境',
-            keywords: 'environment runtime conda python jdk node go service secret env 环境 服务 密钥 工具链 联调',
+            keywords: 'environment runtime conda python jdk node go service secret env 环境 服务 变量 运行时 分支环境',
             icon: Layers,
             toneClass: 'text-teal-400',
             badge: '',
+          },
+          {
+            id: 'projects' as TabID,
+            label: '代码库',
+            keywords: 'repo project workspace git svn code graph rule 代码库 仓库 图谱 架构规则 文档',
+            icon: FolderGit2,
+            toneClass: 'text-indigo-400',
+            badge: workspaces.length > 0 ? String(workspaces.length) : '',
           },
         ],
       },
@@ -358,7 +413,7 @@ function Shell() {
           {
             id: 'extensions' as TabID,
             label: '扩展',
-            keywords: 'ext mcp upstream custom http cli tool playground 扩展 插件 自定义 工具 演练场',
+            keywords: 'ext mcp upstream custom http cli tool playground 扩展 插件 自定义 工具 调试台',
             icon: Blocks,
             toneClass: 'text-amber-400',
             badge: '',
@@ -393,7 +448,7 @@ function Shell() {
       {
         key: 'sub:codegraph',
         label: '代码图谱与目录树',
-        hint: '项目 · 代码',
+        hint: '代码库 · 代码',
         keywords: 'code graph tree ast directory symbol 代码图谱 目录树 依赖',
         icon: Code2,
         toneClass: 'text-indigo-400',
@@ -420,7 +475,7 @@ function Shell() {
     ];
     const wsEntries = workspaces.map((w) => ({
       key: `ws:${w.id}`,
-      label: `切换项目：${w.name}`,
+      label: `切换代码库：${w.name}`,
       hint: w.path,
       keywords: `project workspace ${w.name.toLowerCase()} ${w.path.toLowerCase()}`,
       icon: FolderGit2,
@@ -519,7 +574,7 @@ function Shell() {
   };
 
   const showWorkspaceCrumb =
-    activeWs && (tab === 'overview' || tab === 'projects' || tab === 'environments' || tab === 'access');
+    activeWs && (tab === 'overview' || tab === 'projects' || tab === 'access');
 
   return (
     <div className="h-[100dvh] w-screen overflow-hidden flex select-none bg-[var(--bg-base)]">
@@ -653,47 +708,53 @@ function Shell() {
 
       {/* Right Column: Top Inverted-L Header + Inset Elevated Workspace Sheet */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <header className="h-[46px] shrink-0 px-3 sm:px-4 bg-[var(--bg-header)] flex items-center justify-between gap-3 z-10">
-          <div className="flex items-center gap-2 min-w-0">
+        <header
+          id="app-topbar-root"
+          className="group/topbar h-[48px] shrink-0 px-3 sm:px-4 bg-[var(--bg-header)] flex items-center justify-between gap-2 z-10"
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 h-full">
             <AppTooltip content={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'} side="bottom">
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed((c) => !c)}
-                className="w-7 h-7 rounded-md hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0"
+                className="w-[30px] h-[30px] rounded-lg hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0"
               >
                 {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
               </button>
             </AppTooltip>
 
-            <div className="flex items-center gap-2 min-w-0">
-              <h1 className="text-[14.5px] font-semibold tracking-tight text-[var(--text-main)]">
+            <div className="flex items-center gap-1.5 min-w-0 h-full">
+              <h1 className="text-[15px] font-semibold tracking-tight text-[var(--text-main)] whitespace-nowrap">
                 {PAGE_TITLES[tab]}
               </h1>
               {showWorkspaceCrumb && (
-                <>
+                <span className="inline-flex items-center gap-1.5 group-data-[hide-crumb=true]/topbar:hidden shrink-0">
                   <span className="text-[var(--text-muted)]/55 text-[13px]">/</span>
                   <button
                     type="button"
                     onClick={() => {
-                      if (tab !== 'projects' && tab !== 'environments') setTab('projects');
+                      if (tab !== 'projects') setTab('projects');
                       else setCmdOpen(true);
                     }}
                     title={`当前工作区：${activeWs.path}`}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-hover)] hover:bg-[var(--sidebar-active-bg)] text-[12.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer max-w-[180px]"
+                    className="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-lg bg-[var(--bg-hover)] hover:bg-[var(--sidebar-active-bg)] text-[13px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer max-w-[170px]"
                   >
                     <FolderGit2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
                     <span className="truncate">{activeWs.name}</span>
                   </button>
-                </>
+                </span>
               )}
             </div>
+
+            <div id="app-topbar-context" className="flex items-center gap-1.5 min-w-0 h-full overflow-x-auto no-scrollbar" />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div id="app-topbar-actions" className="flex items-center gap-1.5" />
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-3 transition-colors cursor-pointer"
+              className="h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-3 transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5" />
@@ -708,7 +769,7 @@ function Shell() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="w-7 h-7 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+                className="w-[30px] h-[30px] rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
               >
                 {isLight ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
               </button>
@@ -742,11 +803,21 @@ function Shell() {
                   {tab === 'databases' && <DataPage workspaceId={activeWs?.id ?? 'global'} />}
                   {tab === 'search' && <SearchPage />}
                   {tab === 'servers' && <ServersPage workspaceId={activeWs?.id ?? 'global'} />}
+                  {tab === 'tasks' && (
+                    <TasksPage
+                      workspaces={workspaces}
+                      activeWorkspace={activeWs ?? null}
+                      initialFilter={taskFilter}
+                      onSelectWorkspace={setActiveWsId}
+                      onNavigate={handleNavigate}
+                    />
+                  )}
                   {tab === 'projects' && (
                     <ProjectsPage
                       workspaces={workspaces}
                       activeWorkspace={activeWs ?? null}
                       initialSubTab={projectSubTab}
+                      initialCodeFile={pendingCodeFile}
                       aiSettingsVersion={aiSettingsVersion}
                       onSelectWorkspace={setActiveWsId}
                       onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
@@ -809,8 +880,7 @@ function Shell() {
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.98, y: -4 }}
                   transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-                  className="w-full max-w-lg rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] overflow-hidden"
-                  style={{ boxShadow: 'var(--popover-shadow)' }}
+                  className="cyber-shimmer-frame w-full max-w-lg rounded-xl border border-[var(--accent-border)] bg-[var(--bg-surface-solid)] overflow-hidden"
                 >
                   <div className="px-3.5 py-3 border-b border-[var(--border-subtle)] flex items-center gap-2.5">
                     <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
@@ -818,7 +888,7 @@ function Shell() {
                       ref={cmdInputRef}
                       value={cmdQuery}
                       onChange={(e) => setCmdQuery(e.target.value)}
-                      placeholder="搜索页面、代码图谱或切换项目工作区..."
+                      placeholder="搜索页面、任务、环境或切换代码库..."
                       className="w-full bg-transparent text-[13.5px] text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
                     />
                     <kbd className="text-[10.5px] font-mono-num px-1.5 py-0.5 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]">
@@ -874,12 +944,12 @@ function Shell() {
       {/* Add Project Workspace Centered Modal */}
       <CenterModal
         open={wsDrawerOpen}
-        title="新增项目"
+        title="添加代码库"
         onClose={() => setWsDrawerOpen(false)}
         footer={
           <div className="flex justify-end gap-2">
             <SecondaryButton onClick={() => setWsDrawerOpen(false)}>取消</SecondaryButton>
-            <PrimaryButton onClick={createWs}>创建项目</PrimaryButton>
+            <PrimaryButton onClick={createWs}>添加</PrimaryButton>
           </div>
         }
       >
@@ -890,7 +960,7 @@ function Shell() {
               <input
                 value={newWsPath}
                 onChange={(e) => setNewWsPath(e.target.value)}
-                placeholder="/home/user/project/my-service"
+                placeholder="/path/to/repo"
                 className="field-input font-code flex-1"
               />
               <SecondaryButton onClick={() => setFolderPickerOpen(true)} className="shrink-0">
@@ -899,7 +969,7 @@ function Shell() {
             </div>
           </div>
           <div>
-            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">显示名称（可选）</label>
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">显示名称</label>
             <input
               value={newWsName}
               onChange={(e) => setNewWsName(e.target.value)}

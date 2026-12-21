@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, type AISettings, type AuditStorageStats } from '../lib/api';
+import { useAmbientFXMode, type AmbientFXMode } from './AmbientEffect';
 import {
   CenterModal,
   ConfirmAction,
@@ -56,7 +57,7 @@ const PALETTES: {
     darkSurface: '#13171e',
     lightBg: '#eef1f4',
     lightSurface: '#ffffff',
-    accent: '#10b981',
+    accent: '#2ce8a2',
   },
   {
     id: 'claude',
@@ -153,6 +154,7 @@ export function SettingsModal({
 }) {
   const toast = useToast();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [ambientFX, setAmbientFX] = useAmbientFXMode();
 
   // AI Model settings & fetched model catalog
   const [aiSettings, setAiSettings] = useState<AISettings | null>(null);
@@ -479,6 +481,21 @@ export function SettingsModal({
                   })}
                 </div>
               </div>
+
+              <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between gap-2 pt-3">
+                  <span className="text-[13px] font-semibold text-[var(--text-main)]">氛围微效</span>
+                  <SegmentedTabs<AmbientFXMode>
+                    value={ambientFX}
+                    onChange={setAmbientFX}
+                    items={[
+                      { id: 'tech', label: '科技光尘' },
+                      { id: 'snow', label: '冬日微雪' },
+                      { id: 'off', label: '关闭' },
+                    ]}
+                  />
+                </div>
+              </div>
             </>
           )}
 
@@ -524,7 +541,7 @@ export function SettingsModal({
                       <div className="flex items-center gap-2">
                         <label className="text-[12.5px] text-[var(--text-sub)]">Model</label>
                         {modelList.length > 0 && (
-                          <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                          <span className="text-[11.5px] font-mono-num px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)]">
                             {modelList.length} 个可选
                           </span>
                         )}
@@ -547,7 +564,6 @@ export function SettingsModal({
                         onFocus={() => {
                           if (modelList.length > 0) setModelMenuOpen(true);
                         }}
-                        placeholder="可输入模型 ID，或点击右上角获取列表选择"
                         className={`field-input font-code text-[13px] ${modelList.length > 0 ? 'pr-9' : ''}`}
                       />
                       {modelList.length > 0 && (
@@ -628,14 +644,14 @@ export function SettingsModal({
 
                   <div>
                     <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">
-                      API Key（可选{aiSettings?.has_api_key ? ' · 已加密保存，获取列表时同源自动复用' : ''}）
+                      API Key{aiSettings?.has_api_key ? ' · 已加密保存' : ''}
                     </label>
                     <input
                       type="password"
                       autoComplete="new-password"
                       value={aiForm.api_key}
                       onChange={(e) => setAiForm({ ...aiForm, api_key: e.target.value })}
-                      placeholder={aiSettings?.has_api_key ? '留空保持不变' : '本地免鉴权可留空'}
+                      placeholder={aiSettings?.has_api_key ? '留空保持不变' : undefined}
                       className="field-input font-code text-[13px]"
                     />
                   </div>

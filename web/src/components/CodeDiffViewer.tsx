@@ -456,12 +456,12 @@ export function CodeDiffViewer({
                     )}
                   </span>
                   {file.untracked && (
-                    <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-500 shrink-0">
+                    <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-500 shrink-0">
                       未跟踪
                     </span>
                   )}
                   {file.binary && (
-                    <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] shrink-0">
+                    <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] shrink-0">
                       二进制
                     </span>
                   )}

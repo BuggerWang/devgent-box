@@ -1,3 +1,4 @@
+import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -21,7 +22,7 @@ import {
   type SearchTestResult,
   type SSHHost,
 } from '../lib/api';
-import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import { type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import {
   AetherSelect,
   AetherSwitch,
@@ -35,7 +36,6 @@ import {
   PaginationBar,
   PrimaryButton,
   SecondaryButton,
-  SegmentedTabs,
   useToast,
 } from '../components/Primitives';
 import { RecordDetailModal } from '../components/RecordDetailModal';
@@ -336,49 +336,58 @@ export function SearchPage() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
-      {/* Compact Top Cluster Switcher Strip */}
-      <GlassCard className="px-4 py-2.5 shrink-0">
-        <AssetSwitcherBar
-          items={switcherItems}
-          activeId={selected?.id ?? ''}
-          onSelect={setSelectedId}
-          onAdd={openCreate}
-          addLabel="新增"
-          searchPlaceholder="搜索检索集群名称、地址或备注..."
-          rightExtra={
-            selected ? (
-              <div className="flex items-center gap-1.5 pl-1.5 border-l border-[var(--border-subtle)]">
-                <span className="text-[12px] font-mono-num text-[var(--text-muted)] hidden xl:inline truncate max-w-[200px] mr-0.5">
-                  {selected.endpoint}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => loadIndices(selected)}
-                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
-                  title="刷新索引列表"
-                >
+      <TopbarSlot
+        context={
+          switcherItems.length > 0 ? (
+            <>
+              <ContextPickerPill
+                items={switcherItems}
+                activeId={selected?.id ?? ''}
+                onSelect={setSelectedId}
+                onAdd={openCreate}
+                addLabel="新增检索集群"
+                searchPlaceholder="搜索检索集群名称、地址或备注..."
+              />
+              {selected && (
+                <UnderlineTabs
+                  value={subTab}
+                  onChange={setSubTab}
+                  items={[
+                    { id: 'query', label: '检索工作台', icon: <Search className="w-3.5 h-3.5" /> },
+                    { id: 'mapping', label: '字段结构', icon: <Layers className="w-3.5 h-3.5" /> },
+                  ]}
+                />
+              )}
+            </>
+          ) : null
+        }
+        actions={
+          <>
+            {selected && (
+              <>
+                <TopbarButton onClick={() => loadIndices(selected)} title="刷新索引列表">
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingIndices ? 'animate-spin' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEdit(selected)}
-                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
-                  title="编辑集群配置"
-                >
+                </TopbarButton>
+                <TopbarButton onClick={() => openEdit(selected)} title="编辑集群配置">
                   <Edit3 className="w-3.5 h-3.5" />
-                </button>
+                </TopbarButton>
                 <ConfirmAction
+                  className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
                   onConfirm={async () => {
                     await api.deleteSearchEngine(selected.id);
                     toast('已删除检索集群');
                     await loadEngines();
                   }}
                 />
-              </div>
-            ) : undefined
-          }
-        />
-      </GlassCard>
+              </>
+            )}
+            <TopbarButton primary onClick={openCreate} title="新增检索集群">
+              <Plus className="w-3.5 h-3.5" />
+              <span>新增集群</span>
+            </TopbarButton>
+          </>
+        }
+      />
 
       {!selected ? (
         <GlassCard className="p-12 text-center space-y-4">
@@ -402,7 +411,7 @@ export function SearchPage() {
                 {selected.kind === 'solr' ? 'Cores / Collections' : '索引目录'}
                 <span className="text-[11.5px] font-mono-num text-[var(--text-muted)]">({indices.length})</span>
               </div>
-              <span className="text-[11px] font-mono-num text-emerald-400 flex items-center gap-1">
+              <span className="text-[11.5px] font-mono-num text-emerald-400 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5" /> 只读
               </span>
             </div>
@@ -475,15 +484,8 @@ export function SearchPage() {
           {/* Right: Query & Mapping Workbench (Exact flex-1 height with pinned pagination footer) */}
           <GlassCard className="lg:col-span-9 p-4 flex flex-col gap-3 h-full min-h-0 overflow-hidden">
             <div className="flex items-center justify-between gap-3 flex-wrap shrink-0">
-              <div className="flex items-center gap-3">
-                <SegmentedTabs
-                  value={subTab}
-                  onChange={setSubTab}
-                  items={[
-                    { id: 'query', label: '查询' },
-                    { id: 'mapping', label: '字段结构' },
-                  ]}
-                />
+              <div className="flex items-center gap-2.5">
+                <span className="text-[12px] font-medium text-[var(--text-muted)]">目标索引</span>
                 <input
                   value={selectedIndex}
                   onChange={(e) => setSelectedIndex(e.target.value)}
@@ -800,16 +802,15 @@ export function SearchPage() {
           />
 
           <FormSection title="连接与鉴权">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-              <FormField label="集群别名" required className="sm:col-span-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="集群别名" required>
                 <input
                   value={form.alias}
                   onChange={(e) => setForm({ ...form, alias: e.target.value })}
-                  placeholder="edu-es-dev"
                   className="field-input font-mono-num"
                 />
               </FormField>
-              <FormField label="Endpoint 地址" required className="sm:col-span-8">
+              <FormField label="Endpoint 地址" required>
                 <input
                   value={form.endpoint}
                   onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
@@ -832,12 +833,11 @@ export function SearchPage() {
                   ]}
                 />
               </FormField>
-              <FormField label="默认索引 / Core" hint="可选">
+              <FormField label="默认索引 / Core" hint="留空自动列出">
                 <SearchIndexPicker
                   engineId={form.id || undefined}
                   value={form.default_index}
                   onChange={(v) => setForm({ ...form, default_index: v })}
-                  placeholder="留空自动列出"
                 />
               </FormField>
             </div>
@@ -864,7 +864,6 @@ export function SearchPage() {
                     autoComplete="new-password"
                     value={form.secret}
                     onChange={(e) => setForm({ ...form, secret: e.target.value })}
-                    placeholder="••••••••"
                     className="field-input font-mono-num"
                   />
                 </FormField>
@@ -889,7 +888,7 @@ export function SearchPage() {
             <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/60">
               <div>
                 <div className="text-[12.5px] font-medium">跳过自签名 TLS 证书校验</div>
-                <div className="text-[11px] text-[var(--text-muted)]">仅建议在内网自签 HTTPS 测试集群开启</div>
+                <div className="text-[11.5px] text-[var(--text-muted)]">仅建议在内网自签 HTTPS 测试集群开启</div>
               </div>
               <AetherSwitch checked={form.tls_skip_verify} onChange={(v) => setForm({ ...form, tls_skip_verify: v })} />
             </div>
@@ -929,7 +928,6 @@ export function SearchPage() {
                 <input
                   value={form.masked_fields}
                   onChange={(e) => setForm({ ...form, masked_fields: e.target.value })}
-                  placeholder="phone, mobile, id_card"
                   className="field-input font-mono-num"
                 />
               </FormField>
@@ -940,7 +938,6 @@ export function SearchPage() {
                 rows={2}
                 value={form.note}
                 onChange={(e) => setForm({ ...form, note: e.target.value })}
-                placeholder="例如：主检索使用 IK 分词，软删除过滤 is_deleted:0"
                 className="field-input text-[13px]"
               />
             </FormField>

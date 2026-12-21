@@ -173,7 +173,7 @@ export function EnvironmentSwitcherPill({
         ref={btnRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[12.5px] transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/85 hover:bg-[var(--bg-surface-solid)] text-[13px] transition-colors cursor-pointer shrink-0"
       >
         <span className={`w-2 h-2 rounded-full shrink-0 ${pal.dot}`} />
         <span className="font-medium text-[var(--text-main)] max-w-[128px] truncate">{activeEnv.name}</span>
@@ -202,7 +202,7 @@ export function EnvironmentSwitcherPill({
           >
             <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <span className="text-[11.5px] font-medium text-[var(--text-muted)]">当前连接环境</span>
-              <span className="text-[11px] font-mono-num text-[var(--text-muted)]">{environments.length} 个</span>
+              <span className="text-[11.5px] font-mono-num text-[var(--text-muted)]">{environments.length} 个</span>
             </div>
             <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
               {environments.map((env) => {
@@ -282,13 +282,13 @@ export function EnvironmentProtectiveBanner({
         <span className="font-medium text-[var(--text-main)]">
           当前处于「{activeEnv.name}」保护模式：
         </span>
-        <span className={`px-1.5 py-0.5 rounded border text-[11px] ${envGateBadgeClass(eff.data_mutate)}`}>
+        <span className={`px-1.5 py-0.5 rounded border text-[11.5px] ${envGateBadgeClass(eff.data_mutate)}`}>
           数据库 {envGateLabel(eff.data_mutate, true)}
         </span>
-        <span className={`px-1.5 py-0.5 rounded border text-[11px] ${envGateBadgeClass(eff.process_lifecycle)}`}>
+        <span className={`px-1.5 py-0.5 rounded border text-[11.5px] ${envGateBadgeClass(eff.process_lifecycle)}`}>
           本地服务 {envGateLabel(eff.process_lifecycle)}
         </span>
-        <span className={`px-1.5 py-0.5 rounded border text-[11px] ${envGateBadgeClass(eff.host_exec)}`}>
+        <span className={`px-1.5 py-0.5 rounded border text-[11.5px] ${envGateBadgeClass(eff.host_exec)}`}>
           远程命令 {envGateLabel(eff.host_exec)}
         </span>
       </div>

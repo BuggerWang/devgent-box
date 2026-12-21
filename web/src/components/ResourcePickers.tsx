@@ -67,7 +67,7 @@ export function RemoteDirPicker({
   value,
   onChange,
   allowedRoots = [],
-  placeholder = '/var/log/order, /srv/app/logs',
+  placeholder,
 }: {
   serverId?: string;
   value: string;
@@ -310,7 +310,7 @@ export function RemoteContainerPicker({
   serverId,
   value,
   onChange,
-  placeholder = 'order-api, order-worker',
+  placeholder,
 }: {
   serverId?: string;
   value: string;
@@ -662,7 +662,7 @@ export function RedisPrefixPicker({
   dbId,
   value,
   onChange,
-  placeholder = '例如：order:*',
+  placeholder = 'prefix:*',
 }: {
   dbId?: string;
   value: string;
@@ -785,7 +785,7 @@ export function SearchIndexPicker({
   multiple = false,
   value,
   onChange,
-  placeholder = '例如：books_index 或 articles_core',
+  placeholder,
 }: {
   engineId?: string;
   multiple?: boolean;
@@ -952,7 +952,7 @@ export function LocalSubdirPicker({
   rootPath,
   value,
   onChange,
-  placeholder = '例如：web 或 backend',
+  placeholder,
 }: {
   rootPath?: string;
   value: string;
@@ -1095,7 +1095,7 @@ export function LocalSubdirPicker({
                           onChange(rel);
                           setOpen(false);
                         }}
-                        className="px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] text-[11px] text-[var(--text-sub)] hover:text-[var(--accent-primary)] cursor-pointer shrink-0"
+                        className="px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] text-[11.5px] text-[var(--text-sub)] hover:text-[var(--accent-primary)] cursor-pointer shrink-0"
                       >
                         选择
                       </button>
