@@ -307,16 +307,19 @@ type ProjectService struct {
 	WorkspaceID string `json:"workspace_id"`
 	Name        string `json:"name"`
 	Command     string `json:"command"`
-	WorkDir     string `json:"work_dir"` // optional relative subpath inside workspace
-	EnvName     string `json:"env_name"` // e.g. dev | staging
-	Port        int    `json:"port"`
-	Note        string `json:"note"`
-	CreatedAt   string `json:"created_at"`
+	WorkDir     string   `json:"work_dir"` // optional relative subpath inside workspace
+	EnvName     string   `json:"env_name"` // e.g. dev | staging
+	Port        int      `json:"port"`
+	DependsOn   []string `json:"depends_on"`             // service names or IDs that must become ready first
+	ReadyProbe  string   `json:"ready_probe,omitempty"`  // tcp:8080 | http://127.0.0.1:8080/health | log:listening
+	AutoRestart bool     `json:"auto_restart,omitempty"` // optional auto-restart flag
+	Note        string   `json:"note"`
+	CreatedAt   string   `json:"created_at"`
 }
 
 func (s *Store) ListProjectServices(workspaceID string) ([]ProjectService, error) {
 	rows, err := s.db.Query(`
-		SELECT id, workspace_id, name, command, work_dir, env_name, port, note, created_at
+		SELECT id, workspace_id, name, command, work_dir, env_name, port, depends_on_json, ready_probe, auto_restart, note, created_at
 		FROM project_services
 		WHERE workspace_id = ?
 		ORDER BY created_at ASC
@@ -328,9 +331,16 @@ func (s *Store) ListProjectServices(workspaceID string) ([]ProjectService, error
 	out := make([]ProjectService, 0)
 	for rows.Next() {
 		var sv ProjectService
-		if err := rows.Scan(&sv.ID, &sv.WorkspaceID, &sv.Name, &sv.Command, &sv.WorkDir, &sv.EnvName, &sv.Port, &sv.Note, &sv.CreatedAt); err != nil {
+		var depJSON string
+		var autoRestart int
+		if err := rows.Scan(&sv.ID, &sv.WorkspaceID, &sv.Name, &sv.Command, &sv.WorkDir, &sv.EnvName, &sv.Port, &depJSON, &sv.ReadyProbe, &autoRestart, &sv.Note, &sv.CreatedAt); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal([]byte(depJSON), &sv.DependsOn)
+		if sv.DependsOn == nil {
+			sv.DependsOn = []string{}
+		}
+		sv.AutoRestart = autoRestart != 0
 		out = append(out, sv)
 	}
 	return out, rows.Err()
@@ -338,17 +348,24 @@ func (s *Store) ListProjectServices(workspaceID string) ([]ProjectService, error
 
 func (s *Store) GetProjectService(id string) (*ProjectService, error) {
 	var sv ProjectService
+	var depJSON string
+	var autoRestart int
 	err := s.db.QueryRow(`
-		SELECT id, workspace_id, name, command, work_dir, env_name, port, note, created_at
+		SELECT id, workspace_id, name, command, work_dir, env_name, port, depends_on_json, ready_probe, auto_restart, note, created_at
 		FROM project_services
 		WHERE id = ?
-	`, id).Scan(&sv.ID, &sv.WorkspaceID, &sv.Name, &sv.Command, &sv.WorkDir, &sv.EnvName, &sv.Port, &sv.Note, &sv.CreatedAt)
+	`, id).Scan(&sv.ID, &sv.WorkspaceID, &sv.Name, &sv.Command, &sv.WorkDir, &sv.EnvName, &sv.Port, &depJSON, &sv.ReadyProbe, &autoRestart, &sv.Note, &sv.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	_ = json.Unmarshal([]byte(depJSON), &sv.DependsOn)
+	if sv.DependsOn == nil {
+		sv.DependsOn = []string{}
+	}
+	sv.AutoRestart = autoRestart != 0
 	return &sv, nil
 }
 
@@ -362,17 +379,36 @@ func (s *Store) UpsertProjectService(sv ProjectService) (ProjectService, error) 
 	if sv.CreatedAt == "" {
 		sv.CreatedAt = nowISO()
 	}
+	cleanDeps := make([]string, 0, len(sv.DependsOn))
+	seenDep := map[string]bool{}
+	for _, d := range sv.DependsOn {
+		d = strings.TrimSpace(d)
+		if d != "" && !seenDep[d] && d != sv.ID && !strings.EqualFold(d, sv.Name) {
+			seenDep[d] = true
+			cleanDeps = append(cleanDeps, d)
+		}
+	}
+	sv.DependsOn = cleanDeps
+	sv.ReadyProbe = strings.TrimSpace(sv.ReadyProbe)
+	depBytes, _ := json.Marshal(sv.DependsOn)
+	arFlag := 0
+	if sv.AutoRestart {
+		arFlag = 1
+	}
 	_, err := s.db.Exec(`
-		INSERT INTO project_services (id, workspace_id, name, command, work_dir, env_name, port, note, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO project_services (id, workspace_id, name, command, work_dir, env_name, port, depends_on_json, ready_probe, auto_restart, note, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			command = excluded.command,
 			work_dir = excluded.work_dir,
 			env_name = excluded.env_name,
 			port = excluded.port,
+			depends_on_json = excluded.depends_on_json,
+			ready_probe = excluded.ready_probe,
+			auto_restart = excluded.auto_restart,
 			note = excluded.note
-	`, sv.ID, sv.WorkspaceID, sv.Name, sv.Command, sv.WorkDir, sv.EnvName, sv.Port, sv.Note, sv.CreatedAt)
+	`, sv.ID, sv.WorkspaceID, sv.Name, sv.Command, sv.WorkDir, sv.EnvName, sv.Port, string(depBytes), sv.ReadyProbe, arFlag, sv.Note, sv.CreatedAt)
 	return sv, err
 }
 
@@ -685,4 +721,75 @@ func (s *Store) CountProjectServices() int {
 	var n int
 	_ = s.db.QueryRow(`SELECT COUNT(1) FROM project_services`).Scan(&n)
 	return n
+}
+
+// --- Modular Kernel Settings (Role Profiles & Enabled Modules) ---
+
+type ModuleSettings struct {
+	Profile    string   `json:"profile"`
+	Enabled    []string `json:"enabled"`
+	Configured bool     `json:"configured"`
+}
+
+func (s *Store) GetModuleSettings() ModuleSettings {
+	out := ModuleSettings{Profile: "fullstack"}
+	var raw string
+	if err := s.db.QueryRow(`SELECT value_enc FROM app_settings WHERE key = 'enabled_modules_json'`).Scan(&raw); err == nil && strings.TrimSpace(raw) != "" {
+		var list []string
+		if json.Unmarshal([]byte(raw), &list) == nil && len(list) > 0 {
+			out.Enabled = list
+			out.Configured = true
+		}
+	}
+	var prof string
+	if err := s.db.QueryRow(`SELECT value_enc FROM app_settings WHERE key = 'module_profile'`).Scan(&prof); err == nil && strings.TrimSpace(prof) != "" {
+		out.Profile = strings.TrimSpace(prof)
+	}
+	return out
+}
+
+func (s *Store) SaveModuleSettings(profile string, enabled []string) (ModuleSettings, error) {
+	raw, err := json.Marshal(enabled)
+	if err != nil {
+		return ModuleSettings{}, err
+	}
+	prof := strings.TrimSpace(profile)
+	if prof == "" {
+		prof = "custom"
+	}
+	now := nowISO()
+	save := func(k, v string) error {
+		_, e := s.db.Exec(`
+			INSERT INTO app_settings (key, value_enc, is_secret, updated_at)
+			VALUES (?, ?, 0, ?)
+			ON CONFLICT(key) DO UPDATE SET value_enc = excluded.value_enc, updated_at = excluded.updated_at
+		`, k, v, now)
+		return e
+	}
+	if err := save("enabled_modules_json", string(raw)); err != nil {
+		return ModuleSettings{}, err
+	}
+	if err := save("module_profile", prof); err != nil {
+		return ModuleSettings{}, err
+	}
+	return ModuleSettings{Profile: prof, Enabled: enabled, Configured: true}, nil
+}
+
+// HasConfiguredInfraAssets returns true when the user has already added databases, search clusters,
+// SSH hosts, custom tools, or upstream MCP servers (used to skip first-run profile onboarding for upgrades).
+func (s *Store) HasConfiguredInfraAssets() bool {
+	var total int
+	for _, q := range []string{
+		`SELECT COUNT(1) FROM databases`,
+		`SELECT COUNT(1) FROM search_engines`,
+		`SELECT COUNT(1) FROM ssh_hosts`,
+		`SELECT COUNT(1) FROM custom_tools`,
+		`SELECT COUNT(1) FROM upstream_mcps`,
+	} {
+		var n int
+		if err := s.db.QueryRow(q).Scan(&n); err == nil {
+			total += n
+		}
+	}
+	return total > 0
 }

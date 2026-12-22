@@ -52,3 +52,25 @@ func KillTree(cmd *exec.Cmd, grace time.Duration) {
 		<-done
 	}
 }
+
+// SignalGroupGraceful sends SIGTERM to process group (-pid), polls isDone up to grace,
+// and escalates to SIGKILL without calling cmd.Wait (for processes waited on elsewhere).
+func SignalGroupGraceful(pid int, grace time.Duration, isDone func() bool) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	if grace <= 0 || isDone == nil {
+		return
+	}
+	deadline := time.Now().Add(grace)
+	for time.Now().Before(deadline) {
+		if isDone() {
+			return
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	if !isDone() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+}

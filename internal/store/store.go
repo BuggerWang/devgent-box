@@ -548,6 +548,9 @@ CREATE INDEX IF NOT EXISTS idx_plans_ws ON project_plans(workspace_id, status, u
 		`ALTER TABLE audit_logs ADD COLUMN decision_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE audit_logs ADD COLUMN args_preview TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE audit_logs ADD COLUMN response_preview TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE project_services ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE project_services ADD COLUMN ready_probe TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE project_services ADD COLUMN auto_restart INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, m := range migrations {
 		_, _ = s.db.Exec(m) // ignore duplicate column errors

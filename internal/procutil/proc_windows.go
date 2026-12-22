@@ -24,3 +24,11 @@ func KillTree(cmd *exec.Cmd, _ time.Duration) {
 	}
 	_ = cmd.Wait()
 }
+
+// SignalGroupGraceful terminates the child process tree by PID without calling cmd.Wait.
+func SignalGroupGraceful(pid int, _ time.Duration, _ func() bool) {
+	if pid <= 0 {
+		return
+	}
+	_ = exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(pid)).Run()
+}
