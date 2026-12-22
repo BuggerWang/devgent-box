@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Blocks,
+  Brain,
   Code2,
   Database,
   FolderGit2,
@@ -21,7 +22,9 @@ import {
   Sun,
   Terminal,
 } from 'lucide-react';
-import { api, type Workspace } from './lib/api';
+import { api, type ModulesSnapshot, type Workspace } from './lib/api';
+import { isModuleEnabled, isTabEnabled, type ShellTabID } from './modules/registry';
+import { SpotlightSurface } from './components/MotionCraft';
 import {
   AppTooltip,
   CenterModal,
@@ -52,6 +55,7 @@ import type { ExtSubTab } from './pages/ExtensionsPage';
 import type { TaskFilterView } from './pages/TasksPage';
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const MemoryPage = lazy(() => import('./pages/MemoryPage').then((m) => ({ default: m.MemoryPage })));
 const DataPage = lazy(() => import('./pages/DataPage').then((m) => ({ default: m.DataPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
 const ServersPage = lazy(() => import('./pages/ServersPage').then((m) => ({ default: m.ServersPage })));
@@ -61,10 +65,11 @@ const EnvironmentsPage = lazy(() => import('./pages/EnvironmentsPage').then((m) 
 const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then((m) => ({ default: m.ExtensionsPage })));
 const AccessPage = lazy(() => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })));
 
-type TabID = 'overview' | 'databases' | 'search' | 'servers' | 'tasks' | 'projects' | 'environments' | 'extensions' | 'access';
+type TabID = ShellTabID;
 
 const VALID_TABS: TabID[] = [
   'overview',
+  'memory',
   'databases',
   'search',
   'servers',
@@ -94,6 +99,7 @@ const VALID_EXT_SUBS: ExtSubTab[] = ['mcps', 'tools', 'playground'];
 
 const PAGE_TITLES: Record<TabID, string> = {
   overview: '总览',
+  memory: '记忆',
   databases: '数据库',
   search: '检索',
   servers: '服务器',
@@ -185,6 +191,8 @@ function Shell() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [aiSettingsVersion, setAiSettingsVersion] = useState(0);
   const [health, setHealth] = useState<GatewayHealthInfo | null>(null);
+  const [moduleSnapshot, setModuleSnapshot] = useState<ModulesSnapshot | null>(null);
+  const [onboardingSaving, setOnboardingSaving] = useState(false);
   const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
   const openSettings = (targetTab: SettingsTab = 'appearance') => {
@@ -220,11 +228,38 @@ function Shell() {
 
   useEffect(() => {
     loadWorkspaces();
+    api
+      .getModules()
+      .then((snap) => setModuleSnapshot(snap))
+      .catch(() => {});
     fetch('/api/health', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((h) => h && setHealth(h))
       .catch(() => {});
   }, [loadWorkspaces]);
+
+  const enabledModules = moduleSnapshot?.enabled;
+
+  // Redirect to overview cleanly if the user disables the module owning the current tab.
+  useEffect(() => {
+    if (enabledModules && !isTabEnabled(enabledModules, tab)) {
+      setTab('overview');
+    }
+  }, [enabledModules, tab]);
+
+  const handleOnboardingPick = async (profileId: string) => {
+    setOnboardingSaving(true);
+    try {
+      const updated = await api.updateModules({ profile: profileId });
+      setModuleSnapshot(updated);
+      const label = updated.profiles.find((p) => p.id === profileId)?.name || profileId;
+      toast(`已启用「${label}」工作台`);
+    } catch (e: any) {
+      toast(e?.message || '保存失败', 'err');
+    } finally {
+      setOnboardingSaving(false);
+    }
+  };
 
   // Keep URL hash synchronized so browser refresh & multi-tab project views preserve state
   useEffect(() => {
@@ -273,53 +308,56 @@ function Shell() {
   }, [workspaces]);
 
   const handleNavigate = (target: string) => {
+    const goTab = (next: TabID) => {
+      if (!isTabEnabled(enabledModules, next)) {
+        toast('该功能模块当前已关闭，可在「设置 → 功能模块」中开启', 'err');
+        openSettings('modules');
+        return false;
+      }
+      setTab(next);
+      return true;
+    };
     if (target === 'data') {
-      setTab('databases');
+      goTab('databases');
       return;
     }
     if (target === 'code') {
-      setProjectSubTab('code');
-      setTab('projects');
+      if (goTab('projects')) setProjectSubTab('code');
       return;
     }
     if (target.startsWith('code:file:')) {
       const fp = target.slice('code:file:'.length).trim();
-      if (fp) setPendingCodeFile({ path: fp, nonce: Date.now() });
-      setProjectSubTab('code');
-      setTab('projects');
+      if (goTab('projects')) {
+        if (fp) setPendingCodeFile({ path: fp, nonce: Date.now() });
+        setProjectSubTab('code');
+      }
       return;
     }
     if (target === 'env') {
-      setEnvSubView('vars');
-      setTab('environments');
+      if (goTab('environments')) setEnvSubView('vars');
       return;
     }
     if (target === 'environments' || target.startsWith('environments:')) {
       const sub = target.split(':')[1] as EnvSubView | undefined;
-      setEnvSubView(sub || 'resources');
-      setTab('environments');
+      if (goTab('environments')) setEnvSubView(sub || 'resources');
       return;
     }
     if (target === 'tasks' || target.startsWith('tasks:')) {
       const sub = target.split(':')[1] as TaskFilterView | undefined;
-      setTaskFilter(sub && VALID_TASK_FILTERS.includes(sub) ? sub : 'active');
-      setTab('tasks');
+      if (goTab('tasks')) setTaskFilter(sub && VALID_TASK_FILTERS.includes(sub) ? sub : 'active');
       return;
     }
     if (target === 'plans' || target === 'projects:plans') {
-      setTaskFilter('active');
-      setTab('tasks');
+      if (goTab('tasks')) setTaskFilter('active');
       return;
     }
     if (target === 'handoffs' || target === 'projects:handoffs') {
-      setTaskFilter('checkpoints');
-      setTab('tasks');
+      if (goTab('tasks')) setTaskFilter('checkpoints');
       return;
     }
     if (target === 'projects' || target.startsWith('projects:')) {
       const sub = target.split(':')[1] as ProjectSubTab | undefined;
-      setProjectSubTab(sub || 'profile');
-      setTab('projects');
+      if (goTab('projects')) setProjectSubTab(sub || 'profile');
       return;
     }
     if (target.startsWith('access:')) {
@@ -337,7 +375,7 @@ function Shell() {
       setTab('extensions');
       return;
     }
-    setTab(target as TabID);
+    goTab(target as TabID);
   };
 
   const navGroups = useMemo(
@@ -351,6 +389,14 @@ function Shell() {
             keywords: 'overview home dashboard telemetry 总览 统计 路由',
             icon: LayoutGrid,
             toneClass: 'text-sky-400',
+            badge: '',
+          },
+          {
+            id: 'memory' as TabID,
+            label: '记忆',
+            keywords: 'memory session recall fts5 handoff claude codex antigravity pi 记忆 会话 历史 接力 决策',
+            icon: Brain,
+            toneClass: 'text-emerald-400',
             badge: '',
           },
         ],
@@ -434,8 +480,13 @@ function Shell() {
           },
         ],
       },
-    ],
-    [workspaces.length]
+    ]
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((it) => isTabEnabled(enabledModules, it.id)),
+      }))
+      .filter((group) => group.items.length > 0),
+    [workspaces.length, enabledModules]
   );
 
   const cmdEntries = useMemo(() => {
@@ -451,48 +502,71 @@ function Shell() {
       }))
     );
     const shortcuts = [
+      ...(isModuleEnabled(enabledModules, 'code')
+        ? [
+            {
+              key: 'sub:codegraph',
+              label: '代码图谱与目录树',
+              hint: '代码库 · 代码',
+              keywords: 'code graph tree ast directory symbol 代码图谱 目录树 依赖',
+              icon: Code2,
+              toneClass: 'text-indigo-400',
+              run: () => handleNavigate('code'),
+            },
+          ]
+        : []),
+      ...(isModuleEnabled(enabledModules, 'workflow') && isModuleEnabled(enabledModules, 'runtime')
+        ? [
+            {
+              key: 'sub:services',
+              label: '本地服务控制台',
+              hint: '环境 · 服务',
+              keywords: 'service process runner logs 本地服务 进程 日志',
+              icon: Terminal,
+              toneClass: 'text-emerald-400',
+              run: () => handleNavigate('environments:services'),
+            },
+          ]
+        : []),
+      ...(isModuleEnabled(enabledModules, 'workflow')
+        ? [
+            {
+              key: 'sub:vars',
+              label: '环境变量与密钥库',
+              hint: '环境 · 变量',
+              keywords: 'env secret variable dotenv 环境变量 密钥',
+              icon: KeyRound,
+              toneClass: 'text-amber-400',
+              run: () => handleNavigate('environments:vars'),
+            },
+          ]
+        : []),
       {
-        key: 'sub:codegraph',
-        label: '代码图谱与目录树',
-        hint: '代码库 · 代码',
-        keywords: 'code graph tree ast directory symbol 代码图谱 目录树 依赖',
-        icon: Code2,
-        toneClass: 'text-indigo-400',
-        run: () => handleNavigate('code'),
-      },
-      {
-        key: 'sub:services',
-        label: '本地服务控制台',
-        hint: '环境 · 服务',
-        keywords: 'service process runner logs 本地服务 进程 日志',
-        icon: Terminal,
+        key: 'settings:modules',
+        label: '功能模块与角色模式',
+        hint: '设置 · 模块裁剪',
+        keywords: 'module profile role assistant developer fullstack 模块 角色 按需 裁剪',
+        icon: Blocks,
         toneClass: 'text-emerald-400',
-        run: () => handleNavigate('environments:services'),
-      },
-      {
-        key: 'sub:vars',
-        label: '环境变量与密钥库',
-        hint: '环境 · 变量',
-        keywords: 'env secret variable dotenv 环境变量 密钥',
-        icon: KeyRound,
-        toneClass: 'text-amber-400',
-        run: () => handleNavigate('environments:vars'),
+        run: () => openSettings('modules'),
       },
     ];
-    const wsEntries = workspaces.map((w) => ({
-      key: `ws:${w.id}`,
-      label: `切换代码库：${w.name}`,
-      hint: w.path,
-      keywords: `project workspace ${w.name.toLowerCase()} ${w.path.toLowerCase()}`,
-      icon: FolderGit2,
-      toneClass: 'text-indigo-400',
-      run: () => {
-        setActiveWsId(w.id);
-        setTab('projects');
-      },
-    }));
+    const wsEntries = isModuleEnabled(enabledModules, 'code')
+      ? workspaces.map((w) => ({
+          key: `ws:${w.id}`,
+          label: `切换代码库：${w.name}`,
+          hint: w.path,
+          keywords: `project workspace ${w.name.toLowerCase()} ${w.path.toLowerCase()}`,
+          icon: FolderGit2,
+          toneClass: 'text-indigo-400',
+          run: () => {
+            setActiveWsId(w.id);
+            setTab('projects');
+          },
+        }))
+      : [];
     return [...pages, ...shortcuts, ...wsEntries];
-  }, [navGroups, workspaces]);
+  }, [navGroups, workspaces, enabledModules]);
 
   const filteredCmds = useMemo(() => {
     const q = cmdQuery.trim().toLowerCase();
@@ -811,6 +885,9 @@ function Shell() {
                   {tab === 'overview' && (
                     <OverviewPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
                   )}
+                  {tab === 'memory' && (
+                    <MemoryPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
+                  )}
                   {tab === 'databases' && <DataPage workspaceId={activeWs?.id ?? 'global'} />}
                   {tab === 'search' && <SearchPage />}
                   {tab === 'servers' && <ServersPage workspaceId={activeWs?.id ?? 'global'} />}
@@ -1013,12 +1090,59 @@ function Shell() {
         palette={palette}
         uiStyle={uiStyle}
         health={health}
+        moduleSnapshot={moduleSnapshot}
         onChangeThemeMode={setThemeMode}
         onChangePalette={setPalette}
         onChangeUIStyle={setUiStyle}
+        onModulesChanged={setModuleSnapshot}
         onAISettingsSaved={() => setAiSettingsVersion((v) => v + 1)}
         onClose={() => setSettingsOpen(false)}
       />
+
+      {/* First-Run Role Profile Picker (shown only on fresh installs with zero infra assets) */}
+      <CenterModal
+        open={Boolean(moduleSnapshot?.needs_onboarding)}
+        title="选择工作台模式"
+        subtitle="随时可在设置中调整"
+        size="lg"
+        onClose={() => handleOnboardingPick(moduleSnapshot?.profile || 'fullstack')}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {(moduleSnapshot?.profiles ?? []).map((p) => {
+            const RoleIcon = p.id === 'assistant' ? Brain : p.id === 'developer' ? Code2 : Layers;
+            return (
+              <SpotlightSurface
+                key={p.id}
+                className="rounded-xl border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] bg-[var(--bg-elevated)]/40 transition-[border-color,transform] duration-150 hover:-translate-y-[2px]"
+              >
+                <button
+                  type="button"
+                  disabled={onboardingSaving}
+                  onClick={() => handleOnboardingPick(p.id)}
+                  className="w-full h-full p-4 text-left flex flex-col justify-between gap-3.5 cursor-pointer disabled:opacity-60"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-8 h-8 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                        <RoleIcon className="w-4 h-4" />
+                      </span>
+                      <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                        {p.tagline}
+                      </span>
+                    </div>
+                    <div className="text-[14px] font-semibold text-[var(--text-main)]">{p.name}</div>
+                    <p className="text-[12px] leading-relaxed text-[var(--text-sub)]">{p.description}</p>
+                  </div>
+                  <div className="flex items-center justify-between text-[11.5px] pt-2 border-t border-[var(--border-subtle)]/70">
+                    <span className="font-mono-num text-[var(--text-muted)]">含 {p.modules.length} 个模块</span>
+                    <span className="font-medium text-[var(--accent-primary)]">启用 →</span>
+                  </div>
+                </button>
+              </SpotlightSurface>
+            );
+          })}
+        </div>
+      </CenterModal>
 
       <LiveActivityHUD workspaceId={activeWs?.id} onNavigate={handleNavigate} />
     </div>

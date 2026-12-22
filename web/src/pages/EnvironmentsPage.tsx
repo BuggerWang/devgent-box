@@ -11,10 +11,14 @@ import {
   Layers,
   Loader2,
   Lock,
+  Package,
   Pencil,
   Play,
   Plus,
+  Radar,
+  Search,
   ShieldAlert,
+  Sparkles,
   Square,
   Terminal,
 } from 'lucide-react';
@@ -30,13 +34,14 @@ import {
   type ProjectService,
   type ResolvedEnvironment,
   type SearchEngine,
+  type ServiceErrorReport,
   type ServiceLogLine,
   type SSHHost,
   type ToolchainRecord,
   type Workspace,
 } from '../lib/api';
 import { AppTooltip, ConfirmAction, PrimaryButton, useToast } from '../components/Primitives';
-import { MorphCopyIcon } from '../components/MotionCraft';
+import { MorphCopyIcon, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
 import { type AssetSwitcherItem } from '../components/AssetSwitcherBar';
 import {
   ContextPickerPill,
@@ -53,6 +58,7 @@ import {
   type SvcFormState,
 } from '../components/EnvironmentModals';
 import { EnvironmentResourcesGrid } from '../components/EnvironmentResourcesGrid';
+import { BundleTransferModal, PortRadarModal } from '../components/StackOpsModals';
 import { EnvPage } from './EnvPage';
 
 export type EnvSubView = 'resources' | 'services' | 'vars';
@@ -98,6 +104,13 @@ export function EnvironmentsPage({
 
   const [activeSvcId, setActiveSvcId] = useState('');
   const [svcLogs, setSvcLogs] = useState<ServiceLogLine[]>([]);
+  const [svcLogMode, setSvcLogMode] = useState<'all' | 'error' | 'clusters'>('all');
+  const [svcLogQuery, setSvcLogQuery] = useState('');
+  const [copiedLogs, setCopiedLogs] = useState(false);
+  const [svcErrorReport, setSvcErrorReport] = useState<ServiceErrorReport | null>(null);
+  const [stackBusy, setStackBusy] = useState(false);
+  const [showPortRadar, setShowPortRadar] = useState(false);
+  const [showBundleModal, setShowBundleModal] = useState(false);
   const [showSvcModal, setShowSvcModal] = useState(false);
   const [svcForm, setSvcForm] = useState<SvcFormState>({
     id: '',
@@ -107,6 +120,9 @@ export function EnvironmentsPage({
     work_dir: '',
     env_name: 'dev',
     port: 8080,
+    depends_on: [],
+    ready_probe: '',
+    auto_restart: false,
     note: '',
   });
 
@@ -252,8 +268,17 @@ export function EnvironmentsPage({
     let alive = true;
     const pull = async () => {
       try {
-        const res = await api.serviceLogs(activeService.id, 240);
-        if (alive) setSvcLogs(res.lines ?? []);
+        const res = await api.serviceLogs(
+          activeService.id,
+          240,
+          svcLogMode === 'clusters'
+            ? { mode: 'errors' }
+            : { level: svcLogMode === 'error' ? 'error' : undefined, q: svcLogQuery.trim() || undefined }
+        );
+        if (alive) {
+          setSvcLogs(res.lines ?? []);
+          setSvcErrorReport(res.error_report ?? null);
+        }
       } catch {}
     };
     pull();
@@ -262,7 +287,7 @@ export function EnvironmentsPage({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [view, activeService?.id]);
+  }, [view, activeService?.id, svcLogMode, svcLogQuery]);
 
   useEffect(() => {
     if (!showCompare || !primaryWs || !cmpSlugA || !cmpSlugB || cmpSlugA === cmpSlugB) return;
@@ -663,11 +688,15 @@ export function EnvironmentsPage({
     }
     try {
       await api.upsertService(wsId, {
+        id: svcForm.id || undefined,
         name: svcForm.name.trim(),
         command: svcForm.command.trim(),
         work_dir: svcForm.work_dir.trim(),
         env_name: boundEnvGroup,
         port: svcForm.port,
+        depends_on: svcForm.depends_on,
+        ready_probe: svcForm.ready_probe.trim(),
+        auto_restart: svcForm.auto_restart,
         note: svcForm.note.trim(),
       });
       setShowSvcModal(false);
@@ -675,6 +704,39 @@ export function EnvironmentsPage({
       toast('服务已保存');
     } catch (e: any) {
       toast(e.message, 'err');
+    }
+  };
+
+  const handleStartAllStack = async () => {
+    if (!primaryWs || !currentEnv || stackBusy) return;
+    setStackBusy(true);
+    try {
+      const rep = await api.startWorkspaceStack(primaryWs.id, currentEnv.id, 20);
+      await loadEnvRuntimeDetails();
+      toast(
+        rep.ok
+          ? `DAG 编排完成：${rep.wave_count} 批共启动 ${rep.steps.length} 个服务 (${rep.duration_ms}ms)`
+          : `部分服务未就绪：${rep.steps.find((s) => s.error)?.error || '请查看日志'}`,
+        rep.ok ? 'ok' : 'err'
+      );
+    } catch (e: any) {
+      toast(e?.message || '拓扑启动失败', 'err');
+    } finally {
+      setStackBusy(false);
+    }
+  };
+
+  const handleStopAllStack = async () => {
+    if (!primaryWs || stackBusy) return;
+    setStackBusy(true);
+    try {
+      const res = await api.stopWorkspaceStack(primaryWs.id);
+      await loadEnvRuntimeDetails();
+      toast(`已按逆序停止 ${res.stopped} 个服务`);
+    } catch (e: any) {
+      toast(e?.message || '停止失败', 'err');
+    } finally {
+      setStackBusy(false);
     }
   };
 
@@ -739,6 +801,16 @@ export function EnvironmentsPage({
           <>
             {currentEnv && (
               <>
+                <TopbarButton onClick={() => setShowPortRadar(true)} title="扫描本机监听端口并检测冲突">
+                  <Radar className="w-3.5 h-3.5" />
+                  <span>端口雷达</span>
+                </TopbarButton>
+                {primaryWs && (
+                  <TopbarButton onClick={() => setShowBundleModal(true)} title="导出或导入脱敏 .devgent.json 配置包">
+                    <Package className="w-3.5 h-3.5" />
+                    <span>配置包</span>
+                  </TopbarButton>
+                )}
                 <TopbarButton onClick={handleCheckHealth} disabled={checkingHealth} title="并发实测当前环境所有挂载资源的连通性与延迟">
                   {checkingHealth ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
                   <span>检测连接</span>
@@ -909,7 +981,7 @@ export function EnvironmentsPage({
               <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-3 py-1.5 text-[12.5px] text-amber-500 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                  <span>当前环境已开启只读保护，数据库写入、进程启停与远程命令均已临时冻结。</span>
+                  <span>只读保护已开启，写入与启停已冻结</span>
                 </span>
                 <button
                   type="button"
@@ -951,33 +1023,59 @@ export function EnvironmentsPage({
           {view === 'services' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[480px]">
               <div className="lg:col-span-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col overflow-hidden">
-                <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+                <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
                   <span className="text-[13.5px] font-semibold text-[var(--text-main)]">本地服务进程</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSvcForm({
-                        id: '',
-                        workspace_id: primaryWs?.id || '',
-                        name: '',
-                        command: '',
-                        work_dir: '',
-                        env_name: boundEnvGroup,
-                        port: 8080,
-                        note: '',
-                      });
-                      setShowSvcModal(true);
-                    }}
-                    className="h-[26px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" /> 新增服务
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {services.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={stackBusy || Boolean(currentEnv.read_only_locked)}
+                          onClick={handleStartAllStack}
+                          title="按 depends_on 依赖拓扑分批启动并等待就绪探针"
+                          className="h-[26px] px-2 rounded-lg bg-[var(--cta-bg)] text-[var(--cta-fg)] text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                        >
+                          {stackBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                          <span>全启</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={stackBusy || runningSvcCount === 0}
+                          onClick={handleStopAllStack}
+                          title="按依赖逆序停止全部服务"
+                          className="h-[26px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-rose-500/40 text-[11.5px] text-[var(--text-sub)] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        >
+                          <Square className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSvcForm({
+                          id: '',
+                          workspace_id: primaryWs?.id || '',
+                          name: '',
+                          command: '',
+                          work_dir: '',
+                          env_name: boundEnvGroup,
+                          port: 8080,
+                          depends_on: [],
+                          ready_probe: '',
+                          auto_restart: false,
+                          note: '',
+                        });
+                        setShowSvcModal(true);
+                      }}
+                      className="h-[26px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> 新增
+                    </button>
+                  </div>
                 </div>
                 <div className="divide-y divide-[var(--border-subtle)] flex-1 overflow-y-auto">
                   {services.length === 0 ? (
-                    <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">
-                      尚未登记本地启动服务。启动时会自动注入当前环境变量与动态引用连接串。
-                    </div>
+                    <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">暂无本地服务</div>
                   ) : (
                     services.map((svc) => {
                       const running = svc.runtime?.status === 'running';
@@ -1002,6 +1100,29 @@ export function EnvironmentsPage({
                               )}
                             </div>
                             <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                title="编辑服务配置（依赖与探针）"
+                                onClick={() => {
+                                  setSvcForm({
+                                    id: svc.id,
+                                    workspace_id: svc.workspace_id,
+                                    name: svc.name,
+                                    command: svc.command,
+                                    work_dir: svc.work_dir || '',
+                                    env_name: svc.env_name || boundEnvGroup,
+                                    port: svc.port || 0,
+                                    depends_on: svc.depends_on || [],
+                                    ready_probe: svc.ready_probe || '',
+                                    auto_restart: Boolean(svc.auto_restart),
+                                    note: svc.note || '',
+                                  });
+                                  setShowSvcModal(true);
+                                }}
+                                className="h-[24px] w-[24px] rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
                               {running ? (
                                 <button
                                   type="button"
@@ -1034,6 +1155,33 @@ export function EnvironmentsPage({
                             {svc.port ? `:${svc.port} · ` : ''}
                             {svc.command}
                           </div>
+                          {((svc.depends_on?.length ?? 0) > 0 || svc.ready_probe || (svc.runtime?.error_count ?? 0) > 0 || svc.runtime?.ready) && (
+                            <div className="mt-1.5 flex items-center gap-1.5 flex-wrap text-[10.5px]">
+                              {svc.runtime?.ready && (
+                                <span className="px-1.5 py-0.2 rounded bg-emerald-500/12 text-emerald-500 border border-emerald-500/25">
+                                  已就绪
+                                </span>
+                              )}
+                              {(svc.runtime?.error_count ?? 0) > 0 && (
+                                <span className="px-1.5 py-0.2 rounded bg-rose-500/12 text-rose-400 border border-rose-500/25 font-mono-num">
+                                  {svc.runtime.error_count} 错误
+                                </span>
+                              )}
+                              {(svc.depends_on ?? []).map((dep) => (
+                                <span
+                                  key={dep}
+                                  className="px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] font-code"
+                                >
+                                  依赖 {dep}
+                                </span>
+                              ))}
+                              {svc.ready_probe && (
+                                <span className="px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] font-code truncate max-w-[160px]">
+                                  {svc.ready_probe}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })
@@ -1042,39 +1190,158 @@ export function EnvironmentsPage({
               </div>
 
               <div className="lg:col-span-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col overflow-hidden">
-                <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <Terminal className="w-4 h-4 text-[var(--text-sub)] shrink-0" />
                     <span className="text-[13.5px] font-semibold text-[var(--text-main)] truncate">
                       {activeService ? `${activeService.name} · 实时输出` : '实时日志控制台'}
                     </span>
                   </div>
-                  {activeService && (
-                    <ConfirmAction
-                      label="删除服务"
-                      onConfirm={async () => {
-                        await api.deleteService(activeService.id);
-                        await loadEnvRuntimeDetails();
-                        toast('服务已删除');
-                      }}
-                    />
-                  )}
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {activeService && svcLogMode !== 'clusters' && (
+                      <div className="relative w-[150px]">
+                        <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          value={svcLogQuery}
+                          onChange={(e) => setSvcLogQuery(e.target.value)}
+                          placeholder="过滤关键词/trace..."
+                          className="field-input !pl-6.5 !py-1 !h-[26px] !text-[11.5px]"
+                        />
+                      </div>
+                    )}
+                    {activeService && (
+                      <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11.5px]">
+                        {(
+                          [
+                            { id: 'all', label: '全部' },
+                            { id: 'error', label: '仅错误' },
+                            { id: 'clusters', label: 'AI 异常聚类' },
+                          ] as const
+                        ).map((m) => {
+                          const active = svcLogMode === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setSvcLogMode(m.id)}
+                              className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                                active ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                              }`}
+                            >
+                              {active && (
+                                <SlidingPill
+                                  layoutId="env-svc-log-mode"
+                                  className="bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-xs"
+                                />
+                              )}
+                              <span className="relative z-10 inline-flex items-center gap-1">
+                                {m.id === 'clusters' && <Sparkles className="w-3 h-3 text-[var(--accent-primary)]" />}
+                                {m.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {activeService && svcLogs.length > 0 && (
+                      <button
+                        type="button"
+                        title="复制当前日志"
+                        onClick={async () => {
+                          const txt = svcLogs.map((l) => `${l.ts} [${(l.level || l.stream).toUpperCase()}] ${l.text}`).join('\n');
+                          await navigator.clipboard.writeText(txt).catch(() => {});
+                          setCopiedLogs(true);
+                          setTimeout(() => setCopiedLogs(false), 1600);
+                        }}
+                        className="h-[26px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 text-[11.5px] transition-colors cursor-pointer"
+                      >
+                        <MorphCopyIcon copied={copiedLogs} className="w-3 h-3" />
+                      </button>
+                    )}
+                    {activeService && (
+                      <ConfirmAction
+                        label="删除服务"
+                        onConfirm={async () => {
+                          await api.deleteService(activeService.id);
+                          await loadEnvRuntimeDetails();
+                          toast('服务已删除');
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
-                <div className="flex-1 p-4 bg-[var(--bg-subtle)]/45 font-code text-[12px] overflow-y-auto max-h-[500px] space-y-0.5">
+                <div className="flex-1 p-4 bg-[var(--bg-subtle)]/45 font-code text-[12px] overflow-y-auto max-h-[500px] space-y-1">
                   {!activeService ? (
                     <div className="text-[var(--text-muted)] py-12 text-center">选择左侧服务查看实时日志输出</div>
-                  ) : svcLogs.length === 0 ? (
-                    <div className="text-[var(--text-muted)] py-12 text-center">暂无日志输出（点击「启动」将在当前环境配置下运行）</div>
-                  ) : (
-                    svcLogs.map((line, idx) => (
-                      <div
-                        key={`${line.ts}-${idx}`}
-                        className={`leading-relaxed break-all ${line.stream === 'stderr' ? 'text-amber-400' : 'text-[var(--text-main)]'}`}
-                      >
-                        <span className="text-[var(--text-muted)] select-none mr-2">{line.ts?.slice(11, 19) || ''}</span>
-                        <span>{line.text}</span>
+                  ) : svcLogMode === 'clusters' ? (
+                    !svcErrorReport || svcErrorReport.clusters.length === 0 ? (
+                      <div className="text-[var(--text-muted)] py-12 text-center">
+                        未检测到错误或异常堆栈（已扫描 {svcErrorReport?.total_log_lines ?? svcLogs.length} 行日志）
                       </div>
-                    ))
+                    ) : (
+                      <div className="space-y-3">
+                        {svcErrorReport.clusters.map((cl, idx) => (
+                          <SpotlightSurface
+                            key={idx}
+                            className="rounded-xl border border-rose-500/25 border-l-2 border-l-rose-500 bg-[var(--bg-surface-solid)] p-3 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[12px] font-semibold text-rose-400 truncate">{cl.signature}</span>
+                              <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+                                {cl.trace_id && (
+                                  <span className="px-1.5 py-0.2 rounded bg-sky-500/12 text-sky-400">
+                                    trace={cl.trace_id}
+                                  </span>
+                                )}
+                                <span className="px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-400 font-semibold">
+                                  ×{cl.count}
+                                </span>
+                                <span className="text-[var(--text-muted)]">{cl.last_ts}</span>
+                              </div>
+                            </div>
+                            <pre className="text-[11.5px] leading-relaxed text-[var(--text-sub)] whitespace-pre-wrap break-all select-text">
+                              {cl.context.join('\n')}
+                            </pre>
+                          </SpotlightSurface>
+                        ))}
+                      </div>
+                    )
+                  ) : svcLogs.length === 0 ? (
+                    <div className="text-[var(--text-muted)] py-12 text-center">
+                      {svcLogMode === 'error' ? '暂无错误日志' : '暂无日志输出'}
+                    </div>
+                  ) : (
+                    svcLogs.map((line, idx) => {
+                      const lvl = line.level || (line.stream === 'stderr' ? 'warn' : 'info');
+                      const tone =
+                        lvl === 'error'
+                          ? 'text-rose-400'
+                          : lvl === 'warn'
+                          ? 'text-amber-400'
+                          : 'text-[var(--text-main)]';
+                      return (
+                        <div key={`${line.ts}-${idx}`} className={`leading-relaxed break-all flex items-start gap-2 ${tone}`}>
+                          <span className="text-[var(--text-muted)] select-none shrink-0">{line.ts || ''}</span>
+                          <span
+                            className={`text-[10px] px-1 py-0.2 rounded uppercase shrink-0 mt-0.5 ${
+                              lvl === 'error'
+                                ? 'bg-rose-500/15 text-rose-400'
+                                : lvl === 'warn'
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {lvl.slice(0, 3)}
+                          </span>
+                          {line.trace_id && (
+                            <span className="text-[10px] px-1 py-0.2 rounded bg-sky-500/12 text-sky-400 shrink-0 mt-0.5">
+                              {line.trace_id}
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1 select-text">{line.text}</span>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -1184,6 +1451,24 @@ export function EnvironmentsPage({
         setCmpSlugB={setCmpSlugB}
         cmpData={cmpData}
         loadingCmp={loadingCmp}
+      />
+
+      <PortRadarModal open={showPortRadar} onClose={() => setShowPortRadar(false)} />
+
+      <BundleTransferModal
+        open={showBundleModal}
+        workspaceId={primaryWs?.id || ''}
+        workspaceName={primaryWs?.name || ''}
+        envSlug={currentEnv?.slug || ''}
+        onImported={() => {
+          void loadAll();
+          void loadEnvRuntimeDetails();
+        }}
+        onOpenVars={() => {
+          setShowBundleModal(false);
+          setView('vars');
+        }}
+        onClose={() => setShowBundleModal(false)}
       />
     </div>
   );

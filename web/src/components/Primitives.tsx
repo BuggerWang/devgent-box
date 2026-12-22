@@ -576,10 +576,12 @@ export function AetherSwitch({
   checked,
   onChange,
   size = 'md',
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   size?: 'sm' | 'md';
+  disabled?: boolean;
 }) {
   const isSm = size === 'sm';
   return (
@@ -587,9 +589,11 @@ export function AetherSwitch({
       type="button"
       role="switch"
       aria-checked={checked}
-      onClick={() => onChange(!checked)}
+      disabled={disabled}
+      onClick={() => !disabled && onChange(!checked)}
       className={cn(
-        'relative inline-flex shrink-0 items-center rounded-full p-0.5 border transition-colors duration-150 cursor-pointer',
+        'relative inline-flex shrink-0 items-center rounded-full p-0.5 border transition-colors duration-150',
+        disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
         isSm ? 'h-5 w-9' : 'h-6 w-11',
         checked ? 'bg-[var(--accent-primary)] border-transparent justify-end' : 'bg-[var(--bg-elevated)] border-[var(--border-bright)] justify-start',
       )}

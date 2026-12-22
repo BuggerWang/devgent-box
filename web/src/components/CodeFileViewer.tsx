@@ -382,7 +382,7 @@ export function CodeFileViewer({
     return (
       <div className="flex-1 flex flex-col items-center justify-center py-16 text-center text-[13px] text-[var(--text-muted)] space-y-2">
         <FileCode2 className="w-8 h-8 opacity-40" />
-        <div>从左侧代码目录点击任意文件，即可预览高亮源码</div>
+        <div>选择左侧文件预览</div>
       </div>
     );
   }
@@ -393,20 +393,21 @@ export function CodeFileViewer({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Compact File Preview Toolbar */}
-      <div className="shrink-0 px-3.5 h-9 bg-[var(--bg-subtle)]/35 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+      {/* Whisper-Clean Breadcrumb File Header */}
+      <div className="shrink-0 px-4 h-9 border-b border-[var(--border-subtle)]/70 bg-[var(--bg-surface-solid)] flex items-center justify-between gap-3">
         <div className="min-w-0 flex items-center gap-2">
-          <div className="min-w-0 font-code text-[12.5px] truncate" title={filePath}>
-            <span className="text-[var(--text-muted)]">{dir}</span>
-            <span className="font-semibold text-[var(--text-main)]">{base}</span>
+          <div className="min-w-0 font-code text-[12.5px] truncate flex items-center" title={filePath}>
+            {dir && (
+              <span className="text-[var(--text-muted)] truncate">
+                {dir.replace(/\/$/, '').split('/').join(' / ')}
+                <span className="mx-1 opacity-50">/</span>
+              </span>
+            )}
+            <span className="font-semibold text-[var(--text-main)] shrink-0">{base}</span>
           </div>
-          {data && !data.is_binary && (
-            <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-primary)] font-code text-[10.5px] font-semibold uppercase shrink-0">
-              {data.language}
-            </span>
-          )}
           {data && (
             <span className="hidden md:inline font-mono-num text-[11px] text-[var(--text-muted)] shrink-0">
+              {!data.is_binary ? `${data.language} · ` : ''}
               {data.line_count > 0 ? `${data.line_count} 行 · ` : ''}
               {formatBytes(data.size_bytes)}
             </span>
@@ -414,7 +415,7 @@ export function CodeFileViewer({
           {data?.truncated && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-500 text-[10.5px] font-medium shrink-0">
               <AlertTriangle className="w-3 h-3" />
-              已截断至 512KB
+              已截断
             </span>
           )}
         </div>
@@ -616,7 +617,7 @@ export function CodeFileViewer({
           空文件
         </div>
       ) : showingMdPreview ? (
-        <div className="flex-1 min-h-0 overflow-y-auto px-7 py-6 bg-[var(--bg-surface-solid)]">
+        <div className="flex-1 min-h-0 overflow-y-auto px-8 py-7 bg-[var(--bg-surface-solid)]">
           <article
             className="md-preview max-w-[820px] mx-auto"
             dangerouslySetInnerHTML={{ __html: renderedMarkdownHtml }}

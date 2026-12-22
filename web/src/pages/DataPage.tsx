@@ -20,6 +20,7 @@ import {
   Table2,
 } from 'lucide-react';
 import { api, type CodeTableImpactResult, type ColumnInfo, type DatabaseConfig, type DatabaseListResult, type EphemeralStatus, type SchemaListResult, type SSHHost } from '../lib/api';
+import { LRUCache } from '../lib/lru';
 import {
   AetherSelect,
   AetherSwitch,
@@ -144,7 +145,7 @@ interface DBViewCache {
   selectedTable: string;
   columns: ColumnInfo[];
   drafts: Map<string, string>;
-  tablePreviews: Map<string, TablePreviewCacheEntry>;
+  tablePreviews: LRUCache<string, TablePreviewCacheEntry>;
   snapshot?: { sql: string; target: string; time: string };
   queryError?: string;
   queryRes: any;
@@ -153,15 +154,6 @@ interface DBViewCache {
 
 function tablePreviewKey(dbName: string, schemaName: string, tableName: string) {
   return `${dbName}::${schemaName}::${tableName}`;
-}
-
-function putTablePreview(cache: DBViewCache, key: string, entry: TablePreviewCacheEntry) {
-  cache.tablePreviews.delete(key);
-  cache.tablePreviews.set(key, entry);
-  if (cache.tablePreviews.size > 60) {
-    const oldest = cache.tablePreviews.keys().next().value;
-    if (oldest) cache.tablePreviews.delete(oldest);
-  }
 }
 
 function draftKey(cache: DBViewCache) {
@@ -316,7 +308,7 @@ function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
       selectedTable: '',
       columns: [],
       drafts: new Map(),
-      tablePreviews: new Map(),
+      tablePreviews: new LRUCache<string, TablePreviewCacheEntry>(60),
       queryRes: null,
       explainText: '',
     };
@@ -781,7 +773,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         if (activeIdRef.current === targetId) setColumns(cols);
         const existing = c.tablePreviews.get(pKey);
         if (existing) {
-          putTablePreview(c, pKey, { ...existing, columns: cols });
+          c.tablePreviews.set(pKey, { ...existing, columns: cols });
         }
       } catch (e: any) {
         if (seq === request.current.columns) toast(e.message, 'err');
@@ -843,7 +835,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
       if (!explain && result && targetTbl) {
         const pKey = tablePreviewKey(dbArg, activeSchema, targetTbl);
         const prev = c.tablePreviews.get(pKey);
-        putTablePreview(c, pKey, {
+        c.tablePreviews.set(pKey, {
           sql: sqlToRun,
           queryRes: result,
           columns: c.selectedTable === targetTbl && c.columns.length > 0 ? c.columns : prev?.columns ?? [],
@@ -1509,7 +1501,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
                         {resultPane === 'rows' && !queryRes && !running && (
                           <div className="flex-1 min-h-0 flex items-center justify-center text-[13px] text-[var(--text-muted)]">
-                            输入只读 SQL 后点击「执行 SQL」，或从左侧选表查看结构与代码引用
+                            选择左侧表或输入 SQL 执行
                           </div>
                         )}
 
@@ -1755,7 +1747,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
       <CenterModal
         open={noteModalOpen && !!active}
         title={active?.kind === 'redis' ? `Key 脱敏与业务口径 · ${active?.alias ?? ''}` : `字段脱敏与查询口径 · ${active?.alias ?? ''}`}
-        subtitle="网关在返回给 Agent 前自动对命中字段/前缀做不可逆掩码保护，并将业务口径注入工具上下文"
         size="md"
         onClose={() => setNoteModalOpen(false)}
         footer={

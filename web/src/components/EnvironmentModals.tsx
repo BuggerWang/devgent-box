@@ -74,6 +74,9 @@ export interface SvcFormState {
   work_dir: string;
   env_name: string;
   port: number;
+  depends_on: string[];
+  ready_probe: string;
+  auto_restart: boolean;
   note: string;
 }
 
@@ -804,11 +807,11 @@ export function EnvironmentDialogs({
         </div>
       </CenterModal>
 
-      {/* Modal 4: Register Local Service */}
+      {/* Modal 4: Register / Edit Local Service */}
       <CenterModal
         open={showSvcModal}
         onClose={() => setShowSvcModal(false)}
-        title="新增本地启动服务"
+        title={svcForm.id ? '编辑本地服务' : '新增本地启动服务'}
         size="md"
       >
         <div className="space-y-3.5">
@@ -849,6 +852,67 @@ export function EnvironmentDialogs({
               onChange={(e) => setSvcForm((f) => ({ ...f, command: e.target.value }))}
             />
           </div>
+          <div>
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1">就绪探针</label>
+            <input
+              className="field-input font-code text-[12.5px]"
+              value={svcForm.ready_probe}
+              onChange={(e) => setSvcForm((f) => ({ ...f, ready_probe: e.target.value }))}
+            />
+            <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+              {[
+                { label: `tcp:${svcForm.port || 8080}`, value: `tcp:${svcForm.port || 8080}` },
+                {
+                  label: `http://127.0.0.1:${svcForm.port || 8080}/health`,
+                  value: `http://127.0.0.1:${svcForm.port || 8080}/health`,
+                },
+                { label: 'log:listening', value: 'log:listening' },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setSvcForm((f) => ({ ...f, ready_probe: preset.value }))}
+                  className="text-[11px] font-code px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {services.filter((s) => s.id !== svcForm.id && s.name !== svcForm.name).length > 0 && (
+            <div>
+              <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">前置依赖</label>
+              <div className="flex flex-wrap gap-1.5">
+                {services
+                  .filter((s) => s.id !== svcForm.id && s.name !== svcForm.name)
+                  .map((s) => {
+                    const selected = svcForm.depends_on.includes(s.name);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() =>
+                          setSvcForm((f) => ({
+                            ...f,
+                            depends_on: selected
+                              ? f.depends_on.filter((d) => d !== s.name)
+                              : [...f.depends_on, s.name],
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                            : 'border-[var(--border-subtle)] text-[var(--text-sub)] hover:border-[var(--border-bright)]'
+                        }`}
+                      >
+                        {selected && <Check className="w-3 h-3" />}
+                        {s.name}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
           {svcWorkspace && (
             <div>
               <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1">子目录</label>
@@ -859,6 +923,14 @@ export function EnvironmentDialogs({
               />
             </div>
           )}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[12.5px] text-[var(--text-sub)]">异常自动重启</span>
+            <AetherSwitch
+              size="sm"
+              checked={svcForm.auto_restart}
+              onChange={(v) => setSvcForm((f) => ({ ...f, auto_restart: v }))}
+            />
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <SecondaryButton onClick={() => setShowSvcModal(false)}>取消</SecondaryButton>
             <PrimaryButton onClick={onSaveService}>保存</PrimaryButton>

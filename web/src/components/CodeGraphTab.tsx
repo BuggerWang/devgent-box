@@ -1,10 +1,10 @@
-import { InspectorMicroTabs } from './WorkbenchChrome';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ChevronRight,
-  Code2,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Database,
   FileCode2,
   Folder,
@@ -17,6 +17,8 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   RotateCcw,
   Search,
   Sparkles,
@@ -990,8 +992,12 @@ export function CodeGraphTab({
   const [showIndexMeta, setShowIndexMeta] = useState(false);
   const indexPopoverRef = useRef<HTMLDivElement>(null);
 
-  // Contrasted Left Code Directory Explorer state
+  // Contrasted Left Code Directory Explorer & Progressive Right Inspector state
   const [treeOpen, setTreeOpen] = useState(true);
+  const [allDirsExpanded, setAllDirsExpanded] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(
+    () => localStorage.getItem('devgent-code-inspector') === '1'
+  );
   const [darkTree, setDarkTree] = useState<boolean>(() => localStorage.getItem('devgent-dark-code-tree') === '1');
   const [catalog, setCatalog] = useState<CodeFileCatalog | null>(null);
   const [treeFilter, setTreeFilter] = useState('');
@@ -1007,6 +1013,10 @@ export function CodeGraphTab({
   useEffect(() => {
     localStorage.setItem('devgent-dark-code-tree', darkTree ? '1' : '0');
   }, [darkTree]);
+
+  useEffect(() => {
+    localStorage.setItem('devgent-code-inspector', inspectorOpen ? '1' : '0');
+  }, [inspectorOpen]);
 
   useEffect(() => {
     if (!showIndexMeta) return;
@@ -1190,6 +1200,16 @@ export function CodeGraphTab({
     }
   };
 
+  const handleTreeFileClick = (path: string) => {
+    if (centerMode === 'graph') {
+      onSelectFile(path);
+      setSearchQuery('');
+      setGraphLens('ego');
+      return;
+    }
+    openFileInCodePreview(path);
+  };
+
   useEffect(() => {
     if (initialFile?.path) {
       openFileInCodePreview(initialFile.path);
@@ -1202,12 +1222,15 @@ export function CodeGraphTab({
       <div key={dir.fullPath}>
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
             setExpandedDirs((prev) => ({
               ...prev,
               [dir.fullPath]: !isExpanded,
-            }))
-          }
+            }));
+            if (centerMode === 'graph' && cgOverview?.modules?.some((m) => m.name === dir.fullPath)) {
+              setGraphLens('architecture');
+            }
+          }}
           style={{ paddingLeft: `${8 + depth * 13}px` }}
           className="w-full pr-2.5 py-1 text-left flex items-center justify-between gap-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
         >
@@ -1243,7 +1266,7 @@ export function CodeGraphTab({
                 <button
                   key={f.path}
                   type="button"
-                  onClick={() => openFileInCodePreview(f.path)}
+                  onClick={() => handleTreeFileClick(f.path)}
                   title={`${f.path} (${f.lines} 行 · ${f.symbol_count} 符号 · 被引 ${f.in_degree})`}
                   style={{ paddingLeft: `${22 + depth * 13}px` }}
                   className={`w-full pr-2.5 py-1 text-left flex items-center justify-between gap-1.5 rounded-md transition-colors cursor-pointer ${
@@ -1330,12 +1353,12 @@ export function CodeGraphTab({
           </button>
         )}
 
-        <div ref={indexPopoverRef} className="relative flex items-center gap-1.5 ml-auto shrink-0">
+        <div ref={indexPopoverRef} className="relative flex items-center gap-1 ml-auto shrink-0">
           {cgOverview && (
             <button
               type="button"
               onClick={() => setShowIndexMeta((v) => !v)}
-              title="查看 AST 索引基线、符号规模与跳过统计"
+              title="查看 AST 索引基线、Commit 版本与跳过统计"
               className={`h-[30px] px-2.5 rounded-lg border text-[11.5px] font-mono-num inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                 statusMeta?.truncated
                   ? 'border-amber-500/40 bg-amber-500/10 text-amber-400'
@@ -1345,22 +1368,20 @@ export function CodeGraphTab({
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${statusMeta?.truncated ? 'bg-amber-400' : 'bg-emerald-500'}`} />
-              <span>{cgOverview.indexed_files} 文件</span>
-              {statusMeta?.revision && (
-                <span className="hidden sm:inline text-[var(--text-muted)]">· {statusMeta.revision.slice(0, 7)}</span>
-              )}
+              <span>{cgOverview.indexed_files.toLocaleString()} 文件</span>
             </button>
           )}
-          <button
-            type="button"
-            disabled={cgIndexing}
-            onClick={(e) => onReindex(e.shiftKey)}
-            title="增量更新 AST 索引（按住 Shift 点击全量重建）"
-            className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-          >
-            <Sparkles className={`w-3.5 h-3.5 ${cgIndexing ? 'animate-spin' : ''}`} />
-            <span>{cgIndexing ? '索引中...' : '索引'}</span>
-          </button>
+          <AppTooltip content="增量更新 AST 索引（按住 Shift 点击全量重建）" side="bottom">
+            <button
+              type="button"
+              disabled={cgIndexing}
+              onClick={(e) => onReindex(e.shiftKey)}
+              className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--accent-border)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--accent-soft)] text-[var(--text-sub)] hover:text-[var(--accent-primary)] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${cgIndexing ? 'animate-spin text-[var(--accent-primary)]' : ''}`} />
+              <span>{cgIndexing ? '索引中' : '索引'}</span>
+            </button>
+          </AppTooltip>
 
           {showIndexMeta && cgOverview && (
             <div className="absolute right-0 top-full mt-1.5 z-40 w-80 p-3 rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-[0_14px_38px_rgba(0,0,0,0.28)] space-y-2.5 text-[12px]">
@@ -1430,36 +1451,35 @@ export function CodeGraphTab({
               darkTree ? 'dark-code-tree' : ''
             }`}
           >
-            <div className="shrink-0 px-3 h-9 bg-[var(--bg-subtle)]/40 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <div className="shrink-0 px-3 h-9 border-b border-[var(--border-subtle)]/80 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                <span className="text-[13px] font-semibold text-[var(--text-main)] truncate">代码目录</span>
+                <span className="text-[12.5px] font-semibold text-[var(--text-main)] truncate">目录</span>
                 <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
                   {directoryFilteredFiles.length}
                 </span>
               </div>
 
               <div className="flex items-center gap-0.5 shrink-0">
-                <AppTooltip content="展开全部目录" side="bottom">
+                <AppTooltip content={allDirsExpanded ? '折叠全部目录' : '展开全部目录'} side="bottom">
                   <button
                     type="button"
-                    onClick={() => toggleAllDirs(true)}
-                    className="px-1.5 py-0.5 rounded text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    onClick={() => {
+                      const next = !allDirsExpanded;
+                      setAllDirsExpanded(next);
+                      toggleAllDirs(next);
+                    }}
+                    className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                   >
-                    展开
-                  </button>
-                </AppTooltip>
-                <AppTooltip content="折叠全部目录" side="bottom">
-                  <button
-                    type="button"
-                    onClick={() => toggleAllDirs(false)}
-                    className="px-1.5 py-0.5 rounded text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    收起
+                    {allDirsExpanded ? (
+                      <ChevronsDownUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronsUpDown className="w-3.5 h-3.5" />
+                    )}
                   </button>
                 </AppTooltip>
                 <AppTooltip
-                  content={darkTree ? '切换为柔和浅灰对比目录' : '切换为深色高对比目录树'}
+                  content={darkTree ? '切换为浅色目录' : '切换为深色目录'}
                   side="bottom"
                 >
                   <button
@@ -1474,7 +1494,7 @@ export function CodeGraphTab({
                     {darkTree ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                   </button>
                 </AppTooltip>
-                <AppTooltip content="收起左侧代码目录" side="bottom">
+                <AppTooltip content="收起左侧目录" side="bottom">
                   <button
                     type="button"
                     onClick={() => setTreeOpen(false)}
@@ -1622,39 +1642,93 @@ export function CodeGraphTab({
             </div>
           ) : (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="shrink-0 px-3.5 h-9 bg-[var(--bg-subtle)]/55 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-                <div className="flex items-center gap-2 h-full min-w-0">
-                {!treeOpen && (
-                  <>
+              <div className="shrink-0 px-3 h-10 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface-solid)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+                <div className="flex items-center gap-2 min-w-0">
+                  {!treeOpen && (
                     <AppTooltip content="展开左侧代码目录" side="bottom">
                       <button
                         type="button"
                         onClick={() => setTreeOpen(true)}
-                        className="p-1 rounded text-[var(--text-sub)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+                        className="p-1.5 rounded-lg text-[var(--text-sub)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
                       >
                         <PanelLeftOpen className="w-3.5 h-3.5" />
                       </button>
                     </AppTooltip>
-                    <span className="h-3.5 w-[1px] bg-[var(--border-subtle)] shrink-0" />
-                  </>
-                )}
-                  <InspectorMicroTabs
-                  value={centerMode}
-                  onChange={setCenterMode}
-                  items={[
-                    { id: 'code', label: '源码预览', icon: <FileCode2 className="w-3.5 h-3.5" /> },
-                    { id: 'graph', label: '可视化图谱', icon: <Network className="w-3.5 h-3.5" /> },
-                    { id: 'modules', label: '模块与枢纽', badge: filteredModules.length, icon: <Layers className="w-3.5 h-3.5" /> },
-                    { id: 'tools', label: '上下文与路径', icon: <GitFork className="w-3.5 h-3.5" /> },
-                    { id: 'table', label: '库表联动', icon: <Database className="w-3.5 h-3.5" /> },
-                  ]}
-                />
+                  )}
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                    {(
+                      [
+                        { id: 'code' as CenterStageMode, label: '源码', icon: FileCode2 },
+                        { id: 'graph' as CenterStageMode, label: '图谱', icon: Network },
+                        { id: 'modules' as CenterStageMode, label: '模块', badge: filteredModules.length, icon: Layers },
+                        { id: 'tools' as CenterStageMode, label: '上下文', icon: GitFork },
+                        { id: 'table' as CenterStageMode, label: '库表', icon: Database },
+                      ]
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      const active = centerMode === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setCenterMode(item.id)}
+                          className={`relative px-2.5 py-1 rounded-md text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                            active ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                          }`}
+                        >
+                          {active && (
+                            <SlidingPill
+                              layoutId="codegraph-stage-pill"
+                              className="bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-xs"
+                            />
+                          )}
+                          <Icon className={`relative z-10 w-3.5 h-3.5 ${active ? 'text-[var(--accent-primary)]' : ''}`} />
+                          <span className="relative z-10">{item.label}</span>
+                          {item.badge !== undefined && item.badge > 0 && (
+                            <span className="relative z-10 text-[10.5px] font-mono-num opacity-70">{item.badge}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                {cgOverview && (centerMode === 'graph' || centerMode === 'modules') && (
-                  <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] hidden xl:inline">
-                    {cgOverview.total_lines.toLocaleString()} 行 · {cgOverview.total_edges} 条依赖边
-                  </span>
-                )}
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {cgOverview && (centerMode === 'graph' || centerMode === 'modules') && (
+                    <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] hidden xl:inline">
+                      {cgOverview.total_lines.toLocaleString()} 行 · {cgOverview.total_edges} 边
+                    </span>
+                  )}
+                  <AppTooltip content={inspectorOpen ? '收起文件检查器' : '展开符号大纲与影响分析'} side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => setInspectorOpen((v) => !v)}
+                      className={`h-[28px] px-2.5 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        inspectorOpen
+                          ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                          : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      {inspectorOpen ? (
+                        <PanelRightClose className="w-3.5 h-3.5" />
+                      ) : (
+                        <PanelRightOpen className="w-3.5 h-3.5" />
+                      )}
+                      <span>检查器</span>
+                      {fileDetail && (fileDetail.symbols.length + incomingEdges.length + outgoingEdges.length > 0 || staleConstraintCount > 0) && (
+                        <span
+                          className={`text-[10.5px] font-mono-num px-1.5 py-0.2 rounded-full ${
+                            staleConstraintCount > 0
+                              ? 'bg-amber-500/15 text-amber-500'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {fileDetail.symbols.length + incomingEdges.length + outgoingEdges.length}
+                        </span>
+                      )}
+                    </button>
+                  </AppTooltip>
+                </div>
               </div>
 
               <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
@@ -1997,286 +2071,296 @@ export function CodeGraphTab({
           )}
         </div>
 
-        {/* PANE 3: Focused Single-File Structure & Pre-Edit Risk Inspector */}
-        <div className="w-full lg:w-[324px] xl:w-[356px] shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col min-h-0 overflow-hidden">
-          <div className="shrink-0 px-3.5 h-9 bg-[var(--bg-subtle)]/55 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-            <div className="min-w-0 flex items-center gap-1.5">
-              <Code2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-              {fileDetail ? (
-                <div className="min-w-0 font-code text-[12.5px] truncate" title={fileDetail.path}>
-                  <span className="text-[var(--text-muted)]">{splitFilePath(fileDetail.path).dir}</span>
-                  <span className="font-semibold text-[var(--text-main)]">{splitFilePath(fileDetail.path).base}</span>
-                </div>
-              ) : (
-                <span className="text-[13px] font-medium text-[var(--text-sub)] truncate">选择文件查看符号与依赖</span>
-              )}
-            </div>
-            {fileDetail && (
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openFileInCodePreview(fileDetail.path)}
-                  title="在中间画布预览该文件高亮源码"
-                  className={`text-[11.5px] flex items-center gap-1 transition-colors cursor-pointer ${
-                    centerMode === 'code'
-                      ? 'text-[var(--accent-primary)] font-medium'
-                      : 'text-[var(--text-sub)] hover:text-[var(--accent-primary)]'
-                  }`}
-                >
-                  <FileCode2 className="w-3 h-3" />
-                  源码
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setCenterMode('graph');
-                    setGraphLens('ego');
-                  }}
-                  title="在中间画布查看该文件的上下游依赖拓扑图"
-                  className="text-[11.5px] text-[var(--text-sub)] hover:text-[var(--accent-primary)] flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <GitFork className="w-3 h-3" />
-                  依赖图
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenFileHistory(fileDetail.path)}
-                  className="text-[11.5px] text-[var(--text-sub)] hover:text-[var(--accent-primary)] flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <History className="w-3 h-3" />
-                  历史
-                </button>
-              </div>
-            )}
-          </div>
-
-          {fileDetail && (
-            <div className="shrink-0 px-3.5 h-8 bg-[var(--bg-subtle)]/20 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-              <InspectorMicroTabs
-                value={inspectorTab}
-                onChange={setInspectorTab}
-                items={[
-                  { id: 'structure', label: '文件结构' },
-                  { id: 'impact', label: '影响分析' },
-                ]}
-              />
-              <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] truncate">
-                {fileDetail.language} · {fileDetail.lines} 行 · {fileDetail.symbols.length} 符号 · 被引 {fileDetail.imported_by.length}
-              </span>
-            </div>
-          )}
-
-          <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
-            {loadingFileDetail ? (
-              <div className="space-y-2.5">
-                <div className="h-8 rounded-lg shimmer-skeleton" />
-                <div className="h-24 rounded-lg shimmer-skeleton" />
-                <div className="h-24 rounded-lg shimmer-skeleton" />
-              </div>
-            ) : !fileDetail ? (
-              <div className="h-full flex flex-col items-center justify-center text-center text-[12.5px] text-[var(--text-muted)] py-12">
-                <FileCode2 className="w-6 h-6 opacity-40 mb-2" />
-                从左侧代码目录树或中间拓扑图中选择任意文件，查看 AST 符号大纲与改前风险
-              </div>
-            ) : inspectorTab === 'impact' ? (
-              <CodeIntelligenceWorkbench
-                workspaceId={workspaceId}
-                mode="impact"
-                selectedFilePath={selectedFilePath}
-                fileDetail={fileDetail}
-                initialQuery={searchQuery}
-                onSelectFile={onSelectFile}
-                onConstraintChanged={() => onSelectFile(fileDetail.path)}
-              />
-            ) : (
-              <>
-                {staleConstraintCount > 0 && (
-                  <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[12px] text-amber-400 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    当前文件有 {staleConstraintCount} 条架构规则已漂移，修改前请复核
-                  </div>
-                )}
-
-                {/* AST Symbols Outline */}
-                <section className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-[12.5px] font-semibold text-[var(--text-main)]">
-                      符号大纲{' '}
-                      <span className="font-mono-num font-normal text-[var(--text-muted)]">
-                        ({fileDetail.symbols.length})
-                      </span>
-                    </h3>
-                    {fileDetail.symbols.length > 8 && (
-                      <input
-                        value={symbolFilter}
-                        onChange={(e) => setSymbolFilter(e.target.value)}
-                        placeholder="过滤符号..."
-                        className="w-28 px-2 py-0.5 rounded-md bg-[var(--input-bg)] border border-[var(--border-subtle)] text-[11.5px] font-code text-[var(--text-main)] outline-none focus:border-[var(--accent-primary)]"
-                      />
-                    )}
-                  </div>
-
-                  {filteredSymbols.length === 0 ? (
-                    <div className="text-[12px] text-[var(--text-muted)] py-1">无匹配 AST 符号</div>
-                  ) : (
-                    <>
-                      <div className="divide-y divide-[var(--border-subtle)]/55 rounded-lg border border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-subtle)]/45">
-                        {(showAllSymbols ? filteredSymbols : filteredSymbols.slice(0, 10)).map((sym, idx) => {
-                          const sb = symbolBadgeMeta(sym.kind);
-                          return (
-                            <button
-                              key={`${sym.name}-${sym.line}-${idx}`}
-                              type="button"
-                              onClick={() => openFileInCodePreview(fileDetail.path, sym.line, sym.end_line)}
-                              title={`点击跳转到源码第 ${sym.line} 行`}
-                              className="w-full text-left px-2.5 py-1.5 space-y-0.5 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="min-w-0 flex items-center gap-1.5">
-                                  <span
-                                    className={`font-code text-[10px] font-semibold px-1.5 py-0.2 rounded shrink-0 ${sb.cls}`}
-                                  >
-                                    {sb.label}
-                                  </span>
-                                  <span className="font-code text-[12.5px] font-medium text-[var(--text-main)] truncate">
-                                    {sym.name}
-                                  </span>
-                                </div>
-                                <span className="font-mono-num text-[11px] text-[var(--text-muted)] shrink-0">
-                                  L{sym.line}
-                                  {sym.end_line > sym.line ? `–${sym.end_line}` : ''}
-                                </span>
-                              </div>
-                              {sym.signature && sym.signature !== sym.name && (
-                                <div
-                                  className="font-code text-[11px] text-[var(--text-muted)] truncate pl-8"
-                                  title={sym.signature}
-                                >
-                                  {sym.signature}
-                                </div>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {filteredSymbols.length > 10 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowAllSymbols((v) => !v)}
-                          className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
-                        >
-                          {showAllSymbols ? '收起符号大纲' : `展开全部 ${filteredSymbols.length} 个符号`}
-                        </button>
-                      )}
-                    </>
-                  )}
-                </section>
-
-                {/* Upstream Callers */}
-                <section className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-[12.5px] font-semibold text-[var(--text-main)]">
-                      上游被引用{' '}
-                      <span className="font-mono-num font-normal text-[var(--text-muted)]">
-                        ({incomingEdges.length})
-                      </span>
-                    </h3>
-                    {incomingEdges.length > 0 && (
+        {/* PANE 3: Progressive On-Demand Single-File Inspector (Collapsed by Default for Canvas Breathing Room) */}
+        <AnimatePresence initial={false}>
+          {inspectorOpen && (
+            <motion.aside
+              key="code-inspector-pane"
+              initial={reduced ? { opacity: 1 } : { opacity: 0, width: 0 }}
+              animate={{ opacity: 1, width: 328 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, width: 0 }}
+              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+              className="shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col min-h-0 overflow-hidden"
+            >
+              {/* Unified Single-Row Inspector Header (Zero Duplicate File Bars) */}
+              <div className="shrink-0 px-3 h-10 border-b border-[var(--border-subtle)]/80 flex items-center justify-between gap-2">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                  {(
+                    [
+                      { id: 'structure' as InspectorTab, label: '结构' },
+                      { id: 'impact' as InspectorTab, label: '影响' },
+                    ]
+                  ).map((t) => {
+                    const active = inspectorTab === t.id;
+                    return (
                       <button
+                        key={t.id}
                         type="button"
-                        onClick={() => setInspectorTab('impact')}
-                        className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                        onClick={() => setInspectorTab(t.id)}
+                        className={`relative px-2.5 py-0.5 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
+                          active ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                        }`}
                       >
-                        影响分析 →
+                        {active && (
+                          <SlidingPill
+                            layoutId="code-inspector-tab"
+                            className="bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-xs"
+                          />
+                        )}
+                        <span className="relative z-10">{t.label}</span>
                       </button>
-                    )}
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  {fileDetail && (
+                    <>
+                      <AppTooltip content="在画布中查看该文件依赖拓扑" side="bottom">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setCenterMode('graph');
+                            setGraphLens('ego');
+                          }}
+                          className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                        >
+                          <GitFork className="w-3.5 h-3.5" />
+                        </button>
+                      </AppTooltip>
+                      <AppTooltip content="查看文件提交历史" side="bottom">
+                        <button
+                          type="button"
+                          onClick={() => onOpenFileHistory(fileDetail.path)}
+                          className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                        >
+                          <History className="w-3.5 h-3.5" />
+                        </button>
+                      </AppTooltip>
+                    </>
+                  )}
+                  <AppTooltip content="收起检查器" side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => setInspectorOpen(false)}
+                      className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </AppTooltip>
+                </div>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
+                {loadingFileDetail ? (
+                  <div className="space-y-2.5">
+                    <div className="h-8 rounded-lg shimmer-skeleton" />
+                    <div className="h-24 rounded-lg shimmer-skeleton" />
                   </div>
-                  {incomingEdges.length === 0 ? (
-                    <div className="text-[12px] text-[var(--text-muted)]">暂无其他文件直接引用</div>
-                  ) : (
-                    <>
-                      <div className="divide-y divide-[var(--border-subtle)]/55 border-y border-[var(--border-subtle)]/70">
-                        {(showAllCallers ? incomingEdges : incomingEdges.slice(0, 6)).map((edge) => (
-                          <button
-                            key={edge.path}
-                            type="button"
-                            onClick={() => onSelectFile(edge.path)}
-                            className="w-full py-1.5 text-left hover:bg-[var(--bg-hover)] transition-colors flex items-baseline justify-between gap-2 cursor-pointer"
-                          >
-                            <span className="font-code text-[12px] text-[var(--text-main)] truncate">{edge.path}</span>
-                            <span className="font-mono-num text-[11px] text-[var(--text-muted)] shrink-0">
-                              {formatEvidence(edge.kinds)}
-                            </span>
-                          </button>
-                        ))}
+                ) : !fileDetail ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center text-[12.5px] text-[var(--text-muted)] py-12">
+                    <FileCode2 className="w-6 h-6 opacity-40 mb-2" />
+                    选择文件查看结构与影响
+                  </div>
+                ) : inspectorTab === 'impact' ? (
+                  <CodeIntelligenceWorkbench
+                    workspaceId={workspaceId}
+                    mode="impact"
+                    selectedFilePath={selectedFilePath}
+                    fileDetail={fileDetail}
+                    initialQuery={searchQuery}
+                    onSelectFile={onSelectFile}
+                    onConstraintChanged={() => onSelectFile(fileDetail.path)}
+                  />
+                ) : (
+                  <>
+                    {/* Compact Single-Line Metric Strip */}
+                    <div className="px-2.5 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]/80 space-y-1">
+                      <div className="font-code text-[12px] font-medium text-[var(--text-main)] truncate" title={fileDetail.path}>
+                        {splitFilePath(fileDetail.path).base}
                       </div>
-                      {incomingEdges.length > 6 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowAllCallers((v) => !v)}
-                          className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
-                        >
-                          {showAllCallers ? '收起' : `查看其余 ${incomingEdges.length - 6} 个引用`}
-                        </button>
-                      )}
-                    </>
-                  )}
-                </section>
-
-                {/* Outgoing Dependencies */}
-                <section className="space-y-1.5">
-                  <h3 className="text-[12.5px] font-semibold text-[var(--text-main)]">
-                    下游依赖{' '}
-                    <span className="font-mono-num font-normal text-[var(--text-muted)]">
-                      ({outgoingEdges.length})
-                    </span>
-                  </h3>
-                  {outgoingEdges.length === 0 ? (
-                    <div className="text-[12px] text-[var(--text-muted)]">无仓库内文件依赖</div>
-                  ) : (
-                    <>
-                      <div className="divide-y divide-[var(--border-subtle)]/55 border-y border-[var(--border-subtle)]/70">
-                        {(showAllImports ? outgoingEdges : outgoingEdges.slice(0, 6)).map((edge) => (
-                          <button
-                            key={edge.path}
-                            type="button"
-                            onClick={() => onSelectFile(edge.path)}
-                            className="w-full py-1.5 text-left hover:bg-[var(--bg-hover)] transition-colors flex items-baseline justify-between gap-2 cursor-pointer"
-                          >
-                            <span className="font-code text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] truncate">
-                              {edge.path}
-                            </span>
-                            <span className="font-mono-num text-[11px] text-[var(--text-muted)] shrink-0">
-                              {formatEvidence(edge.kinds)}
-                            </span>
-                          </button>
-                        ))}
+                      <div className="text-[11px] font-mono-num text-[var(--text-muted)] flex items-center gap-2 flex-wrap">
+                        <span>{fileDetail.language}</span>
+                        <span>·</span>
+                        <span>{fileDetail.lines} 行</span>
+                        <span>·</span>
+                        <span>{fileDetail.symbols.length} 符号</span>
+                        <span>·</span>
+                        <span>被引 {incomingEdges.length}</span>
+                        <span>·</span>
+                        <span>依赖 {outgoingEdges.length}</span>
                       </div>
-                      {outgoingEdges.length > 6 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowAllImports((v) => !v)}
-                          className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
-                        >
-                          {showAllImports ? '收起' : `查看其余 ${outgoingEdges.length - 6} 个依赖`}
-                        </button>
-                      )}
-                    </>
-                  )}
-                </section>
+                    </div>
 
-                <ConstraintListPanel
-                  workspaceId={workspaceId}
-                  target={fileDetail.path}
-                  targetType="file"
-                  constraints={fileDetail.constraints ?? []}
-                  onChanged={() => onSelectFile(fileDetail.path)}
-                />
-              </>
-            )}
-          </div>
-        </div>
+                    {staleConstraintCount > 0 && (
+                      <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[12px] text-amber-400 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        有 {staleConstraintCount} 条架构规则已漂移，修改前请复核
+                      </div>
+                    )}
+
+                    {/* Progressive Disclosure: Only Show Non-Empty AST / Dependency Sections */}
+                    {fileDetail.symbols.length > 0 && (
+                      <section className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-[12px] font-semibold text-[var(--text-sub)]">
+                            符号大纲{' '}
+                            <span className="font-mono-num font-normal text-[var(--text-muted)]">
+                              ({fileDetail.symbols.length})
+                            </span>
+                          </h3>
+                          {fileDetail.symbols.length > 8 && (
+                            <input
+                              value={symbolFilter}
+                              onChange={(e) => setSymbolFilter(e.target.value)}
+                              placeholder="过滤..."
+                              className="w-24 px-2 py-0.5 rounded-md bg-[var(--input-bg)] border border-[var(--border-subtle)] text-[11.5px] font-code text-[var(--text-main)] outline-none focus:border-[var(--accent-primary)]"
+                            />
+                          )}
+                        </div>
+                        <div className="divide-y divide-[var(--border-subtle)]/55 rounded-lg border border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-subtle)]/40">
+                          {(showAllSymbols ? filteredSymbols : filteredSymbols.slice(0, 10)).map((sym, idx) => {
+                            const sb = symbolBadgeMeta(sym.kind);
+                            return (
+                              <button
+                                key={`${sym.name}-${sym.line}-${idx}`}
+                                type="button"
+                                onClick={() => openFileInCodePreview(fileDetail.path, sym.line, sym.end_line)}
+                                title={`跳转到第 ${sym.line} 行`}
+                                className="w-full text-left px-2.5 py-1.5 space-y-0.5 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0 flex items-center gap-1.5">
+                                    <span
+                                      className={`font-code text-[10px] font-semibold px-1.5 py-0.2 rounded shrink-0 ${sb.cls}`}
+                                    >
+                                      {sb.label}
+                                    </span>
+                                    <span className="font-code text-[12px] font-medium text-[var(--text-main)] truncate">
+                                      {sym.name}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono-num text-[10.5px] text-[var(--text-muted)] shrink-0">
+                                    L{sym.line}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {filteredSymbols.length > 10 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllSymbols((v) => !v)}
+                            className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                          >
+                            {showAllSymbols ? '收起' : `展开全部 ${filteredSymbols.length} 个符号`}
+                          </button>
+                        )}
+                      </section>
+                    )}
+
+                    {incomingEdges.length > 0 && (
+                      <section className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-[12px] font-semibold text-[var(--text-sub)]">
+                            上游被引用{' '}
+                            <span className="font-mono-num font-normal text-[var(--text-muted)]">
+                              ({incomingEdges.length})
+                            </span>
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setInspectorTab('impact')}
+                            className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                          >
+                            影响分析 →
+                          </button>
+                        </div>
+                        <div className="divide-y divide-[var(--border-subtle)]/55 rounded-lg border border-[var(--border-subtle)]/80 overflow-hidden">
+                          {(showAllCallers ? incomingEdges : incomingEdges.slice(0, 6)).map((edge) => (
+                            <button
+                              key={edge.path}
+                              type="button"
+                              onClick={() => onSelectFile(edge.path)}
+                              className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] transition-colors flex items-baseline justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="font-code text-[12px] text-[var(--text-main)] truncate">{edge.path}</span>
+                              <span className="font-mono-num text-[10.5px] text-[var(--text-muted)] shrink-0">
+                                {formatEvidence(edge.kinds)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        {incomingEdges.length > 6 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllCallers((v) => !v)}
+                            className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                          >
+                            {showAllCallers ? '收起' : `其余 ${incomingEdges.length - 6} 个引用`}
+                          </button>
+                        )}
+                      </section>
+                    )}
+
+                    {outgoingEdges.length > 0 && (
+                      <section className="space-y-1.5">
+                        <h3 className="text-[12px] font-semibold text-[var(--text-sub)]">
+                          下游依赖{' '}
+                          <span className="font-mono-num font-normal text-[var(--text-muted)]">
+                            ({outgoingEdges.length})
+                          </span>
+                        </h3>
+                        <div className="divide-y divide-[var(--border-subtle)]/55 rounded-lg border border-[var(--border-subtle)]/80 overflow-hidden">
+                          {(showAllImports ? outgoingEdges : outgoingEdges.slice(0, 6)).map((edge) => (
+                            <button
+                              key={edge.path}
+                              type="button"
+                              onClick={() => onSelectFile(edge.path)}
+                              className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] transition-colors flex items-baseline justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="font-code text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] truncate">
+                                {edge.path}
+                              </span>
+                              <span className="font-mono-num text-[10.5px] text-[var(--text-muted)] shrink-0">
+                                {formatEvidence(edge.kinds)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        {outgoingEdges.length > 6 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllImports((v) => !v)}
+                            className="text-[11.5px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                          >
+                            {showAllImports ? '收起' : `其余 ${outgoingEdges.length - 6} 个依赖`}
+                          </button>
+                        )}
+                      </section>
+                    )}
+
+                    {fileDetail.symbols.length === 0 && incomingEdges.length === 0 && outgoingEdges.length === 0 && (
+                      <div className="py-4 text-center text-[12px] text-[var(--text-muted)]">
+                        当前文件无 AST 符号或仓库内依赖边
+                      </div>
+                    )}
+
+                    <ConstraintListPanel
+                      workspaceId={workspaceId}
+                      target={fileDetail.path}
+                      targetType="file"
+                      constraints={fileDetail.constraints ?? []}
+                      onChanged={() => onSelectFile(fileDetail.path)}
+                    />
+                  </>
+                )}
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

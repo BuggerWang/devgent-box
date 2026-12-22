@@ -24,6 +24,7 @@ import {
   type SearchTestResult,
   type SSHHost,
 } from '../lib/api';
+import { LRUCache } from '../lib/lru';
 import { type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import {
   AetherSelect,
@@ -81,16 +82,7 @@ const emptyForm = (): EngineForm => ({
   note: '',
 });
 
-const searchPreviewCache = new Map<string, { result: SearchQueryResult; page: number; size: number; cachedAt: number }>();
-
-function putSearchPreview(key: string, entry: { result: SearchQueryResult; page: number; size: number; cachedAt: number }) {
-  searchPreviewCache.delete(key);
-  searchPreviewCache.set(key, entry);
-  if (searchPreviewCache.size > 60) {
-    const oldest = searchPreviewCache.keys().next().value;
-    if (oldest) searchPreviewCache.delete(oldest);
-  }
-}
+const searchPreviewCache = new LRUCache<string, { result: SearchQueryResult; page: number; size: number; cachedAt: number }>(60);
 
 export function SearchPage() {
   const toast = useToast();
@@ -217,7 +209,7 @@ export function SearchPage() {
       setQueryResult(res);
       setResultFromCache(false);
       if (safePage === 1) {
-        putSearchPreview(`${selected.id}::${targetIndex}`, {
+        searchPreviewCache.set(`${selected.id}::${targetIndex}`, {
           result: res,
           page: safePage,
           size: targetSize,

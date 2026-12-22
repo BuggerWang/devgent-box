@@ -2,25 +2,36 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
+  Blocks,
+  Brain,
   Check,
   ChevronDown,
   Copy,
   Database,
   ExternalLink,
+  FolderGit2,
   HardDrive,
   Info,
+  Layers,
+  Lock,
   Monitor,
   Moon,
   Palette,
   RefreshCw,
   Search,
+  Server,
+  ShieldCheck,
   Sparkles,
   Sun,
+  Terminal,
   Trash2,
+  Zap,
 } from 'lucide-react';
-import { api, type AISettings, type AuditStorageStats } from '../lib/api';
+import { api, type AISettings, type AuditStorageStats, type ModuleID, type ModulesSnapshot } from '../lib/api';
+import { TAB_LABELS } from '../modules/registry';
 import { useAmbientFXMode, type AmbientFXMode } from './AmbientEffect';
 import {
+  AetherSwitch,
   CenterModal,
   ConfirmAction,
   EASE_OUT_EXPO,
@@ -30,9 +41,9 @@ import {
   useFloatingPosition,
   useToast,
 } from './Primitives';
-import { SlidingPill } from './MotionCraft';
+import { AnimatedNumber, SlidingPill, SpotlightSurface } from './MotionCraft';
 
-export type SettingsTab = 'appearance' | 'ai' | 'storage' | 'about';
+export type SettingsTab = 'appearance' | 'modules' | 'ai' | 'storage' | 'about';
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type PaletteID = 'magpie' | 'claude' | 'linear' | 'celadon' | 'amethyst' | 'graphite' | 'amber' | 'rose' | 'nord';
 export type UIStyleID = 'precision' | 'glass' | 'cyber' | 'brutal' | 'soft';
@@ -188,9 +199,11 @@ export function SettingsModal({
   palette,
   uiStyle,
   health,
+  moduleSnapshot,
   onChangeThemeMode,
   onChangePalette,
   onChangeUIStyle,
+  onModulesChanged,
   onAISettingsSaved,
   onClose,
 }: {
@@ -201,15 +214,19 @@ export function SettingsModal({
   palette: PaletteID;
   uiStyle: UIStyleID;
   health: GatewayHealthInfo | null;
+  moduleSnapshot?: ModulesSnapshot | null;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onChangePalette: (p: PaletteID) => void;
   onChangeUIStyle: (s: UIStyleID) => void;
+  onModulesChanged?: (snap: ModulesSnapshot) => void;
   onAISettingsSaved?: (saved: AISettings) => void;
   onClose: () => void;
 }) {
   const toast = useToast();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [ambientFX, setAmbientFX] = useAmbientFXMode();
+  const [modulesState, setModulesState] = useState<ModulesSnapshot | null>(moduleSnapshot ?? null);
+  const [modulesSaving, setModulesSaving] = useState(false);
 
   // AI Model settings & fetched model catalog
   const [aiSettings, setAiSettings] = useState<AISettings | null>(null);
@@ -276,7 +293,54 @@ export function SettingsModal({
   };
 
   useEffect(() => {
+    if (moduleSnapshot) setModulesState(moduleSnapshot);
+  }, [moduleSnapshot]);
+
+  const loadModules = async () => {
+    try {
+      const snap = await api.getModules();
+      setModulesState(snap);
+      onModulesChanged?.(snap);
+    } catch {
+      // ignore if unavailable
+    }
+  };
+
+  const applyModuleProfile = async (profileId: string) => {
+    if (modulesSaving) return;
+    setModulesSaving(true);
+    try {
+      const updated = await api.updateModules({ profile: profileId });
+      setModulesState(updated);
+      onModulesChanged?.(updated);
+      const profName = updated.profiles.find((p) => p.id === profileId)?.name || profileId;
+      toast(`已切换至「${profName}」模式，MCP 工具已实时同步`);
+    } catch (e: any) {
+      toast(e?.message || '切换模式失败', 'err');
+    } finally {
+      setModulesSaving(false);
+    }
+  };
+
+  const toggleModule = async (id: ModuleID, enabled: boolean) => {
+    if (modulesSaving || id === 'core') return;
+    setModulesSaving(true);
+    try {
+      const updated = await api.updateModules({ toggle: { id, enabled } });
+      setModulesState(updated);
+      onModulesChanged?.(updated);
+      const modName = updated.modules.find((m) => m.id === id)?.name || id;
+      toast(`${enabled ? '已启用' : '已关闭'}「${modName}」`);
+    } catch (e: any) {
+      toast(e?.message || '更新模块失败', 'err');
+    } finally {
+      setModulesSaving(false);
+    }
+  };
+
+  useEffect(() => {
     if (!open) return;
+    if (tab === 'modules') loadModules();
     if (tab === 'ai' && !aiLoading) loadAI();
     if (tab === 'storage') loadStorage();
   }, [open, tab]);
@@ -407,6 +471,7 @@ export function SettingsModal({
 
   const navItems: { id: SettingsTab; label: string; icon: typeof Palette }[] = [
     { id: 'appearance', label: '外观', icon: Palette },
+    { id: 'modules', label: '功能模块', icon: Blocks },
     { id: 'ai', label: 'AI 模型', icon: Sparkles },
     { id: 'storage', label: '存储清理', icon: HardDrive },
     { id: 'about', label: '关于与网关', icon: Info },
@@ -423,8 +488,8 @@ export function SettingsModal({
           <div className="flex items-center justify-between gap-3 min-h-[36px]">
             <span className="text-[12px] text-[var(--text-muted)] truncate min-w-0">
               {aiSettings?.base_url
-                ? `已配置全局内置模型${(aiSettings.models?.length ?? 0) > 0 ? ` · 已缓存 ${aiSettings.models!.length} 个模型供快捷切换` : ''}`
-                : '未配置时仅使用规则扫描'}
+                ? `${aiSettings.model || '已配置'}${(aiSettings.models?.length ?? 0) > 0 ? ` · ${aiSettings.models!.length} 个模型` : ''}`
+                : ''}
             </span>
             <div className="flex items-center gap-2 shrink-0">
               <SecondaryButton onClick={onClose}>关闭</SecondaryButton>
@@ -508,9 +573,8 @@ export function SettingsModal({
               </div>
 
               <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
-                <div className="flex items-center justify-between gap-2 pt-3">
+                <div className="pt-3">
                   <span className="text-[13px] font-semibold text-[var(--text-main)]">界面风格</span>
-                  <span className="text-[11.5px] text-[var(--text-muted)]">材质、几何与光影形态</span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {UI_STYLES.map((st) => {
@@ -923,6 +987,174 @@ export function SettingsModal({
                     最早记录：{storage.oldest_ts.replace('T', ' ').slice(0, 19)} · 含载荷 {storage.rows_with_payload} 条
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'modules' && (
+            <div className="space-y-4">
+              {/* Live MCP Token Budget Strip with Motion Progress Bar */}
+              {modulesState?.exposure && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/35 px-3.5 py-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Zap className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                      <span className="text-[12.5px] font-medium text-[var(--text-main)]">MCP Schema 预算</span>
+                      <span className="text-[12px] font-mono-num text-[var(--text-muted)]">
+                        <AnimatedNumber value={modulesState.exposure.exposed_count} />/
+                        {modulesState.exposure.total_available} 工具 · ≈
+                        <AnimatedNumber value={modulesState.exposure.est_schema_tokens} /> tok
+                      </span>
+                    </div>
+                    {modulesState.exposure.full_schema_tokens > 0 && modulesState.exposure.saved_schema_tokens > 0 && (
+                      <span className="text-[11px] font-mono-num font-medium px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-500 border border-emerald-500/20">
+                        已省{' '}
+                        <AnimatedNumber
+                          value={Math.round(
+                            (modulesState.exposure.saved_schema_tokens / modulesState.exposure.full_schema_tokens) * 100
+                          )}
+                        />
+                        %
+                      </span>
+                    )}
+                  </div>
+                  {modulesState.exposure.full_schema_tokens > 0 && (
+                    <div className="h-1.5 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                      <motion.div
+                        className="h-full rounded-full bg-[var(--accent-primary)]"
+                        initial={false}
+                        animate={{
+                          width: `${Math.max(
+                            6,
+                            Math.min(
+                              100,
+                              Math.round(
+                                (modulesState.exposure.est_schema_tokens / modulesState.exposure.full_schema_tokens) *
+                                  100
+                              )
+                            )
+                          )}%`,
+                        }}
+                        transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* One-Click Role Presets */}
+              <div className="space-y-2">
+                <div className="text-[13px] font-semibold text-[var(--text-main)]">角色模式</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(modulesState?.profiles ?? []).map((p) => {
+                    const active = modulesState?.profile === p.id;
+                    return (
+                      <SpotlightSurface
+                        key={p.id}
+                        className={`rounded-xl border transition-[border-color,box-shadow,transform] duration-150 hover:-translate-y-[1px] ${
+                          active
+                            ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-soft)] bg-[var(--bg-elevated)]/55'
+                            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={modulesSaving}
+                          onClick={() => applyModuleProfile(p.id)}
+                          className="w-full h-full p-2.5 text-left space-y-1 cursor-pointer disabled:opacity-60"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[12.5px] font-semibold text-[var(--text-main)] truncate">
+                              {p.name}
+                            </span>
+                            {active ? (
+                              <motion.span initial={{ scale: 0.5 }} animate={{ scale: 1 }}>
+                                <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                              </motion.span>
+                            ) : (
+                              <span className="text-[10.5px] text-[var(--text-muted)] shrink-0">{p.tagline}</span>
+                            )}
+                          </div>
+                          <p className="text-[11.5px] leading-snug text-[var(--text-muted)]">{p.description}</p>
+                        </button>
+                      </SpotlightSurface>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Granular Module Switches */}
+              <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+                <div className="text-[13px] font-semibold text-[var(--text-main)]">按需启停能力</div>
+                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/25 overflow-hidden">
+                  {(modulesState?.modules ?? []).map((m) => {
+                    const depNames = (m.requires ?? [])
+                      .map((depId) => modulesState?.modules.find((x) => x.id === depId)?.name || depId)
+                      .join('、');
+                    const ModIcon =
+                      m.id === 'core'
+                        ? ShieldCheck
+                        : m.id === 'memory'
+                        ? Brain
+                        : m.id === 'code'
+                        ? FolderGit2
+                        : m.id === 'workflow'
+                        ? Layers
+                        : m.id === 'runtime'
+                        ? Terminal
+                        : m.id === 'data'
+                        ? Database
+                        : Server;
+                    return (
+                      <div
+                        key={m.id}
+                        className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition-[background-color,opacity] duration-150 hover:bg-[var(--bg-hover)]/45 ${
+                          m.enabled ? '' : 'opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className={`mt-0.5 w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
+                              m.enabled
+                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            <ModIcon className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[13px] font-medium text-[var(--text-main)]">{m.name}</span>
+                              {m.required && (
+                                <span className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                                  <Lock className="w-2.5 h-2.5" /> 核心
+                                </span>
+                              )}
+                              {depNames && (
+                                <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                                  依赖 {depNames}
+                                </span>
+                              )}
+                              {(m.tabs ?? []).length > 0 && (
+                                <span className="text-[10.5px] text-[var(--text-muted)]">
+                                  {m.tabs.map((t) => TAB_LABELS[t] || t).join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11.5px] text-[var(--text-muted)] truncate">{m.description}</div>
+                          </div>
+                        </div>
+                        <div className="shrink-0">
+                          <AetherSwitch
+                            checked={m.enabled}
+                            disabled={Boolean(m.required) || modulesSaving}
+                            onChange={(next) => toggleModule(m.id, next)}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

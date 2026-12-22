@@ -1078,6 +1078,9 @@ export interface ServiceRuntime {
   toolchains?: string[];
   env_injected: number;
   log_lines: number;
+  error_count?: number;
+  ready?: boolean;
+  ready_detail?: string;
 }
 
 export interface ProjectService {
@@ -1088,6 +1091,9 @@ export interface ProjectService {
   work_dir: string;
   env_name: string;
   port: number;
+  depends_on?: string[];
+  ready_probe?: string;
+  auto_restart?: boolean;
   note: string;
   created_at: string;
   runtime: ServiceRuntime;
@@ -1096,7 +1102,61 @@ export interface ProjectService {
 export interface ServiceLogLine {
   ts: string;
   stream: 'stdout' | 'stderr' | 'system';
+  level?: 'debug' | 'info' | 'warn' | 'error';
+  trace_id?: string;
   text: string;
+}
+
+export interface ServiceErrorCluster {
+  signature: string;
+  count: number;
+  last_ts: string;
+  trace_id?: string;
+  context: string[];
+}
+
+export interface ServiceErrorReport {
+  service_id: string;
+  total_log_lines: number;
+  error_lines: number;
+  clusters: ServiceErrorCluster[];
+}
+
+export interface StackStartStep {
+  wave: number;
+  service_id: string;
+  service_name: string;
+  runtime: ServiceRuntime;
+  ready: boolean;
+  ready_detail?: string;
+  error?: string;
+  duration_ms: number;
+}
+
+export interface StackStartReport {
+  ok: boolean;
+  wave_count: number;
+  steps: StackStartStep[];
+  duration_ms: number;
+}
+
+export interface ListeningPortInfo {
+  port: number;
+  protocol: string;
+  address: string;
+  pid: number;
+  process: string;
+  is_self?: boolean;
+  service_name?: string;
+  conflict?: boolean;
+}
+
+export interface BundleImportReport {
+  services_upserted: number;
+  env_vars_upserted: number;
+  rules_upserted: number;
+  missing_secrets: string[];
+  environment_slug?: string;
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -1363,8 +1423,35 @@ export const api = {
   deleteService: (id: string) => req(`/api/services/${id}`, { method: 'DELETE' }),
   startService: (id: string, envId?: string) => req<ServiceRuntime>(`/api/services/${id}/start${envId ? `?env_id=${encodeURIComponent(envId)}` : ''}`, { method: 'POST' }),
   stopService: (id: string) => req<ServiceRuntime>(`/api/services/${id}/stop`, { method: 'POST' }),
-  serviceLogs: (id: string, tail = 200) =>
-    req<{ runtime: ServiceRuntime; lines: ServiceLogLine[] }>(`/api/services/${id}/logs?tail=${tail}`),
+  startWorkspaceStack: (wsId: string, envId?: string, timeoutSec = 20) =>
+    req<StackStartReport>(`/api/workspaces/${encodeURIComponent(wsId)}/services/start-all`, {
+      method: 'POST',
+      body: JSON.stringify({ env_id: envId || '', timeout_sec: timeoutSec }),
+    }),
+  stopWorkspaceStack: (wsId: string) =>
+    req<{ stopped: number; runtimes: ServiceRuntime[] }>(`/api/workspaces/${encodeURIComponent(wsId)}/services/stop-all`, {
+      method: 'POST',
+    }),
+  serviceLogs: (id: string, tail = 200, opts?: { mode?: 'tail' | 'errors'; level?: string; q?: string }) => {
+    const qs = new URLSearchParams({ tail: String(tail) });
+    if (opts?.mode) qs.set('mode', opts.mode);
+    if (opts?.level) qs.set('level', opts.level);
+    if (opts?.q) qs.set('q', opts.q);
+    return req<{ runtime: ServiceRuntime; lines: ServiceLogLine[]; error_report?: ServiceErrorReport }>(
+      `/api/services/${id}/logs?${qs.toString()}`
+    );
+  },
+  listPorts: () => req<ListeningPortInfo[]>('/api/ports'),
+  killPortPID: (pid: number) => req<{ ok: boolean; pid: number }>(`/api/ports/${pid}/kill`, { method: 'POST' }),
+  exportBundle: (wsId: string, envSlug = '') =>
+    req<Record<string, any>>(
+      `/api/workspaces/${encodeURIComponent(wsId)}/bundle${envSlug ? `?env=${encodeURIComponent(envSlug)}` : ''}`
+    ),
+  importBundle: (wsId: string, rawJson: string) =>
+    req<BundleImportReport>(`/api/workspaces/${encodeURIComponent(wsId)}/bundle/import`, {
+      method: 'POST',
+      body: JSON.stringify({ raw: rawJson }),
+    }),
 
   // Phase 1 Extensions: Upstream MCPs, Custom HTTP/CLI Tools & Interactive Playground
   listUpstreamMCPs: () => req<UpstreamMCP[]>('/api/ext/mcps'),
@@ -1495,6 +1582,85 @@ export const api = {
     req<ProjectPlan>(`/api/workspaces/${wsId}/plans/generate`, {
       method: 'POST',
       body: JSON.stringify({ requirement, branch }),
+    }),
+
+  // Microkernel Modules & Role Profiles
+  getModules: () => req<ModulesSnapshot>('/api/modules'),
+  updateModules: (body: {
+    profile?: string;
+    enabled?: ModuleID[];
+    toggle?: { id: ModuleID; enabled: boolean };
+    sync_skills?: boolean;
+  }) =>
+    req<ModulesSnapshot & { synced_skills?: string[] }>('/api/modules', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  // Cross-Agent Memory & Session Dock
+  memoryStats: () => req<MemoryStats>('/api/memory/stats'),
+  memorySources: () => req<MemorySourceStatus[]>('/api/memory/sources'),
+  memorySync: () => req<{ report: MemorySyncReport; stats: MemoryStats }>('/api/memory/sync', { method: 'POST' }),
+  memoryImport: (body: { client?: string; title?: string; work_dir?: string; content: string }) =>
+    req<{ session: MemorySession; turns: number; stats: MemoryStats }>('/api/memory/import', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  memorySessions: (params: { workspace_id?: string; client?: string; q?: string; starred?: boolean; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.workspace_id) qs.set('workspace_id', params.workspace_id);
+    if (params.client) qs.set('client', params.client);
+    if (params.q) qs.set('q', params.q);
+    if (params.starred) qs.set('starred', '1');
+    if (params.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return req<MemorySession[]>(`/api/memory/sessions${q ? `?${q}` : ''}`);
+  },
+  memorySessionMessages: (sessionId: string, limit = 200, offset = 0) =>
+    req<{ session: MemorySession; messages: MemoryMessage[] }>(
+      `/api/memory/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}&offset=${offset}`
+    ),
+  memoryToggleStar: (sessionId: string, starred: boolean) =>
+    req<{ ok: boolean; starred: boolean }>(`/api/memory/sessions/${encodeURIComponent(sessionId)}/star`, {
+      method: 'PATCH',
+      body: JSON.stringify({ starred }),
+    }),
+  memorySearch: (q: string, workspace_id = '', client = '', limit = 25) => {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    if (workspace_id) qs.set('workspace_id', workspace_id);
+    if (client) qs.set('client', client);
+    return req<MemorySearchHit[]>(`/api/memory/search?${qs.toString()}`);
+  },
+  memoryListEntries: (params: { workspace_id?: string; status?: string; kind?: string; q?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.workspace_id) qs.set('workspace_id', params.workspace_id);
+    if (params.status) qs.set('status', params.status);
+    if (params.kind) qs.set('kind', params.kind);
+    if (params.q) qs.set('q', params.q);
+    const q = qs.toString();
+    return req<MemoryEntry[]>(`/api/memory/entries${q ? `?${q}` : ''}`);
+  },
+  memoryCreateEntry: (body: {
+    workspace_id?: string;
+    scope?: 'project' | 'global';
+    kind?: 'decision' | 'fact' | 'rule' | 'open_question';
+    status?: 'proposed' | 'confirmed' | 'to_verify';
+    title: string;
+    content: string;
+    source_session?: string;
+    source_msg_idx?: number;
+    supersedes_id?: string;
+  }) => req<MemoryEntry>('/api/memory/entries', { method: 'POST', body: JSON.stringify(body) }),
+  memoryUpdateEntry: (id: string, body: Partial<MemoryEntry>) =>
+    req<MemoryEntry>(`/api/memory/entries/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  memoryDeleteEntry: (id: string) =>
+    req<{ ok: boolean }>(`/api/memory/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  memoryHandoff: (body: { session_id: string; from_idx?: number; to_idx?: number; max_tokens?: number }) =>
+    req<MemoryHandoffDraft>('/api/memory/handoff', { method: 'POST', body: JSON.stringify(body) }),
+  memoryHandoffToTask: (body: { session_id: string; workspace_id?: string; title?: string; from_idx?: number; to_idx?: number }) =>
+    req<{ task: ProjectPlan; draft: MemoryHandoffDraft }>('/api/memory/handoff/to-task', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 
   // MCP Exposure Strategy & Dynamic Skill Sync
@@ -1996,4 +2162,130 @@ export interface TaskRecord {
   handoffs?: TaskCheckpoint[];
   updated_at: string;
   created_at: string;
+}
+
+export type ModuleID = 'core' | 'memory' | 'code' | 'workflow' | 'runtime' | 'data' | 'ops';
+
+export interface ModuleMeta {
+  id: ModuleID;
+  name: string;
+  description: string;
+  required?: boolean;
+  requires?: ModuleID[];
+  tabs: string[];
+  mcp_domains: string[];
+  enabled: boolean;
+}
+
+export interface ModuleProfile {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  modules: ModuleID[];
+}
+
+export interface ModulesSnapshot {
+  profile: string;
+  enabled: ModuleID[];
+  disabled: ModuleID[];
+  modules: ModuleMeta[];
+  profiles: ModuleProfile[];
+  configured: boolean;
+  needs_onboarding: boolean;
+  exposure?: MCPExposureSummary;
+}
+
+export interface MemorySyncReport {
+  scanned_files: number;
+  updated_files: number;
+  skipped_files: number;
+  new_turns: number;
+  by_client: Record<string, number>;
+  duration_ms: number;
+  last_synced_at: string;
+  collector_count: number;
+}
+
+export interface MemorySourceStatus {
+  id: string;
+  name: string;
+  driver: 'jsonl' | 'json' | 'sqlite' | 'markdown' | string;
+  roots: string[];
+  detected: boolean;
+  files_found: number;
+  session_count: number;
+}
+
+export interface MemoryStats {
+  total_sessions: number;
+  total_messages: number;
+  confirmed_count: number;
+  proposed_count: number;
+  by_client: Record<string, number>;
+  sources?: MemorySourceStatus[];
+  last_sync?: MemorySyncReport;
+}
+
+export interface MemorySession {
+  id: string;
+  client: string;
+  external_id: string;
+  workspace_id: string;
+  work_dir: string;
+  title: string;
+  msg_count: number;
+  starred: boolean;
+  preview?: string;
+  updated_at: string;
+}
+
+export interface MemoryMessage {
+  id: number;
+  session_id: string;
+  msg_index: number;
+  role: 'user' | 'assistant' | string;
+  content: string;
+  ts: string;
+}
+
+export interface MemorySearchHit {
+  session_id: string;
+  session_title: string;
+  client: string;
+  workspace_id: string;
+  work_dir: string;
+  msg_index: number;
+  role: string;
+  snippet: string;
+  ts: string;
+  anchor: string;
+}
+
+export interface MemoryEntry {
+  id: string;
+  workspace_id: string;
+  scope: 'project' | 'global';
+  kind: 'decision' | 'fact' | 'rule' | 'open_question';
+  status: 'proposed' | 'confirmed' | 'to_verify' | 'superseded';
+  title: string;
+  content: string;
+  source_session: string;
+  source_msg_idx: number;
+  superseded_by: string;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface MemoryHandoffDraft {
+  session_id: string;
+  session_title: string;
+  client: string;
+  workspace_id: string;
+  work_dir: string;
+  range: string;
+  turn_count: number;
+  memories?: MemoryEntry[];
+  markdown: string;
+  est_tokens: number;
 }
