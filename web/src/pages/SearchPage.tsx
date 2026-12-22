@@ -1,10 +1,12 @@
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { AnimatedNumber, SlidingPill } from '../components/MotionCraft';
 import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
   FileJson,
   Layers,
+  Loader2,
   Play,
   Plus,
   RefreshCw,
@@ -79,6 +81,17 @@ const emptyForm = (): EngineForm => ({
   note: '',
 });
 
+const searchPreviewCache = new Map<string, { result: SearchQueryResult; page: number; size: number; cachedAt: number }>();
+
+function putSearchPreview(key: string, entry: { result: SearchQueryResult; page: number; size: number; cachedAt: number }) {
+  searchPreviewCache.delete(key);
+  searchPreviewCache.set(key, entry);
+  if (searchPreviewCache.size > 60) {
+    const oldest = searchPreviewCache.keys().next().value;
+    if (oldest) searchPreviewCache.delete(oldest);
+  }
+}
+
 export function SearchPage() {
   const toast = useToast();
   const [engines, setEngines] = useState<SearchEngine[]>([]);
@@ -103,6 +116,7 @@ export function SearchPage() {
   const [page, setPage] = useState(1);
   const [sizeVal, setSizeVal] = useState(20);
   const [queryResult, setQueryResult] = useState<SearchQueryResult | null>(null);
+  const [resultFromCache, setResultFromCache] = useState(false);
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'json'>('table');
   const [running, setRunning] = useState(false);
@@ -201,6 +215,15 @@ export function SearchPage() {
       setSizeVal(targetSize);
       setDetailIdx(null);
       setQueryResult(res);
+      setResultFromCache(false);
+      if (safePage === 1) {
+        putSearchPreview(`${selected.id}::${targetIndex}`, {
+          result: res,
+          page: safePage,
+          size: targetSize,
+          cachedAt: Date.now(),
+        });
+      }
     } catch (e: any) {
       toast(e.message, 'err');
     } finally {
@@ -442,10 +465,21 @@ export function SearchPage() {
                       type="button"
                       onClick={() => {
                         setSelectedIndex(idx.name);
-                        setPage(1);
                         setDetailIdx(null);
-                        if (queryResult && queryResult.index !== idx.name) {
+                        if (subTab === 'query') {
+                          const cached = searchPreviewCache.get(`${selected.id}::${idx.name}`);
+                          if (cached) {
+                            setPage(cached.page);
+                            setSizeVal(cached.size);
+                            setQueryResult(cached.result);
+                            setResultFromCache(true);
+                          } else {
+                            setPage(1);
+                            runQuery(1, sizeVal, idx.name);
+                          }
+                        } else if (queryResult && queryResult.index !== idx.name) {
                           setQueryResult(null);
+                          setResultFromCache(false);
                         }
                       }}
                       onDoubleClick={() => {
@@ -453,7 +487,7 @@ export function SearchPage() {
                         setSubTab('query');
                         runQuery(1, sizeVal, idx.name);
                       }}
-                      title="单击切换索引，双击立即预览前 20 条"
+                      title="单击预览（已查索引走缓存秒开），双击强制刷新"
                       className={`w-full text-left px-2.5 py-2 transition-colors cursor-pointer ${
                         active
                           ? 'bg-violet-500/12 text-[var(--text-main)]'
@@ -496,16 +530,37 @@ export function SearchPage() {
 
               {subTab === 'query' && (
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode(viewMode === 'table' ? 'json' : 'table')}
-                    className="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {viewMode === 'table' ? <FileJson className="w-3.5 h-3.5" /> : <Table2 className="w-3.5 h-3.5" />}
-                    {viewMode === 'table' ? 'JSON 视图' : '表格视图'}
-                  </button>
-                  <PrimaryButton disabled={running} onClick={() => runQuery(1, sizeVal)}>
-                    <Play className="w-3.5 h-3.5" /> {running ? '查询中...' : '查询'}
+                  <div className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[12px]">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('table')}
+                      className={`relative px-2.5 py-1 rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        viewMode === 'table' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      {viewMode === 'table' && (
+                        <SlidingPill layoutId="search-view-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                      )}
+                      <Table2 className="relative z-10 w-3.5 h-3.5" />
+                      <span className="relative z-10">表格</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('json')}
+                      className={`relative px-2.5 py-1 rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        viewMode === 'json' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      {viewMode === 'json' && (
+                        <SlidingPill layoutId="search-view-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                      )}
+                      <FileJson className="relative z-10 w-3.5 h-3.5" />
+                      <span className="relative z-10">JSON</span>
+                    </button>
+                  </div>
+                  <PrimaryButton disabled={running} onClick={() => runQuery(1, sizeVal)} className="min-w-[88px] justify-center">
+                    {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                    {running ? '查询中' : '查询'}
                   </PrimaryButton>
                 </div>
               )}
@@ -586,9 +641,30 @@ export function SearchPage() {
                 {queryResult && (
                   <div className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)] text-[12px] font-mono-num shrink-0">
                     <div className="flex items-center gap-3 flex-wrap">
-                      <span>命中 <strong className="text-[var(--text-main)]">{queryResult.total.toLocaleString()}</strong></span>
-                      <span>本页 <strong>{queryResult.returned}</strong></span>
-                      <span><strong>{queryResult.duration_ms}ms</strong></span>
+                      <span>
+                        命中 <strong className="text-[var(--text-main)]"><AnimatedNumber value={queryResult.total} /></strong>
+                      </span>
+                      <span>
+                        本页 <strong><AnimatedNumber value={queryResult.returned} /></strong>
+                      </span>
+                      <span>
+                        <strong><AnimatedNumber value={queryResult.duration_ms} />ms</strong>
+                      </span>
+                      {resultFromCache && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-subtle)] text-[11px] font-sans text-[var(--text-sub)]">
+                          缓存
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={running}
+                        onClick={() => runQuery(page, sizeVal, selectedIndex)}
+                        title="重新查询最新数据"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[11.5px] font-sans text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${running ? 'animate-spin text-[var(--accent-primary)]' : ''}`} />
+                        刷新
+                      </button>
                     </div>
                     {queryResult.masked_fields.length > 0 && (
                       <span className="text-amber-400">已脱敏: {queryResult.masked_fields.join(', ')}</span>
@@ -597,10 +673,18 @@ export function SearchPage() {
                 )}
 
                 {/* Result Body (Independent vertical & horizontal scroll) */}
-                <div className="flex-1 border border-[var(--border-subtle)] rounded-xl overflow-auto min-h-0">
+                <div className="relative flex-1 border border-[var(--border-subtle)] rounded-xl overflow-auto min-h-0">
+                  {running && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none sticky top-0 left-0 right-0 h-[2px] z-20 -mb-[2px] bg-[var(--accent-primary)]/20 overflow-hidden"
+                    >
+                      <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
+                    </div>
+                  )}
                   {!queryResult ? (
                     <div className="h-full flex items-center justify-center text-[13px] text-[var(--text-muted)] p-8">
-                      双击左侧索引或点击「查询」
+                      点击左侧索引或「查询」预览数据
                     </div>
                   ) : viewMode === 'json' || tableCols.length === 0 ? (
                     <pre className="p-4 text-[12.5px] font-mono-num leading-relaxed whitespace-pre-wrap break-all">

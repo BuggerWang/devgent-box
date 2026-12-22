@@ -8,6 +8,7 @@ import {
   Copy,
   Database,
   Layers,
+  Loader2,
   Lock,
   LockOpen,
   Pencil,
@@ -43,6 +44,7 @@ import { DatabaseTargetPicker } from '../components/ResourcePickers';
 import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { RedisBrowser } from '../components/RedisBrowser';
+import { AnimatedNumber, MorphCopyIcon } from '../components/MotionCraft';
 
 
 function inferSqlColumnBadge(
@@ -121,6 +123,14 @@ const EMPTY_DB_FORM = {
   note: '',
 };
 
+interface TablePreviewCacheEntry {
+  sql: string;
+  queryRes: any;
+  columns: ColumnInfo[];
+  snapshot: { sql: string; target: string; time: string };
+  cachedAt: number;
+}
+
 interface DBViewCache {
   metrics: any;
   metricsAt: number;
@@ -134,10 +144,24 @@ interface DBViewCache {
   selectedTable: string;
   columns: ColumnInfo[];
   drafts: Map<string, string>;
+  tablePreviews: Map<string, TablePreviewCacheEntry>;
   snapshot?: { sql: string; target: string; time: string };
   queryError?: string;
   queryRes: any;
   explainText: string;
+}
+
+function tablePreviewKey(dbName: string, schemaName: string, tableName: string) {
+  return `${dbName}::${schemaName}::${tableName}`;
+}
+
+function putTablePreview(cache: DBViewCache, key: string, entry: TablePreviewCacheEntry) {
+  cache.tablePreviews.delete(key);
+  cache.tablePreviews.set(key, entry);
+  if (cache.tablePreviews.size > 60) {
+    const oldest = cache.tablePreviews.keys().next().value;
+    if (oldest) cache.tablePreviews.delete(oldest);
+  }
 }
 
 function draftKey(cache: DBViewCache) {
@@ -292,6 +316,7 @@ function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
       selectedTable: '',
       columns: [],
       drafts: new Map(),
+      tablePreviews: new Map(),
       queryRes: null,
       explainText: '',
     };
@@ -333,6 +358,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [sqlPage, setSqlPage] = useState(1);
   const [sqlPageSize, setSqlPageSize] = useState(20);
   const [sqlRowFilter, setSqlRowFilter] = useState('');
+  const [copiedResultJson, setCopiedResultJson] = useState(false);
+  const [resultFromCache, setResultFromCache] = useState(false);
   const [explainText, setExplainText] = useState('');
   const request = useRef({ sql: 0, schema: 0, tables: 0, columns: 0 });
   const [running, setRunning] = useState(false);
@@ -679,25 +706,86 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     loadTablesForSchema(active, nextSchema, false, activeDatabase);
   };
 
-  const inspectTable = async (tableName: string) => {
+  const buildSampleQuery = (kind: DatabaseConfig['kind'], tableName: string, schemaName: string): string => {
+    if (kind === 'mongodb') {
+      return JSON.stringify({ collection: tableName, filter: {}, limit: 20 }, null, 2);
+    }
+    if (kind === 'mssql') {
+      const qTable = `[${tableName.replace(/\]/g, ']]')}]`;
+      const prefix = schemaName ? `[${schemaName.replace(/\]/g, ']]')}].` : '';
+      return `SELECT TOP (20) * FROM ${prefix}${qTable}`;
+    }
+    if (kind === 'oracle') {
+      const qTable = `"${tableName.replace(/"/g, '""')}"`;
+      return `SELECT * FROM ${qTable} WHERE ROWNUM <= 20`;
+    }
+    const quote = kind === 'mysql' || kind === 'clickhouse' ? String.fromCharCode(96) : '"';
+    const table = quote + tableName.split(quote).join(quote + quote) + quote;
+    return 'SELECT * FROM ' + table + ' LIMIT 20';
+  };
+
+  const inspectTable = async (tableName: string, forceRefresh = false) => {
     if (!active) return;
     const targetId = active.id;
-    const seq = ++request.current.columns;
     const c = getOrCreateDBCache(active);
+    const dbArg = isTwoLevelCatalog(active.kind) ? activeDatabase : '';
+    const pKey = tablePreviewKey(dbArg, activeSchema, tableName);
+    const cached = c.tablePreviews.get(pKey);
+
     c.selectedTable = tableName;
-    c.columns = [];
     setSelectedTable(tableName);
-    setResultPane('schema');
     setTableCodeRefs(null);
-    setColumns([]);
-    try {
-      const dbArg = isTwoLevelCatalog(active.kind) ? activeDatabase : '';
-      const cols = await api.dbDescribeTable(targetId, tableName, activeSchema, dbArg);
-      if (seq !== request.current.columns) return;
-      c.columns = cols;
-      if (activeIdRef.current === targetId) setColumns(cols);
-    } catch (e: any) {
-      if (seq === request.current.columns) toast(e.message, 'err');
+
+    // Cache hit: 0ms instant switch with zero network requests unless user explicitly refreshes
+    if (!forceRefresh && cached) {
+      request.current.sql++;
+      request.current.columns++;
+      setRunning(false);
+      setQueryErr('');
+      c.columns = cached.columns;
+      c.queryRes = cached.queryRes;
+      c.snapshot = cached.snapshot;
+      setColumns(cached.columns);
+      setQueryRes(cached.queryRes);
+      setSnapshot(cached.snapshot);
+      setResultFromCache(true);
+      setResultPane('rows');
+      setSqlPage(1);
+      setSqlRowFilter('');
+      editSQL(cached.sql);
+      return;
+    }
+
+    const seq = ++request.current.columns;
+    const sampleSQL = buildSampleQuery(active.kind, tableName, activeSchema);
+    editSQL(sampleSQL);
+    setResultFromCache(false);
+    setResultPane('rows');
+
+    const hasCachedCols = !forceRefresh && Boolean(cached?.columns?.length);
+    if (hasCachedCols && cached) {
+      c.columns = cached.columns;
+      setColumns(cached.columns);
+    } else {
+      c.columns = [];
+      setColumns([]);
+    }
+
+    // Run top-20 preview query (caches result automatically) & fetch schema if not cached
+    void execute(false, sampleSQL, tableName);
+    if (!hasCachedCols) {
+      try {
+        const cols = await api.dbDescribeTable(targetId, tableName, activeSchema, dbArg);
+        if (seq !== request.current.columns) return;
+        c.columns = cols;
+        if (activeIdRef.current === targetId) setColumns(cols);
+        const existing = c.tablePreviews.get(pKey);
+        if (existing) {
+          putTablePreview(c, pKey, { ...existing, columns: cols });
+        }
+      } catch (e: any) {
+        if (seq === request.current.columns) toast(e.message, 'err');
+      }
     }
   };
 
@@ -723,28 +811,12 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
   const generateSQL = () => {
     if (!active || !selectedTable) return;
-    if (active.kind === 'mongodb') {
-      editSQL(JSON.stringify({ collection: selectedTable, filter: {}, limit: 50 }, null, 2));
-      return;
-    }
-    if (active.kind === 'mssql') {
-      const qTable = `[${selectedTable.replace(/\]/g, ']]')}]`;
-      const prefix = activeSchema ? `[${activeSchema.replace(/\]/g, ']]')}].` : '';
-      editSQL(`SELECT TOP (50) * FROM ${prefix}${qTable}`);
-      return;
-    }
-    if (active.kind === 'oracle') {
-      const qTable = `"${selectedTable.replace(/"/g, '""')}"`;
-      editSQL(`SELECT * FROM ${qTable} WHERE ROWNUM <= 50`);
-      return;
-    }
-    const quote = active.kind === 'mysql' || active.kind === 'clickhouse' ? String.fromCharCode(96) : '"';
-    const table = quote + selectedTable.split(quote).join(quote + quote) + quote;
-    editSQL('SELECT * FROM ' + table + ' LIMIT 50');
+    editSQL(buildSampleQuery(active.kind, selectedTable, activeSchema));
   };
 
-  const execute = async (explain: boolean) => {
+  const execute = async (explain: boolean, sqlOverride?: string, cacheForTable?: string) => {
     if (!active || (isTwoLevelCatalog(active.kind) && !activeSchema)) return;
+    const sqlToRun = sqlOverride ?? sqlInput;
     const seq = ++request.current.sql;
     const c = getOrCreateDBCache(active);
     const target = [active.alias, activeDatabase, activeSchema].filter(Boolean).join(' / ');
@@ -752,19 +824,33 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     setRunning(true);
     setQueryErr('');
     try {
-      const plan = explain ? await api.dbExplain(active.id, sqlInput, activeSchema, dbArg) : null;
-      const result = explain ? null : await api.dbQuery(active.id, sqlInput, activeSchema, dbArg);
+      const plan = explain ? await api.dbExplain(active.id, sqlToRun, activeSchema, dbArg) : null;
+      const result = explain ? null : await api.dbQuery(active.id, sqlToRun, activeSchema, dbArg);
       if (seq !== request.current.sql) return;
       c.queryRes = result;
       c.explainText = plan?.plan ?? '';
-      c.snapshot = { sql: sqlInput, target, time: new Date().toLocaleTimeString() };
+      const snap = { sql: sqlToRun, target, time: new Date().toLocaleTimeString() };
+      c.snapshot = snap;
       c.queryError = '';
-      setSnapshot(c.snapshot);
+      setSnapshot(snap);
       setQueryRes(result);
       setExplainText(c.explainText);
+      setResultFromCache(false);
       setResultPane(explain ? 'explain' : 'rows');
       setSqlPage(1);
       setSqlRowFilter('');
+      const targetTbl = cacheForTable || (sqlOverride === undefined ? selectedTable : '');
+      if (!explain && result && targetTbl) {
+        const pKey = tablePreviewKey(dbArg, activeSchema, targetTbl);
+        const prev = c.tablePreviews.get(pKey);
+        putTablePreview(c, pKey, {
+          sql: sqlToRun,
+          queryRes: result,
+          columns: c.selectedTable === targetTbl && c.columns.length > 0 ? c.columns : prev?.columns ?? [],
+          snapshot: snap,
+          cachedAt: Date.now(),
+        });
+      }
     } catch (e: any) {
       if (seq !== request.current.sql) return;
       c.queryError = e.message;
@@ -779,6 +865,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     const rows = queryRes.rows.map((r: any[]) => Object.fromEntries(queryRes.columns.map((c: string, i: number) => [c, r[i]])));
     try {
       await navigator.clipboard.writeText(JSON.stringify(rows, null, 2));
+      setCopiedResultJson(true);
+      setTimeout(() => setCopiedResultJson(false), 1500);
     } catch {
       toast('复制失败，请检查剪贴板权限', 'err');
       return;
@@ -1271,8 +1359,20 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                             >
                               EXPLAIN
                             </button>
-                            <PrimaryButton onClick={() => execute(false)} className="px-4 py-1.5 text-[12.5px]">
-                              <Play className="w-3.5 h-3.5" /> {active.kind === 'mongodb' ? '执行查询' : '执行 SQL'}
+                            <PrimaryButton
+                              disabled={running}
+                              onClick={() => execute(false)}
+                              className="px-4 py-1.5 text-[12.5px] min-w-[104px] justify-center"
+                            >
+                              {running ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> 执行中
+                                </>
+                              ) : (
+                                <>
+                                  <Play className="w-3.5 h-3.5" /> {active.kind === 'mongodb' ? '执行查询' : '执行 SQL'}
+                                </>
+                              )}
                             </PrimaryButton>
                           </div>
                         </div>
@@ -1296,7 +1396,6 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                           className="field-input font-code text-[13.5px] leading-6 resize-y shrink-0"
                         />
 
-                        {running && <div role="status" className="text-[12.5px] text-[var(--text-muted)]">正在执行…</div>}
                         {queryErr && (
                           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[12.5px] font-mono-num text-rose-400 shrink-0">
                             {queryErr}
@@ -1435,10 +1534,30 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                           return (
                             <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
                               <div className="shrink-0 flex items-center justify-between flex-wrap gap-2 text-[12px] font-mono-num text-[var(--text-muted)]">
-                                <span>
-                                  {queryRes.row_count} rows · {queryRes.columns.length} cols · {queryRes.duration_ms}ms
-                                  {queryRes.masked_cols?.length ? ` · 脱敏(${queryRes.masked_cols.join(',')})` : ''}
-                                </span>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span>
+                                    <AnimatedNumber value={queryRes.row_count} /> rows · <AnimatedNumber value={queryRes.columns.length} /> cols ·{' '}
+                                    <AnimatedNumber value={queryRes.duration_ms} />ms
+                                    {queryRes.masked_cols?.length ? ` · 脱敏(${queryRes.masked_cols.join(',')})` : ''}
+                                  </span>
+                                  {resultFromCache && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-sans text-[var(--text-sub)]">
+                                      缓存
+                                    </span>
+                                  )}
+                                  {selectedTable && (
+                                    <button
+                                      type="button"
+                                      disabled={running}
+                                      onClick={() => inspectTable(selectedTable, true)}
+                                      title="重新向数据库拉取最新数据"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[11.5px] font-sans text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer disabled:opacity-50"
+                                    >
+                                      <RefreshCw className={`w-3 h-3 ${running ? 'animate-spin text-[var(--accent-primary)]' : ''}`} />
+                                      刷新
+                                    </button>
+                                  )}
+                                </div>
                                 <div className="flex items-center gap-2">
                                   <input
                                     value={sqlRowFilter}
@@ -1454,12 +1573,21 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                                     onClick={copyResultJSON}
                                     className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--text-sub)] flex items-center gap-1 cursor-pointer"
                                   >
-                                    <Copy className="w-3.5 h-3.5" /> 复制 JSON
+                                    <MorphCopyIcon copied={copiedResultJson} className="w-3.5 h-3.5" />
+                                    {copiedResultJson ? '已复制' : '复制 JSON'}
                                   </button>
                                 </div>
                               </div>
-                              <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
-                                <table className="data-grid-table w-full text-left border-collapse font-mono-num text-[13.5px]">
+                              <div className="relative flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
+                                {running && (
+                                  <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none sticky top-0 left-0 right-0 h-[2px] z-20 -mb-[2px] bg-[var(--accent-primary)]/20 overflow-hidden"
+                                  >
+                                    <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
+                                  </div>
+                                )}
+                                <table className={`data-grid-table w-full text-left border-collapse font-mono-num text-[13.5px] transition-opacity duration-150 ${running ? 'opacity-60' : 'opacity-100'}`}>
                                   <thead className="bg-[var(--bg-surface-solid)] text-[var(--text-muted)] sticky top-0 z-10">
                                     <tr>
                                       <th className="grid-idx-col py-2 px-3 border-b border-[var(--border-subtle)] w-12 text-right">#</th>
