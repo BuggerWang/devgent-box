@@ -17,7 +17,9 @@ import (
 	sshconn "github.com/BuggerWang/devgent-box/internal/connectors/ssh"
 	"github.com/BuggerWang/devgent-box/internal/engine/codegraph"
 	"github.com/BuggerWang/devgent-box/internal/engine/envvault"
+	"github.com/BuggerWang/devgent-box/internal/engine/memory"
 	"github.com/BuggerWang/devgent-box/internal/engine/runner"
+	"github.com/BuggerWang/devgent-box/internal/kernel"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
 	"github.com/BuggerWang/devgent-box/internal/telemetry"
@@ -110,9 +112,11 @@ type Server struct {
 	search        *searchconn.Manager
 	ext           *extconn.Manager
 	codegraph     *codegraph.Engine
+	memory        *memory.Engine
 	runner        *runner.Manager
 	env           *envvault.Service
 	bus           *telemetry.Bus
+	modules       *kernel.Registry
 	tools         map[string]ToolSpec
 	order         []string
 	sessMu        sync.RWMutex
@@ -127,12 +131,19 @@ type Server struct {
 }
 
 func NewServer(st *store.Store, sshMgr *sshconn.Manager, dbMgr *dbconn.Manager, envSvc *envvault.Service, bus *telemetry.Bus) *Server {
+	reg := kernel.NewRegistry()
+	if st != nil {
+		if ms := st.GetModuleSettings(); ms.Configured && len(ms.Enabled) > 0 {
+			reg.ApplyStrings(ms.Enabled)
+		}
+	}
 	s := &Server{
 		store:         st,
 		ssh:           sshMgr,
 		db:            dbMgr,
 		env:           envSvc,
 		bus:           bus,
+		modules:       reg,
 		tools:         make(map[string]ToolSpec),
 		sessions:      make(map[string]*liveSession),
 		latestByToken: make(map[string]*liveSession),
@@ -150,7 +161,23 @@ func NewServer(st *store.Store, sshMgr *sshconn.Manager, dbMgr *dbconn.Manager, 
 	s.registerCodeAndPlanTools()
 	s.registerRouterMetaTools()
 	s.registerDomainAggregatorTools()
+	s.registerMemoryTools()
 	return s
+}
+
+// Modules returns the active microkernel module registry.
+func (s *Server) Modules() *kernel.Registry {
+	if s.modules == nil {
+		s.modules = kernel.NewRegistry()
+	}
+	return s.modules
+}
+
+// SetModuleRegistry replaces the module registry (shared with API layer if needed).
+func (s *Server) SetModuleRegistry(reg *kernel.Registry) {
+	if reg != nil {
+		s.modules = reg
+	}
 }
 
 func (s *Server) register(spec ToolSpec) {
@@ -704,7 +731,20 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request, tok *sto
 	sess, cliName, cliVer := s.resolveCaller(r, tok)
 	start := time.Now()
 
-	// Middleware: Scope Check -> Execute -> Payload Estimation -> Decision Trace -> Privacy Audit -> SSE Publish
+	// Middleware: Module Gate -> Scope Check -> Execute -> Payload Estimation -> Decision Trace -> Privacy Audit -> SSE Publish
+	if !s.isToolModuleEnabled(auditTool) {
+		mod := kernel.ModuleForTool(auditTool)
+		msg := fmt.Sprintf("Module %q is disabled; enable it in Settings -> Modules to use %q.", mod, auditTool)
+		elapsed := time.Since(start).Milliseconds()
+		respBytes := len(msg)
+		estTok := estimateTokens(respBytes)
+		steps := buildDecisionSteps(cliName, cliVer, tok.Name, auditTool, "", "deny", fmt.Sprintf("module %s disabled", mod), elapsed, respBytes, estTok)
+		s.updateSession(sess, auditTool, "", true, estTok)
+		s.recordAudit(tok, cliName, cliVer, auditTool, "", "deny", elapsed, respBytes, estTok, 0, fmt.Sprintf("module %s disabled", mod), steps, argsPreview, redactAndTruncatePreview(msg, 2048))
+		writeToolText(w, req.ID, msg, true)
+		return
+	}
+
 	if spec.Visible != nil && !spec.Visible(tok.Scopes) {
 		msg := "Permission denied by token scope policy."
 		elapsed := time.Since(start).Milliseconds()

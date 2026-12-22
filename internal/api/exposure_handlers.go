@@ -5,12 +5,15 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/BuggerWang/devgent-box/internal/kernel"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
 	"github.com/BuggerWang/devgent-box/skills"
 )
 
 func (s *Server) registerExposureRoutes() {
+	s.mux.HandleFunc("GET /api/modules", s.handleGetModules)
+	s.mux.HandleFunc("PUT /api/modules", s.handleUpdateModules)
 	s.mux.HandleFunc("GET /api/mcp/exposure", s.handleGetMCPExposure)
 	s.mux.HandleFunc("PUT /api/mcp/exposure", s.handleUpdateMCPExposure)
 	s.mux.HandleFunc("POST /api/agents/sync-skills", s.handleSyncAllSkills)
@@ -77,6 +80,81 @@ func defaultFullReadScopes() policy.Scopes {
 		DockerRead:     true,
 		EnvSchema:      true,
 	}
+}
+
+func (s *Server) buildModulesPayload() map[string]any {
+	reg := s.mcpServer.Modules()
+	snap := reg.Snapshot()
+	ms := s.store.GetModuleSettings()
+	needsOnboarding := !ms.Configured && !s.store.HasConfiguredInfraAssets()
+	return map[string]any{
+		"profile":          snap.Profile,
+		"enabled":          snap.Enabled,
+		"disabled":         snap.Disabled,
+		"modules":          snap.Modules,
+		"profiles":         snap.Profiles,
+		"configured":       ms.Configured,
+		"needs_onboarding": needsOnboarding,
+		"exposure":         s.mcpServer.ExposureSummary(defaultFullReadScopes(), ""),
+	}
+}
+
+func (s *Server) handleGetModules(w http.ResponseWriter, r *http.Request) {
+	if s.mcpServer == nil {
+		writeErr(w, http.StatusServiceUnavailable, "mcp server unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildModulesPayload())
+}
+
+func (s *Server) handleUpdateModules(w http.ResponseWriter, r *http.Request) {
+	if s.mcpServer == nil {
+		writeErr(w, http.StatusServiceUnavailable, "mcp server unavailable")
+		return
+	}
+	var in struct {
+		Profile string   `json:"profile"`
+		Enabled []string `json:"enabled"`
+		Toggle  *struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		} `json:"toggle"`
+		SyncSkills bool `json:"sync_skills"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+
+	reg := s.mcpServer.Modules()
+	switch {
+	case in.Toggle != nil && strings.TrimSpace(in.Toggle.ID) != "":
+		reg.SetEnabled(kernel.ModuleID(strings.ToLower(strings.TrimSpace(in.Toggle.ID))), in.Toggle.Enabled)
+	case strings.TrimSpace(in.Profile) != "" && strings.ToLower(strings.TrimSpace(in.Profile)) != "custom":
+		if !reg.ApplyProfile(in.Profile) {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("unknown module profile %q", in.Profile))
+			return
+		}
+	case in.Enabled != nil:
+		reg.ApplyStrings(in.Enabled)
+	default:
+		// Confirming current selection (e.g. dismissing first-run onboarding with current defaults).
+	}
+
+	snap := reg.Snapshot()
+	if _, err := s.store.SaveModuleSettings(snap.Profile, reg.EnabledStrings()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var synced []string
+	if in.SyncSkills && s.linker != nil {
+		synced, _ = s.linker.SyncAllLinkedSkills(s.renderDynamicSkill(), s.customAgentSpecs())
+	}
+	s.notifyMCPCatalogChanged()
+
+	resp := s.buildModulesPayload()
+	resp["synced_skills"] = synced
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetMCPExposure(w http.ResponseWriter, r *http.Request) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	extconn "github.com/BuggerWang/devgent-box/internal/connectors/ext"
+	"github.com/BuggerWang/devgent-box/internal/kernel"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 )
 
@@ -35,8 +36,17 @@ type ExposureSummary struct {
 	EstSchemaTokens   int      `json:"est_schema_tokens"`
 	FullSchemaTokens  int      `json:"full_schema_tokens"`
 	SavedSchemaTokens int      `json:"saved_schema_tokens"`
-	ActiveDomains     []string `json:"active_domains"`
-	ExposedTools      []string `json:"exposed_tools"`
+	ActiveDomains     []string          `json:"active_domains"`
+	ExposedTools      []string          `json:"exposed_tools"`
+	DisabledModules   []kernel.ModuleID `json:"disabled_modules,omitempty"`
+}
+
+func (s *Server) isModuleEnabled(id kernel.ModuleID) bool {
+	return s.modules == nil || s.modules.IsEnabled(id)
+}
+
+func (s *Server) isToolModuleEnabled(name string) bool {
+	return s.modules == nil || s.modules.IsToolEnabled(name)
 }
 
 func (s *Server) detectAssets() assetAvailability {
@@ -129,6 +139,8 @@ func toolDomain(name string) string {
 		return "ext"
 	case "hub_search_tools", "hub_call_tool":
 		return "router"
+	case "memory":
+		return "memory"
 	case "db", "search", "ops", "repo":
 		return "domain"
 	default:
@@ -215,13 +227,19 @@ func (s *Server) currentExposureMode() string {
 
 // listAllCandidateTools collects every tool permitted by token scopes (built-in + custom + direct upstream),
 // excluding router-only meta tools. Used by both "full" mode and ExposureSummary baseline.
-func (s *Server) listAllCandidateTools(scopes policy.Scopes, kit string, applyAssetPruning bool) []map[string]any {
+func (s *Server) listAllCandidateTools(scopes policy.Scopes, kit string, applyAssetPruning, applyModuleGate bool) []map[string]any {
 	assets := s.detectAssets()
 	list := make([]map[string]any, 0, len(s.order)+8)
 
 	for _, name := range s.order {
 		domain := toolDomain(name)
 		if domain == "router" || domain == "domain" {
+			continue
+		}
+		if domain == "memory" && s.memory == nil {
+			continue
+		}
+		if applyModuleGate && !s.isToolModuleEnabled(name) {
 			continue
 		}
 		if domain == "ext" && !assets.HasLazyUpstream {
@@ -310,7 +328,11 @@ func (s *Server) listAllCandidateTools(scopes policy.Scopes, kit string, applyAs
 func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[string]any {
 	mode := s.currentExposureMode()
 	if mode == "router" {
-		coreNames := []string{"project_context", "code_search", "hub_search_tools", "hub_call_tool", "result_slice"}
+		coreNames := []string{"project_context"}
+		if s.isModuleEnabled(kernel.ModuleCode) {
+			coreNames = append(coreNames, "code_search")
+		}
+		coreNames = append(coreNames, "hub_search_tools", "hub_call_tool", "result_slice")
 		out := make([]map[string]any, 0, len(coreNames))
 		for _, name := range coreNames {
 			spec, ok := s.tools[name]
@@ -326,20 +348,30 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 
 	if mode == "compact" && (kit == "" || kit == "all") {
 		assets := s.detectAssets()
-		compactNames := []string{"project_context", "env_context", "task_hub", "code_search", "code_graph", "code_context_pack", "repo", "result_slice"}
-		if assets.HasServices || assets.HasVerifyCmd {
+		compactNames := []string{"project_context"}
+		if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
+			compactNames = append(compactNames, "memory")
+		}
+		if s.isModuleEnabled(kernel.ModuleWorkflow) {
+			compactNames = append(compactNames, "env_context", "task_hub")
+		}
+		if s.isModuleEnabled(kernel.ModuleCode) {
+			compactNames = append(compactNames, "code_search", "code_graph", "code_context_pack", "repo")
+		}
+		compactNames = append(compactNames, "result_slice")
+		if s.isModuleEnabled(kernel.ModuleRuntime) && (assets.HasServices || assets.HasVerifyCmd) {
 			compactNames = append(compactNames, "env_service")
 		}
-		if assets.HasSQL || assets.HasRedis {
+		if s.isModuleEnabled(kernel.ModuleData) && (assets.HasSQL || assets.HasRedis) {
 			compactNames = append(compactNames, "db")
 		}
-		if assets.HasSearch {
+		if s.isModuleEnabled(kernel.ModuleData) && assets.HasSearch {
 			compactNames = append(compactNames, "search")
 		}
-		if assets.HasSSH || assets.HasServices {
+		if (s.isModuleEnabled(kernel.ModuleOps) && assets.HasSSH) || (s.isModuleEnabled(kernel.ModuleRuntime) && assets.HasServices) {
 			compactNames = append(compactNames, "ops")
 		}
-		if assets.HasEnv {
+		if s.isModuleEnabled(kernel.ModuleWorkflow) && assets.HasEnv {
 			compactNames = append(compactNames, "env_schema", "env_compare")
 		}
 		if assets.HasLazyUpstream {
@@ -419,7 +451,7 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 		return out
 	}
 
-	return s.listAllCandidateTools(scopes, kit, mode == "adaptive")
+	return s.listAllCandidateTools(scopes, kit, mode == "adaptive", true)
 }
 
 // BuildInitializeInstructions builds a compact, dynamic MCP 2025-03-26 `instructions` prompt
@@ -428,24 +460,36 @@ func (s *Server) BuildInitializeInstructions(scopes policy.Scopes, kit string) s
 	mode := s.currentExposureMode()
 	assets := s.detectAssets()
 
-	domains := []string{"CodeGraph", "Environments", "Tasks"}
-	if assets.HasSQL && len(scopes.DBAliases) > 0 {
+	var domains []string
+	if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
+		domains = append(domains, "Memory")
+	}
+	if s.isModuleEnabled(kernel.ModuleCode) {
+		domains = append(domains, "CodeGraph")
+	}
+	if s.isModuleEnabled(kernel.ModuleWorkflow) {
+		domains = append(domains, "Environments", "Tasks")
+	}
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSQL && len(scopes.DBAliases) > 0 {
 		domains = append(domains, "SQL DB")
 	}
-	if assets.HasRedis && len(scopes.RedisAliases) > 0 {
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasRedis && len(scopes.RedisAliases) > 0 {
 		domains = append(domains, "Redis")
 	}
-	if assets.HasSearch && len(scopes.SearchAliases) > 0 {
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSearch && len(scopes.SearchAliases) > 0 {
 		domains = append(domains, "ES/Solr")
 	}
-	if assets.HasSSH && len(scopes.SSHAliases) > 0 {
+	if s.isModuleEnabled(kernel.ModuleOps) && assets.HasSSH && len(scopes.SSHAliases) > 0 {
 		domains = append(domains, "SSH/Docker")
 	}
-	if assets.HasServices {
+	if s.isModuleEnabled(kernel.ModuleRuntime) && assets.HasServices {
 		domains = append(domains, "Local Services")
 	}
 	if assets.HasCustomTools || assets.HasDirectUpstream || assets.HasLazyUpstream {
 		domains = append(domains, "Extensions")
+	}
+	if len(domains) == 0 {
+		domains = []string{"Core Gateway"}
 	}
 
 	var b strings.Builder
@@ -471,7 +515,7 @@ func (s *Server) BuildInitializeInstructions(scopes policy.Scopes, kit string) s
 // ExposureSummary computes real-time tool exposure counts & estimated schema tokens for the Web UI.
 func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSummary {
 	mode := s.currentExposureMode()
-	fullList := s.listAllCandidateTools(scopes, kit, false)
+	fullList := s.listAllCandidateTools(scopes, kit, false, false)
 	activeList := s.listVisibleToolsFor(scopes, kit)
 
 	fullBytes, _ := json.Marshal(fullList)
@@ -485,27 +529,39 @@ func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSumma
 	}
 
 	assets := s.detectAssets()
-	activeDomains := []string{"代码图谱", "多环境", "任务与交接"}
-	if assets.HasSQL {
+	activeDomains := []string{}
+	if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
+		activeDomains = append(activeDomains, "跨 Agent 记忆")
+	}
+	if s.isModuleEnabled(kernel.ModuleCode) {
+		activeDomains = append(activeDomains, "代码图谱")
+	}
+	if s.isModuleEnabled(kernel.ModuleWorkflow) {
+		activeDomains = append(activeDomains, "多环境", "任务与交接")
+	}
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSQL {
 		activeDomains = append(activeDomains, "SQL 数据库")
 	}
-	if assets.HasRedis {
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasRedis {
 		activeDomains = append(activeDomains, "Redis")
 	}
-	if assets.HasSearch {
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSearch {
 		activeDomains = append(activeDomains, "ES/Solr")
 	}
-	if assets.HasSSH {
+	if s.isModuleEnabled(kernel.ModuleOps) && assets.HasSSH {
 		activeDomains = append(activeDomains, "SSH/Docker")
 	}
-	if assets.HasServices {
+	if s.isModuleEnabled(kernel.ModuleRuntime) && assets.HasServices {
 		activeDomains = append(activeDomains, "本地服务日志")
 	}
-	if assets.HasEnv {
+	if s.isModuleEnabled(kernel.ModuleWorkflow) && assets.HasEnv {
 		activeDomains = append(activeDomains, ".env 密钥结构")
 	}
 	if assets.HasCustomTools || assets.HasDirectUpstream || assets.HasLazyUpstream {
 		activeDomains = append(activeDomains, "扩展工具")
+	}
+	if len(activeDomains) == 0 {
+		activeDomains = append(activeDomains, "核心网关")
 	}
 
 	names := make([]string, 0, len(activeList))
@@ -520,6 +576,11 @@ func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSumma
 		pruned = 0
 	}
 
+	var disabledMods []kernel.ModuleID
+	if s.modules != nil {
+		disabledMods = s.modules.Snapshot().Disabled
+	}
+
 	return ExposureSummary{
 		Mode:              mode,
 		ExposedCount:      len(activeList),
@@ -530,6 +591,7 @@ func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSumma
 		SavedSchemaTokens: savedTok,
 		ActiveDomains:     activeDomains,
 		ExposedTools:      names,
+		DisabledModules:   disabledMods,
 	}
 }
 
@@ -580,10 +642,16 @@ func (s *Server) registerRouterMetaTools() {
 				return true
 			}
 
-			// 1. Built-in tools (skip already-direct router tools and compact domain wrappers unless queried directly)
+			// 1. Built-in tools (skip already-direct router tools, disabled modules, and compact domain wrappers unless queried directly)
 			for _, name := range s.order {
 				dom := toolDomain(name)
 				if dom == "router" || dom == "ext" || dom == "domain" {
+					continue
+				}
+				if dom == "memory" && s.memory == nil {
+					continue
+				}
+				if !s.isToolModuleEnabled(name) {
 					continue
 				}
 				if directRouterTools[name] && q != name {
@@ -698,6 +766,10 @@ func (s *Server) registerRouterMetaTools() {
 			subArgs, _ := c.Args["arguments"].(map[string]any)
 			if subArgs == nil {
 				subArgs = map[string]any{}
+			}
+
+			if !s.isToolModuleEnabled(targetName) {
+				return ToolResult{Denied: true}, fmt.Errorf("module %q is disabled; enable it in Settings -> Modules to use %q", kernel.ModuleForTool(targetName), targetName)
 			}
 
 			// Standard resolution already covers built-in, custom HTTP/CLI, and all enabled upstream MCP tools
