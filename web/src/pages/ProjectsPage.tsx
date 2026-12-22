@@ -86,6 +86,7 @@ import {
 import { EnvPage } from './EnvPage';
 import { CodePage, type CodeTab, type HistoryMode } from './CodePage';
 import { ProjectPlansTab } from '../components/ProjectPlansTab';
+import { AnimatedNumber, MorphCopyIcon, SpotlightSurface } from '../components/MotionCraft';
 
 const RUNBOOK_CATEGORIES = [
   { value: 'build', label: '构建与测试' },
@@ -122,6 +123,7 @@ export function ProjectsPage({
 }) {
   const toast = useToast();
   const [subTab, setSubTab] = useState<ProjectSubTab>(initialSubTab);
+  const [copiedKey, setCopiedKey] = useState('');
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -620,6 +622,8 @@ export function ProjectsPage({
     ].join('\n');
     try {
       await navigator.clipboard.writeText(prompt);
+      setCopiedKey('prompt');
+      setTimeout(() => setCopiedKey((cur) => (cur === 'prompt' ? '' : cur)), 1500);
       toast('已复制 Agent 分析指令！粘贴给 Codex / Antigravity / Pi / Claude Code 即可零成本深度回写');
     } catch {
       toast('复制失败，请检查浏览器剪贴板权限', 'err');
@@ -782,10 +786,12 @@ export function ProjectsPage({
                 <TopbarButton
                   onClick={async () => {
                     await navigator.clipboard.writeText(activeWorkspace.path).catch(() => {});
+                    setCopiedKey('path');
+                    setTimeout(() => setCopiedKey((cur) => (cur === 'path' ? '' : cur)), 1500);
                     toast('已复制项目路径');
                   }}
                 >
-                  <Copy className="w-3.5 h-3.5" />
+                  <MorphCopyIcon copied={copiedKey === 'path'} className="w-3.5 h-3.5" />
                 </TopbarButton>
               </AppTooltip>
               {workspaces.length > 1 && (
@@ -850,13 +856,21 @@ export function ProjectsPage({
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 240 88"
-                  className="pointer-events-none absolute right-0 top-0 h-full w-[240px] opacity-[0.16] hidden md:block"
+                  className="pointer-events-none absolute right-0 top-0 h-full w-[240px] opacity-[0.22] hidden md:block"
                 >
-                  <g stroke="var(--accent-primary)" strokeWidth="1" fill="none">
+                  <g stroke="var(--accent-primary)" strokeWidth="1" fill="none" strokeOpacity="0.55">
                     <path d="M24 72 L78 26 L146 44 L214 14" />
                     <path d="M78 26 L122 76 L186 58 L214 14" strokeDasharray="3 4" />
                     <path d="M146 44 L186 58" />
                   </g>
+                  <path
+                    d="M24 72 L78 26 L146 44 L214 14"
+                    fill="none"
+                    stroke="var(--accent-primary)"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    className="cg-edge-flow-slow"
+                  />
                   <g fill="var(--accent-primary)">
                     <circle cx="24" cy="72" r="2.5" />
                     <circle cx="78" cy="26" r="3.5" />
@@ -906,8 +920,8 @@ export function ProjectsPage({
                         onClick={copyAgentAnalyzePrompt}
                         className="px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">复制提示词</span>
+                        <MorphCopyIcon copied={copiedKey === 'prompt'} className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{copiedKey === 'prompt' ? '已复制' : '复制提示词'}</span>
                       </button>
                     </AppTooltip>
                     <AppTooltip content="配置用于项目识别的模型接口" side="bottom">
@@ -955,103 +969,118 @@ export function ProjectsPage({
 
               {/* Project Cockpit Quick-Jump Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCodeInitialTab('history');
-                    setCodeInitialHistoryMode((branchData?.dirty_files ?? 0) > 0 ? 'working' : 'commits');
-                    setSubTab('code');
-                  }}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>Git 分支</span>
-                    <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                  </div>
-                  <div className="font-code text-[15px] font-semibold text-[var(--text-main)] truncate">
-                    {branchData?.current || '—'}
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {(branchData?.dirty_files ?? 0) > 0 ? (
-                      <span className="text-amber-500">{branchData?.dirty_files} 处未提交 →</span>
-                    ) : (
-                      '工作区干净'
-                    )}
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCodeInitialTab('history');
+                      setCodeInitialHistoryMode((branchData?.dirty_files ?? 0) > 0 ? 'working' : 'commits');
+                      setSubTab('code');
+                    }}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>Git 分支</span>
+                      <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                    </div>
+                    <div className="font-code text-[15px] font-semibold text-[var(--text-main)] truncate">
+                      {branchData?.current || '—'}
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      {(branchData?.dirty_files ?? 0) > 0 ? (
+                        <span className="text-amber-500">
+                          <AnimatedNumber value={branchData?.dirty_files ?? 0} /> 处未提交 →
+                        </span>
+                      ) : (
+                        '工作区干净'
+                      )}
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCodeInitialTab('graph');
-                    setSubTab('code');
-                  }}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>代码图谱</span>
-                    <Network className="w-3.5 h-3.5 text-indigo-400" />
-                  </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {(cgOverview?.indexed_files ?? 0).toLocaleString()} <span className="text-[12px] font-normal text-[var(--text-muted)]">文件</span>
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {cgOverview?.indexed_files
-                      ? `${cgOverview.total_symbols.toLocaleString()} 符号 · ${cgOverview.modules.length} 模块`
-                      : '点击建立索引 →'}
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCodeInitialTab('graph');
+                      setSubTab('code');
+                    }}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>代码图谱</span>
+                      <Network className="w-3.5 h-3.5 text-indigo-400" />
+                    </div>
+                    <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                      <AnimatedNumber value={cgOverview?.indexed_files ?? 0} />{' '}
+                      <span className="text-[12px] font-normal text-[var(--text-muted)]">文件</span>
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      {cgOverview?.indexed_files
+                        ? `${cgOverview.total_symbols.toLocaleString()} 符号 · ${cgOverview.modules.length} 模块`
+                        : '点击建立索引 →'}
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => setSubTab('plans')}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>开发规划</span>
-                    <ListChecks className="w-3.5 h-3.5 text-emerald-500" />
-                  </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {activePlanCount} <span className="text-[12px] font-normal text-[var(--text-muted)]">进行中</span>
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {plans.length} 份文档
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('plans')}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>开发规划</span>
+                      <ListChecks className="w-3.5 h-3.5 text-emerald-500" />
+                    </div>
+                    <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                      <AnimatedNumber value={activePlanCount} />{' '}
+                      <span className="text-[12px] font-normal text-[var(--text-muted)]">进行中</span>
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      <AnimatedNumber value={plans.length} /> 份文档
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => onNavigate('environments')}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>当前环境</span>
-                    <Layers className="w-3.5 h-3.5 text-teal-400" />
-                  </div>
-                  <div className="text-[15.5px] font-semibold text-[var(--text-main)] truncate">
-                    {activeEnvironment?.name || '本地开发'}
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)] truncate">
-                    {activeEnvironment?.policy_profile?.name || '读写开发'} · {activeEnvironment?.mounts?.length ?? bindings.length} 项资源
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('environments')}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>当前环境</span>
+                      <Layers className="w-3.5 h-3.5 text-teal-400" />
+                    </div>
+                    <div className="text-[15.5px] font-semibold text-[var(--text-main)] truncate">
+                      {activeEnvironment?.name || '本地开发'}
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)] truncate">
+                      {activeEnvironment?.policy_profile?.name || '读写开发'} · {activeEnvironment?.mounts?.length ?? bindings.length} 项资源
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => (runningServiceCount > 0 ? onNavigate('environments:services') : setSubTab('handoffs'))}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>服务与交接</span>
-                    <Terminal className="w-3.5 h-3.5 text-amber-500" />
-                  </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {runningServiceCount} <span className="text-[12px] font-normal text-[var(--text-muted)]">运行中</span>
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {openHandoffCount} 条待交接
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => (runningServiceCount > 0 ? onNavigate('environments:services') : setSubTab('handoffs'))}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>服务与交接</span>
+                      <Terminal className="w-3.5 h-3.5 text-amber-500" />
+                    </div>
+                    <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                      <AnimatedNumber value={runningServiceCount} />{' '}
+                      <span className="text-[12px] font-normal text-[var(--text-muted)]">运行中</span>
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      <AnimatedNumber value={openHandoffCount} /> 条待交接
+                    </div>
+                  </button>
+                </SpotlightSurface>
               </div>
 
               {/* Redundant module snapshot removed: CodeGraph tab now serves as the dedicated architecture stage */}

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   ArrowUp,
@@ -41,6 +42,7 @@ import {
   ChoicePills,
   CollapsibleSection,
   ConfirmAction,
+  EASE_OUT_EXPO,
   FormField,
   FormSection,
   GlassCard,
@@ -55,6 +57,7 @@ import { RecordDetailModal } from '../components/RecordDetailModal';
 import { RemoteDirPicker } from '../components/ResourcePickers';
 import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { AnimatedNumber, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
 
 const EMPTY_SSH_FORM = {
   id: '',
@@ -748,31 +751,38 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                     </div>
 
                     <GlassCard
+                      spotlight
                       onClick={() => setProbeDetailTab('ports')}
-                      className="p-5 flex flex-col justify-between cursor-pointer group"
+                      className="p-5 flex flex-col justify-between cursor-pointer group hover:border-[var(--border-bright)] transition-colors"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-medium text-[var(--text-sub)] flex items-center gap-1.5">
                           <Network className="w-4 h-4 text-amber-400" /> 网络与连接
                         </span>
                         <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] group-hover:text-[var(--accent-cyan)] transition">
-                          {cur?.ports?.length ?? 0} 监听端口 →
+                          <AnimatedNumber value={cur?.ports?.length ?? 0} /> 监听端口 →
                         </span>
                       </div>
                       <div className="mt-3 grid grid-cols-2 gap-3 font-mono-num">
                         <div>
                           <div className="text-[11.5px] text-[var(--text-muted)]">入站 RX</div>
-                          <div className="text-[18px] font-semibold text-emerald-400">{cur?.net_rx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
+                          <div className="text-[18px] font-semibold text-emerald-400">
+                            <AnimatedNumber value={cur?.net_rx_kbps ?? 0} />{' '}
+                            <span className="text-[11px] text-[var(--text-muted)]">KB/s</span>
+                          </div>
                         </div>
                         <div>
                           <div className="text-[11.5px] text-[var(--text-muted)]">出站 TX</div>
-                          <div className="text-[18px] font-semibold text-sky-400">{cur?.net_tx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
+                          <div className="text-[18px] font-semibold text-sky-400">
+                            <AnimatedNumber value={cur?.net_tx_kbps ?? 0} />{' '}
+                            <span className="text-[11px] text-[var(--text-muted)]">KB/s</span>
+                          </div>
                         </div>
                       </div>
                       <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-[12px] font-mono-num text-[var(--text-muted)]">
-                        <span>TCP ESTAB {cur?.tcp_established ?? 0}</span>
-                        <span>TIME_WAIT {cur?.tcp_time_wait ?? 0}</span>
-                        <span>进程 {cur?.proc_total ?? 0}</span>
+                        <span>TCP ESTAB <AnimatedNumber value={cur?.tcp_established ?? 0} /></span>
+                        <span>TIME_WAIT <AnimatedNumber value={cur?.tcp_time_wait ?? 0} /></span>
+                        <span>进程 <AnimatedNumber value={cur?.proc_total ?? 0} /></span>
                       </div>
                     </GlassCard>
                   </div>
@@ -816,22 +826,30 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                           ]}
                         />
                         {probeDetailTab === 'procs' && (
-                          <div className="flex items-center gap-1.5 text-[12px] font-mono-num">
+                          <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[12px] font-mono-num">
                             <button
+                              type="button"
                               onClick={() => setProcSort('cpu')}
-                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
-                                procSort === 'cpu' ? 'border-sky-500/40 bg-sky-500/12 text-sky-400' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                              className={`relative px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                                procSort === 'cpu' ? 'text-sky-400 font-medium' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                               }`}
                             >
-                              按 CPU
+                              {procSort === 'cpu' && (
+                                <SlidingPill layoutId="server-proc-sort-pill" className="bg-sky-500/14 border border-sky-500/30" />
+                              )}
+                              <span className="relative z-10">按 CPU</span>
                             </button>
                             <button
+                              type="button"
                               onClick={() => setProcSort('mem')}
-                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
-                                procSort === 'mem' ? 'border-indigo-500/40 bg-indigo-500/12 text-indigo-400' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                              className={`relative px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                                procSort === 'mem' ? 'text-indigo-400 font-medium' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                               }`}
                             >
-                              按内存
+                              {procSort === 'mem' && (
+                                <SlidingPill layoutId="server-proc-sort-pill" className="bg-indigo-500/14 border border-indigo-500/30" />
+                              )}
+                              <span className="relative z-10">按内存</span>
                             </button>
                           </div>
                         )}
@@ -909,8 +927,11 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                                   </span>
                                 </div>
                                 <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                                  <div
-                                    className={`h-full rounded-full ${d.percent >= 85 ? 'bg-rose-500' : d.percent >= 70 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                  <motion.div
+                                    initial={{ scaleX: 0 }}
+                                    animate={{ scaleX: 1 }}
+                                    transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
+                                    className={`h-full rounded-full origin-left ${d.percent >= 85 ? 'bg-rose-500' : d.percent >= 70 ? 'bg-amber-500' : 'bg-emerald-500'}`}
                                     style={{ width: `${Math.min(100, d.percent)}%` }}
                                   />
                                 </div>
@@ -983,27 +1004,40 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                       {containers.length === 0 ? (
                         <div className="py-12 text-center text-[13.5px] text-[var(--text-muted)]">无运行容器</div>
                       ) : (
-                        containers.map((c) => (
-                          <div
-                            key={c.id}
-                            onClick={() => loadDockerLog(c.names)}
-                            className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition ${
-                              logContainer === c.names
-                                ? 'border-emerald-500/45 bg-emerald-500/8'
-                                : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/40'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-mono-num text-[13.5px] font-semibold flex items-center gap-2 truncate">
-                                <span className={`w-2 h-2 rounded-full shrink-0 ${c.state === 'running' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                                <span className="truncate">{c.names}</span>
+                        containers.map((c) => {
+                          const isSelected = logContainer === c.names;
+                          const isRunning = c.state === 'running';
+                          return (
+                            <SpotlightSurface
+                              key={c.id}
+                              className={`rounded-xl border transition ${
+                                isSelected
+                                  ? 'border-emerald-500/45 bg-emerald-500/8'
+                                  : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/40'
+                              }`}
+                            >
+                              <div
+                                onClick={() => loadDockerLog(c.names)}
+                                className="p-3.5 flex items-center justify-between gap-3 cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-mono-num text-[13.5px] font-semibold flex items-center gap-2 truncate">
+                                    <span className="relative flex h-2 w-2 shrink-0">
+                                      {isRunning && isSelected && (
+                                        <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+                                      )}
+                                      <span className={`relative inline-flex rounded-full h-2 w-2 ${isRunning ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                                    </span>
+                                    <span className="truncate">{c.names}</span>
+                                  </div>
+                                  <div className="text-[12px] font-mono-num text-[var(--text-muted)] truncate mt-0.5">{c.image}</div>
+                                  <div className="text-[12px] font-mono-num text-[var(--text-sub)] mt-0.5 truncate">{c.status}</div>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-sky-500/12 text-sky-400 shrink-0">日志</span>
                               </div>
-                              <div className="text-[12px] font-mono-num text-[var(--text-muted)] truncate mt-0.5">{c.image}</div>
-                              <div className="text-[12px] font-mono-num text-[var(--text-sub)] mt-0.5 truncate">{c.status}</div>
-                            </div>
-                            <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-sky-500/12 text-sky-400 shrink-0">日志</span>
-                          </div>
-                        ))
+                            </SpotlightSurface>
+                          );
+                        })
                       )}
                     </div>
                   </GlassCard>

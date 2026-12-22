@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Bot,
@@ -37,10 +38,13 @@ import {
   AppTooltip,
   CenterModal,
   ConfirmAction,
+  EASE_OUT_EXPO,
   PrimaryButton,
   SecondaryButton,
+  SPRING_SNAPPY,
   useToast,
 } from '../components/Primitives';
+import { AnimatedNumber } from '../components/MotionCraft';
 import {
   InspectorMicroTabs,
   TopbarButton,
@@ -652,15 +656,23 @@ export function TasksPage({
                   const st = statusBadge(t.status);
                   const doneSteps = (t.steps || []).filter((s) => s.status === 'done').length;
                   const totalSteps = (t.steps || []).length;
+                  const stepPct = totalSteps > 0 ? Math.round((doneSteps / totalSteps) * 100) : 0;
                   return (
                     <button
                       key={t.id}
                       type="button"
                       onClick={() => setSelectedTaskId(t.id)}
-                      className={`w-full text-left px-3.5 py-3 transition-colors cursor-pointer block ${
+                      className={`relative w-full text-left px-3.5 py-3 transition-colors cursor-pointer block ${
                         selected ? 'bg-[var(--bg-subtle)]' : 'hover:bg-[var(--bg-subtle)]/40'
                       }`}
                     >
+                      {selected && (
+                        <motion.span
+                          layoutId="task-selected-rail"
+                          transition={SPRING_SNAPPY}
+                          className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--accent-primary)]"
+                        />
+                      )}
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className={`w-2 h-2 rounded-full shrink-0 ${st.dot}`} />
@@ -693,6 +705,16 @@ export function TasksPage({
                           <span className="ml-auto font-mono-num">{t.handoff_count} 交接</span>
                         )}
                       </div>
+                      {totalSteps > 0 && (
+                        <div className="mt-2 h-[2.5px] w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-[width] duration-300 ${
+                              stepPct === 100 ? 'bg-emerald-500' : 'bg-[var(--accent-primary)]'
+                            }`}
+                            style={{ width: `${stepPct}%` }}
+                          />
+                        </div>
+                      )}
                     </button>
                   );
                 })
@@ -764,13 +786,44 @@ export function TasksPage({
                 <div className="text-[14px] font-medium text-[var(--text-sub)]">选择或新建一项任务</div>
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto">
+              <motion.div
+                key={currentTask.id}
+                initial={{ opacity: 0.72, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                className="flex-1 overflow-y-auto"
+              >
                 {/* Task Header & Context Bindings */}
                 <div className="px-5 py-4 border-b border-[var(--border-subtle)] space-y-3">
-                  <div className="space-y-1">
-                    <h1 className="text-[16.5px] font-semibold text-[var(--text-main)] tracking-tight">
-                      {currentTask.title}
-                    </h1>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h1 className="text-[16.5px] font-semibold text-[var(--text-main)] tracking-tight">
+                        {currentTask.title}
+                      </h1>
+                      {(currentTask.steps || []).length > 0 && (() => {
+                        const done = (currentTask.steps || []).filter((s) => s.status === 'done').length;
+                        const total = (currentTask.steps || []).length;
+                        const pct = Math.round((done / total) * 100);
+                        return (
+                          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 font-mono-num text-[11.5px] shrink-0">
+                            <div className="w-16 h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-[width] duration-300 ${
+                                  pct === 100 ? 'bg-emerald-500' : 'bg-[var(--accent-primary)]'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className={pct === 100 ? 'text-emerald-500 font-semibold' : 'text-[var(--text-main)] font-medium'}>
+                              <AnimatedNumber value={pct} />%
+                            </span>
+                            <span className="text-[var(--text-muted)]">
+                              ({done}/{total})
+                            </span>
+                          </div>
+                        );
+                      })()}
+                    </div>
                     {currentTask.goal && (
                       <p className="text-[13.5px] text-[var(--text-sub)] leading-relaxed">{currentTask.goal}</p>
                     )}
@@ -958,20 +1011,49 @@ export function TasksPage({
                             <button
                               type="button"
                               onClick={() => handleCycleStep(step)}
-                              className="flex items-start gap-2.5 text-left min-w-0 flex-1 cursor-pointer"
+                              className="flex items-start gap-2.5 text-left min-w-0 flex-1 cursor-pointer group/step"
                             >
-                              <span className="mt-0.5 shrink-0">
-                                {step.status === 'done' ? (
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                                ) : step.status === 'in_progress' ? (
-                                  <Clock className="w-4 h-4 text-sky-400" />
-                                ) : (
-                                  <Circle className="w-4 h-4 text-[var(--text-muted)]" />
-                                )}
-                              </span>
+                              <motion.span
+                                whileTap={{ scale: 0.8 }}
+                                className="mt-0.5 shrink-0 inline-flex items-center justify-center"
+                              >
+                                <AnimatePresence mode="popLayout" initial={false}>
+                                  {step.status === 'done' ? (
+                                    <motion.span
+                                      key="done"
+                                      initial={{ scale: 0.55, opacity: 0 }}
+                                      animate={{ scale: 1, opacity: 1 }}
+                                      exit={{ scale: 0.55, opacity: 0 }}
+                                      transition={{ duration: 0.14 }}
+                                    >
+                                      <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                                    </motion.span>
+                                  ) : step.status === 'in_progress' ? (
+                                    <motion.span
+                                      key="prog"
+                                      initial={{ scale: 0.55, opacity: 0 }}
+                                      animate={{ scale: 1, opacity: 1 }}
+                                      exit={{ scale: 0.55, opacity: 0 }}
+                                      transition={{ duration: 0.14 }}
+                                    >
+                                      <Clock className="w-4 h-4 text-sky-400" />
+                                    </motion.span>
+                                  ) : (
+                                    <motion.span
+                                      key="todo"
+                                      initial={{ scale: 0.7, opacity: 0 }}
+                                      animate={{ scale: 1, opacity: 1 }}
+                                      exit={{ scale: 0.7, opacity: 0 }}
+                                      transition={{ duration: 0.14 }}
+                                    >
+                                      <Circle className="w-4 h-4 text-[var(--text-muted)] group-hover/step:text-[var(--text-sub)] transition-colors" />
+                                    </motion.span>
+                                  )}
+                                </AnimatePresence>
+                              </motion.span>
                               <div className="min-w-0 space-y-0.5">
                                 <div
-                                  className={`text-[13.5px] ${
+                                  className={`text-[13.5px] transition-colors ${
                                     step.status === 'done'
                                       ? 'line-through text-[var(--text-muted)]'
                                       : 'text-[var(--text-main)]'
@@ -1069,12 +1151,22 @@ export function TasksPage({
                         暂无交接记录。每次会话切换或关键验证完成后，可在此沉淀阶段上下文。
                       </div>
                     ) : (
-                      <div className="space-y-2.5">
+                      <div className="relative pl-4 space-y-3 before:content-[''] before:absolute before:left-[5px] before:top-3 before:bottom-3 before:w-px before:bg-[var(--border-subtle)]">
                         {(currentTask.handoffs || []).map((cp) => (
                           <div
                             key={cp.id}
-                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] p-3.5 space-y-2"
+                            className="relative rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] p-3.5 space-y-2"
                           >
+                            <span
+                              aria-hidden="true"
+                              className={`absolute -left-[15px] top-4 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--bg-surface-solid)] ${
+                                cp.verify_status === 'passed'
+                                  ? 'bg-emerald-500'
+                                  : cp.verify_status === 'failed'
+                                  ? 'bg-rose-500'
+                                  : 'bg-[var(--accent-primary)]'
+                              }`}
+                            />
                             <div className="flex items-center justify-between gap-2 flex-wrap">
                               <div className="flex items-center gap-2 flex-wrap">
                                 {cp.author_agent && cp.author_agent !== '人工记录' ? (
@@ -1205,7 +1297,7 @@ export function TasksPage({
                     )}
                   </div>
                 )}
-              </div>
+              </motion.div>
             )}
           </div>
         </div>

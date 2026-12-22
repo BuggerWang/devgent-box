@@ -38,10 +38,12 @@ import { LiveActivityHUD } from './components/LiveActivityHUD';
 import {
   SettingsModal,
   VALID_PALETTES,
+  VALID_UI_STYLES,
   type GatewayHealthInfo,
   type PaletteID,
   type SettingsTab,
   type ThemeMode,
+  type UIStyleID,
 } from './components/SettingsModal';
 import type { ProjectSubTab } from './pages/ProjectsPage';
 import type { EnvSubView } from './pages/EnvironmentsPage';
@@ -173,6 +175,10 @@ function Shell() {
   const [palette, setPalette] = useState<PaletteID>(() => {
     const stored = localStorage.getItem('loreline-palette') as PaletteID | null;
     return stored && VALID_PALETTES.includes(stored) ? stored : 'magpie';
+  });
+  const [uiStyle, setUiStyle] = useState<UIStyleID>(() => {
+    const stored = localStorage.getItem('loreline-style') as UIStyleID | null;
+    return stored && VALID_UI_STYLES.includes(stored) ? stored : 'precision';
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -552,6 +558,11 @@ function Shell() {
     localStorage.setItem('loreline-palette', palette);
   }, [palette]);
 
+  useEffect(() => {
+    document.documentElement.setAttribute('data-style', uiStyle);
+    localStorage.setItem('loreline-style', uiStyle);
+  }, [uiStyle]);
+
   const toggleTheme = () => setThemeMode(isLight ? 'dark' : 'light');
 
   const createWs = async () => {
@@ -577,10 +588,10 @@ function Shell() {
     activeWs && (tab === 'overview' || tab === 'projects' || tab === 'access');
 
   return (
-    <div className="h-[100dvh] w-screen overflow-hidden flex select-none bg-[var(--bg-base)]">
+    <div className="app-shell h-[100dvh] w-screen overflow-hidden flex select-none bg-[var(--bg-base)]">
       {/* Left Navigation Sidebar — Unified Inverted-L Recessed Chrome */}
       <aside
-        className={`${
+        className={`app-sidebar ${
           sidebarCollapsed ? 'w-[58px] px-2' : 'w-[208px] px-3'
         } shrink-0 bg-[var(--bg-sidebar)] flex flex-col justify-between py-3 z-20 transition-[width] duration-200 ease-out`}
       >
@@ -680,7 +691,7 @@ function Shell() {
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <span className="relative flex items-center justify-center shrink-0">
-                  <Settings className="w-[15.5px] h-[15.5px] text-[var(--text-muted)] group-hover:text-[var(--text-main)] transition-colors" />
+                  <Settings className="w-[15.5px] h-[15.5px] text-[var(--text-muted)] group-hover:text-[var(--text-main)] group-hover:rotate-45 transition-all duration-300" />
                   {sidebarCollapsed && (
                     <span
                       className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full ring-2 ring-[var(--bg-sidebar)] ${
@@ -778,7 +789,7 @@ function Shell() {
         </header>
 
         {/* Inset Elevated Workspace Sheet (Linear-grade visual separation from global chrome) */}
-        <main className="flex-1 min-h-0 flex flex-col overflow-hidden lg:mr-2.5 lg:mb-2.5 rounded-tl-xl lg:rounded-xl border-t lg:border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 sm:px-5 py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+        <main className="workspace-sheet flex-1 min-h-0 flex flex-col overflow-hidden lg:mr-2.5 lg:mb-2.5 rounded-tl-xl lg:rounded-xl border-t lg:border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 sm:px-5 py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
           <div className="w-full max-w-[1860px] mx-auto flex-1 min-h-0 flex flex-col overflow-hidden">
             <AnimatePresence mode="wait">
               <motion.div
@@ -1000,9 +1011,11 @@ function Shell() {
         themeMode={themeMode}
         resolvedLight={isLight}
         palette={palette}
+        uiStyle={uiStyle}
         health={health}
         onChangeThemeMode={setThemeMode}
         onChangePalette={setPalette}
+        onChangeUIStyle={setUiStyle}
         onAISettingsSaved={() => setAiSettingsVersion((v) => v + 1)}
         onClose={() => setSettingsOpen(false)}
       />

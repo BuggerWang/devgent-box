@@ -1,10 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { Toaster, toast as sonnerToast } from 'sonner';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { AnimatedNumber, MorphCopyIcon } from './MotionCraft';
 
 export const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 520, damping: 38, mass: 0.72 };
 export const SPRING_GENTLE = { type: 'spring' as const, stiffness: 360, damping: 34, mass: 0.9 };
@@ -595,6 +596,7 @@ export function AetherSwitch({
     >
       <motion.span
         layout
+        whileTap={{ scale: 0.9 }}
         transition={SPRING_SNAPPY}
         className={cn('block rounded-full shadow-sm', isSm ? 'h-3.5 w-3.5' : 'h-4.5 w-4.5', checked ? 'bg-white' : 'bg-[var(--text-sub)]')}
       />
@@ -661,7 +663,7 @@ export function RingGauge({
   const offset = circumference * (1 - clamped / 100);
 
   return (
-    <GlassCard className="p-5 flex items-center gap-5">
+    <GlassCard spotlight className="p-5 flex items-center gap-5 hover:border-[var(--border-bright)] transition-colors">
       <svg className="w-[76px] h-[76px] -rotate-90 shrink-0" viewBox="0 0 80 80">
         <circle cx="40" cy="40" r="32" fill="none" stroke="var(--ring-track)" strokeWidth="6.5" />
         <motion.circle
@@ -675,18 +677,21 @@ export function RingGauge({
           strokeDasharray={circumference}
           animate={{ strokeDashoffset: offset }}
           transition={SPRING_GENTLE}
+          style={{ filter: `drop-shadow(0 0 5px color-mix(in srgb, ${color} 46%, transparent))` }}
         />
       </svg>
       <div className="min-w-0">
         <div className="text-[12.5px] text-[var(--text-muted)]">{label}</div>
-        <div className="text-[26px] font-semibold font-mono-num leading-tight mt-0.5">{clamped.toFixed(1)}%</div>
+        <div className="text-[26px] font-semibold font-mono-num leading-tight mt-0.5">
+          <AnimatedNumber value={clamped} format={(n) => `${n.toFixed(1)}%`} />
+        </div>
         <div className="text-[12.5px] font-mono-num text-[var(--text-sub)] truncate">{sub}</div>
       </div>
     </GlassCard>
   );
 }
 
-// --- SparkAreaChart ---
+// --- EvilCharts-style Interactive Dual-Spline SparkAreaChart ---
 
 export function SparkAreaChart({
   values,
@@ -695,6 +700,8 @@ export function SparkAreaChart({
   secondaryColor = '#a1a1aa',
   maxVal = 100,
   idSuffix = 'spark',
+  primaryLabel = 'CPU',
+  secondaryLabel = 'MEM',
 }: {
   values: number[];
   secondary?: number[];
@@ -702,38 +709,165 @@ export function SparkAreaChart({
   secondaryColor?: string;
   maxVal?: number;
   idSuffix?: string;
+  primaryLabel?: string;
+  secondaryLabel?: string;
 }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const pts = values.length > 1 ? values : [0, values[0] ?? 0];
-  const peak = Math.max(maxVal, ...pts, ...(secondary ?? [0]), 1);
+  const secPts = secondary && secondary.length > 1 ? secondary : undefined;
+  const peak = Math.max(maxVal, ...pts, ...(secPts ?? [0]), 1);
   const w = 720;
   const h = 132;
-  const toPath = (arr: number[]) =>
-    arr
-      .map((v, i) => {
-        const x = (i / Math.max(arr.length - 1, 1)) * w;
-        const y = h - 10 - (Math.max(0, v) / peak) * (h - 24);
-        return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
-      })
-      .join(' ');
 
-  const mainLine = toPath(pts);
+  const toCoords = (arr: number[]) =>
+    arr.map((v, i) => ({
+      x: (i / Math.max(arr.length - 1, 1)) * w,
+      y: h - 10 - (Math.max(0, v) / peak) * (h - 24),
+      v: Math.max(0, v),
+    }));
+
+  const toSmoothPath = (coords: { x: number; y: number }[]) => {
+    if (coords.length === 0) return '';
+    if (coords.length === 1) return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const p0 = coords[i];
+      const p1 = coords[i + 1];
+      const cx = (p0.x + p1.x) / 2;
+      d += ` C ${cx.toFixed(1)} ${p0.y.toFixed(1)}, ${cx.toFixed(1)} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    return d;
+  };
+
+  const mainCoords = toCoords(pts);
+  const secCoords = secPts ? toCoords(secPts) : null;
+  const mainLine = toSmoothPath(mainCoords);
   const areaPath = `${mainLine} L ${w} ${h} L 0 ${h} Z`;
-  const secLine = secondary && secondary.length > 1 ? toPath(secondary) : '';
+  const secLine = secCoords ? toSmoothPath(secCoords) : '';
+  const hoveredMain = hoverIdx !== null ? mainCoords[hoverIdx] : null;
+  const hoveredSec = hoverIdx !== null && secCoords ? secCoords[Math.min(hoverIdx, secCoords.length - 1)] : null;
+  const hoveredLeftPct = hoveredMain ? (hoveredMain.x / w) * 100 : 0;
+  const alignTransform =
+    hoveredLeftPct < 18 ? 'translateX(0%)' : hoveredLeftPct > 82 ? 'translateX(-100%)' : 'translateX(-50%)';
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[132px]">
-      <defs>
-        <linearGradient id={`grad-${idSuffix}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.22" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <line x1="0" y1={h * 0.3} x2={w} y2={h * 0.3} stroke="var(--border-subtle)" strokeDasharray="4 4" />
-      <line x1="0" y1={h * 0.65} x2={w} y2={h * 0.65} stroke="var(--border-subtle)" strokeDasharray="4 4" />
-      {secLine && <path d={secLine} fill="none" stroke={secondaryColor} strokeWidth="2" />}
-      <path d={areaPath} fill={`url(#grad-${idSuffix})`} />
-      <path d={mainLine} fill="none" stroke={color} strokeWidth="2.2" />
-    </svg>
+    <div className="relative w-full h-[132px]" onMouseLeave={() => setHoverIdx(null)}>
+      <AnimatePresence>
+        {hoveredMain && (
+          <motion.div
+            key="spark-tip"
+            initial={{ opacity: 0, y: 3, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 2, scale: 0.97 }}
+            transition={{ duration: 0.13, ease: EASE_OUT_EXPO }}
+            style={{
+              left: `${Math.min(98, Math.max(2, hoveredLeftPct))}%`,
+              transform: alignTransform,
+            }}
+            className="pointer-events-none absolute top-0 z-20 inline-flex items-center gap-2.5 px-2.5 py-1 rounded-lg border border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/95 backdrop-blur-md shadow-md font-mono-num text-[11px] whitespace-nowrap transition-[left] duration-100"
+          >
+            <span className="inline-flex items-center gap-1 font-medium" style={{ color }}>
+              <span>●</span> {primaryLabel} {hoveredMain.v.toFixed(1)}%
+            </span>
+            {hoveredSec && (
+              <span className="inline-flex items-center gap-1 font-medium" style={{ color: secondaryColor }}>
+                <span>●</span> {secondaryLabel} {hoveredSec.v.toFixed(1)}%
+              </span>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full h-full overflow-hidden">
+        <defs>
+          <linearGradient id={`grad-${idSuffix}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.24" />
+            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          </linearGradient>
+          <pattern
+            id={`hatch-${idSuffix}`}
+            width="7"
+            height="7"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(42)"
+          >
+            <line x1="0" y1="0" x2="0" y2="7" stroke={color} strokeWidth="1" strokeOpacity="0.14" />
+          </pattern>
+        </defs>
+        <line x1="0" y1={h * 0.3} x2={w} y2={h * 0.3} stroke="var(--border-subtle)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+        <line x1="0" y1={h * 0.65} x2={w} y2={h * 0.65} stroke="var(--border-subtle)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+        {secLine && (
+          <path
+            d={secLine}
+            fill="none"
+            stroke={secondaryColor}
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            style={{ filter: `drop-shadow(0 0 4px color-mix(in srgb, ${secondaryColor} 40%, transparent))` }}
+          />
+        )}
+        <path d={areaPath} fill={`url(#grad-${idSuffix})`} />
+        <path d={areaPath} fill={`url(#hatch-${idSuffix})`} />
+        <path
+          d={mainLine}
+          fill="none"
+          stroke={color}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+          style={{ filter: `drop-shadow(0 0 5px color-mix(in srgb, ${color} 48%, transparent))` }}
+        />
+        {hoveredMain && (
+          <line
+            x1={hoveredMain.x}
+            y1={8}
+            x2={hoveredMain.x}
+            y2={h - 6}
+            stroke="var(--border-bright)"
+            strokeWidth="1"
+            strokeDasharray="2 3"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {mainCoords.map((p, idx) => (
+          <rect
+            key={idx}
+            x={p.x - w / Math.max(mainCoords.length * 2, 1)}
+            y={0}
+            width={w / Math.max(mainCoords.length, 1)}
+            height={h}
+            fill="transparent"
+            className="cursor-pointer"
+            onMouseEnter={() => setHoverIdx(idx)}
+          />
+        ))}
+      </svg>
+
+      {hoveredMain && (
+        <span
+          aria-hidden="true"
+          style={{
+            left: `${(hoveredMain.x / w) * 100}%`,
+            top: `${(hoveredMain.y / h) * 100}%`,
+            borderColor: color,
+            boxShadow: `0 0 0 3px color-mix(in srgb, ${color} 24%, transparent)`,
+          }}
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border-2 bg-[var(--bg-surface-solid)]"
+        />
+      )}
+      {hoveredSec && (
+        <span
+          aria-hidden="true"
+          style={{
+            left: `${(hoveredSec.x / w) * 100}%`,
+            top: `${(hoveredSec.y / h) * 100}%`,
+            borderColor: secondaryColor,
+          }}
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full border-2 bg-[var(--bg-surface-solid)]"
+        />
+      )}
+    </div>
   );
 }
 
@@ -1197,6 +1331,7 @@ export function StackedActivityChart({
   height?: number;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const reduced = useReducedMotion();
   const maxVal = Math.max(1, ...buckets.map((b) => b.total));
   const hovered = hoverIdx !== null ? buckets[hoverIdx] : null;
 
@@ -1251,10 +1386,15 @@ export function StackedActivityChart({
               onMouseEnter={() => setHoverIdx(i)}
               className="relative z-10 flex-1 h-full flex flex-col justify-end items-center group cursor-pointer"
             >
-              <div
-                className={`w-full max-w-[20px] h-full flex flex-col justify-end rounded-t-md overflow-hidden transition-[opacity,transform] duration-150 ${
-                  hoverIdx !== null && !isHover ? 'opacity-40' : 'opacity-100'
-                } ${isHover && b.total > 0 ? 'scale-y-[1.03] origin-bottom' : ''}`}
+              <motion.div
+                initial={reduced || b.total === 0 ? false : { scaleY: 0, opacity: 0.45 }}
+                animate={{ scaleY: isHover && b.total > 0 ? 1.03 : 1, opacity: hoverIdx !== null && !isHover ? 0.4 : 1 }}
+                transition={{
+                  scaleY: { duration: 0.42, delay: Math.min(i * 0.014, 0.26), ease: EASE_OUT_EXPO },
+                  opacity: { duration: 0.16 },
+                }}
+                style={{ transformOrigin: 'bottom' }}
+                className="w-full max-w-[20px] h-full flex flex-col justify-end rounded-t-md overflow-hidden"
               >
                 {b.total === 0 ? (
                   <div className="w-full h-[3px] rounded-full bg-[var(--border-subtle)]/80" />
@@ -1280,7 +1420,7 @@ export function StackedActivityChart({
                     )}
                   </>
                 )}
-              </div>
+              </motion.div>
             </div>
           );
         })}
@@ -1737,7 +1877,7 @@ export function PayloadPreviewBlock({
           }}
           className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] transition cursor-pointer"
         >
-          {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+          <MorphCopyIcon copied={copied} className="w-3 h-3" checkClassName="text-emerald-400" />
           {copied ? '已复制' : '复制'}
         </button>
       </div>

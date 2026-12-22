@@ -24,6 +24,7 @@ import {
   type ToolObservabilityReport,
 } from '../lib/api';
 import { AetherSelect, GlassCard, PayloadPreviewBlock, SegmentedTabs, SkeletonBlock, SlideDrawer, useToast } from './Primitives';
+import { AnimatedNumber } from './MotionCraft';
 
 type RangeKey = '24h' | '7d' | '30d' | '90d';
 type HeatView = 'time' | 'agent' | 'calendar';
@@ -305,13 +306,13 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
 
       {/* 5 Executive KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3.5">
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>返回载荷 Token</span>
             <Flame className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {fmtTok(sum?.total_tokens ?? 0)}
+            <AnimatedNumber value={sum?.total_tokens ?? 0} format={fmtTok} />
           </div>
           <div className="text-[11.5px] font-mono-num text-emerald-500">
             {(sum?.total_saved_tokens ?? 0) > 0
@@ -320,45 +321,47 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
           </div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>工具调用总次</span>
             <Activity className="w-3.5 h-3.5 text-indigo-400" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {sum?.total_calls ?? 0}
+            <AnimatedNumber value={sum?.total_calls ?? 0} />
           </div>
           <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
             放行率 {sum?.total_calls ? `${sum.allow_rate}%` : '—'}
           </div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>响应延迟 (P95)</span>
             <Clock className="w-3.5 h-3.5 text-amber-500" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {fmtLatency(sum?.p95_latency_ms ?? 0)}
+            <AnimatedNumber value={sum?.p95_latency_ms ?? 0} format={fmtLatency} />
           </div>
           <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
             均值 {fmtLatency(sum?.avg_latency_ms ?? 0)}
           </div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>活跃工具 / Agent</span>
             <Wrench className="w-3.5 h-3.5 text-sky-400" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {sum?.unique_tools ?? 0}{' '}
-            <span className="text-[13px] font-normal text-[var(--text-muted)]">/ {sum?.unique_agents ?? 0}</span>
+            <AnimatedNumber value={sum?.unique_tools ?? 0} />{' '}
+            <span className="text-[13px] font-normal text-[var(--text-muted)]">
+              / <AnimatedNumber value={sum?.unique_agents ?? 0} />
+            </span>
           </div>
           <div className="text-[11.5px] text-[var(--text-sub)]">穿透统计真实工具归因</div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>拦截与报错</span>
             <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
@@ -368,7 +371,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
               (sum?.deny_calls ?? 0) + (sum?.error_calls ?? 0) > 0 ? 'text-rose-400' : 'text-[var(--text-main)]'
             }`}
           >
-            {(sum?.deny_calls ?? 0) + (sum?.error_calls ?? 0)}
+            <AnimatedNumber value={(sum?.deny_calls ?? 0) + (sum?.error_calls ?? 0)} />
           </div>
           <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
             拦截 {sum?.deny_calls ?? 0} · 报错 {sum?.error_calls ?? 0}

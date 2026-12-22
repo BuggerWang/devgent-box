@@ -1,8 +1,8 @@
 import { InspectorMicroTabs } from './WorkbenchChrome';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
-  ChevronDown,
   ChevronRight,
   Code2,
   Database,
@@ -34,7 +34,8 @@ import {
   type CodeModuleNode,
   type CodeSearchResult,
 } from '../lib/api';
-import { AetherSelect, AppTooltip, SegmentedTabs } from './Primitives';
+import { AetherSelect, AppTooltip, EASE_OUT_EXPO, SegmentedTabs } from './Primitives';
+import { AnimatedNumber, SlidingPill } from './MotionCraft';
 import {
   CodeIntelligenceWorkbench,
   ConstraintListPanel,
@@ -468,14 +469,29 @@ function ModuleTopologyCanvas({
           const my = (y1 + y2) / 2;
 
           return (
-            <g key={`${ed.from}->${ed.to}`} opacity={dimmed ? 0.16 : isOutgoing || isIncoming ? 0.98 : 0.62}>
+            <g
+              key={`${ed.from}->${ed.to}`}
+              opacity={dimmed ? 0.14 : isOutgoing || isIncoming ? 0.98 : 0.6}
+              style={{ transition: 'opacity 180ms ease' }}
+            >
               <path
                 d={pathD}
                 fill="none"
                 stroke={stroke}
-                strokeWidth={isOutgoing || isIncoming ? sw + 0.5 : sw}
+                strokeWidth={isOutgoing || isIncoming ? sw + 0.45 : sw}
+                strokeOpacity={isOutgoing || isIncoming ? 0.42 : 1}
                 markerEnd={marker}
               />
+              {(isOutgoing || isIncoming) && (
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={sw + 0.85}
+                  strokeLinecap="round"
+                  className="cg-edge-flow"
+                />
+              )}
               {(isOutgoing || isIncoming || ed.weight >= 3) && !dimmed && (
                 <g transform={`translate(${mx}, ${my})`}>
                   <rect
@@ -522,7 +538,8 @@ function ModuleTopologyCanvas({
             <g
               key={mod.name}
               transform={`translate(${x}, ${y})`}
-              opacity={dimmed ? 0.38 : 1}
+              opacity={dimmed ? 0.34 : 1}
+              style={{ transition: 'opacity 180ms ease' }}
               onMouseEnter={() => setHoveredMod(mod.name)}
               onMouseLeave={() => setHoveredMod('')}
               onClick={() => {
@@ -551,6 +568,8 @@ function ModuleTopologyCanvas({
                       : 'var(--border-subtle)'
                 }
                 strokeWidth={isSelected || isHovered ? 1.8 : 1.1}
+                className={isSelected || isHovered ? 'cg-node-glow' : 'cg-card-shadow'}
+                style={{ transition: 'stroke 160ms ease, stroke-width 160ms ease' }}
               />
               {/* Left Semantic Language Color Strip */}
               <rect x={0.5} y={10} width={3.2} height={layout.cardH - 20} rx={1.6} fill={langMeta.dot} />
@@ -602,6 +621,8 @@ function FileEgoGraphCanvas({
   zoom: number;
   onSelectFile: (path: string) => void;
 }) {
+  const [hoveredPath, setHoveredPath] = useState<string>('');
+
   if (!fileDetail) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-center text-[13px] text-[var(--text-muted)] p-6">
@@ -681,17 +702,34 @@ function FileEgoGraphCanvas({
           const x2 = centerX;
           const y2 = centerY + centerH / 2;
           const isCall = ed.kinds?.includes('unique_symbol_reference') || ed.kinds?.includes('call');
+          const pathD = `M ${x1} ${y1} C ${x1 + 42} ${y1}, ${x2 - 42} ${y2}, ${x2} ${y2}`;
+          const active = hoveredPath === ed.path;
+          const dimmed = Boolean(hoveredPath) && !active;
           return (
-            <path
+            <g
               key={`in-edge-${ed.path}`}
-              d={`M ${x1} ${y1} C ${x1 + 42} ${y1}, ${x2 - 42} ${y2}, ${x2} ${y2}`}
-              fill="none"
-              stroke="var(--accent-emerald)"
-              strokeOpacity="0.68"
-              strokeWidth="1.5"
-              strokeDasharray={isCall ? '4 3' : undefined}
-              markerEnd="url(#ego-arrow-in)"
-            />
+              opacity={dimmed ? 0.2 : 1}
+              style={{ transition: 'opacity 160ms ease' }}
+            >
+              <path
+                d={pathD}
+                fill="none"
+                stroke="var(--accent-emerald)"
+                strokeOpacity={active ? 0.55 : 0.36}
+                strokeWidth={active ? 2 : 1.5}
+                strokeDasharray={isCall ? '4 3' : undefined}
+                markerEnd="url(#ego-arrow-in)"
+              />
+              <path
+                d={pathD}
+                fill="none"
+                stroke="var(--accent-emerald)"
+                strokeOpacity={active ? 0.98 : 0.72}
+                strokeWidth={active ? 2.2 : 1.4}
+                strokeLinecap="round"
+                className={active ? 'cg-edge-flow' : 'cg-edge-flow-slow'}
+              />
+            </g>
           );
         })}
 
@@ -703,17 +741,34 @@ function FileEgoGraphCanvas({
           const x2 = rightX;
           const y2 = ny + nodeH / 2;
           const isCall = ed.kinds?.includes('unique_symbol_reference') || ed.kinds?.includes('call');
+          const pathD = `M ${x1} ${y1} C ${x1 + 42} ${y1}, ${x2 - 42} ${y2}, ${x2} ${y2}`;
+          const active = hoveredPath === ed.path;
+          const dimmed = Boolean(hoveredPath) && !active;
           return (
-            <path
+            <g
               key={`out-edge-${ed.path}`}
-              d={`M ${x1} ${y1} C ${x1 + 42} ${y1}, ${x2 - 42} ${y2}, ${x2} ${y2}`}
-              fill="none"
-              stroke="var(--accent-indigo)"
-              strokeOpacity="0.68"
-              strokeWidth="1.5"
-              strokeDasharray={isCall ? '4 3' : undefined}
-              markerEnd="url(#ego-arrow-out)"
-            />
+              opacity={dimmed ? 0.2 : 1}
+              style={{ transition: 'opacity 160ms ease' }}
+            >
+              <path
+                d={pathD}
+                fill="none"
+                stroke="var(--accent-indigo)"
+                strokeOpacity={active ? 0.55 : 0.36}
+                strokeWidth={active ? 2 : 1.5}
+                strokeDasharray={isCall ? '4 3' : undefined}
+                markerEnd="url(#ego-arrow-out)"
+              />
+              <path
+                d={pathD}
+                fill="none"
+                stroke="var(--accent-indigo)"
+                strokeOpacity={active ? 0.98 : 0.72}
+                strokeWidth={active ? 2.2 : 1.4}
+                strokeLinecap="round"
+                className={active ? 'cg-edge-flow' : 'cg-edge-flow-slow'}
+              />
+            </g>
           );
         })}
 
@@ -737,10 +792,16 @@ function FileEgoGraphCanvas({
             const ny = leftStartY + idx * (nodeH + gapY);
             const sp = splitFilePath(ed.path);
             const lm = langTagMeta(ed.path);
+            const active = hoveredPath === ed.path;
+            const dimmed = Boolean(hoveredPath) && !active;
             return (
               <g
                 key={`caller-${ed.path}`}
                 transform={`translate(${leftX}, ${ny})`}
+                opacity={dimmed ? 0.45 : 1}
+                style={{ transition: 'opacity 160ms ease' }}
+                onMouseEnter={() => setHoveredPath(ed.path)}
+                onMouseLeave={() => setHoveredPath('')}
                 onClick={() => onSelectFile(ed.path)}
                 className="cursor-pointer"
               >
@@ -749,8 +810,10 @@ function FileEgoGraphCanvas({
                   height={nodeH}
                   rx={9}
                   fill="var(--bg-surface-solid)"
-                  stroke="var(--border-subtle)"
-                  strokeWidth="1.1"
+                  stroke={active ? 'var(--accent-emerald)' : 'var(--border-subtle)'}
+                  strokeWidth={active ? 1.6 : 1.1}
+                  className="cg-card-shadow"
+                  style={{ transition: 'stroke 150ms ease' }}
                 />
                 <circle cx={12} cy={17} r={3} fill={lm.dot} />
                 <text x={20} y={20} fill="var(--text-main)" fontSize="12" fontWeight="600" className="font-code">
@@ -785,6 +848,7 @@ function FileEgoGraphCanvas({
             fill="var(--bg-surface-solid)"
             stroke="var(--accent-primary)"
             strokeWidth="2"
+            className="cg-node-glow"
           />
           <rect x={0.5} y={14} width={4} height={centerH - 28} rx={2} fill={focalLang.dot} />
           <text x={15} y={26} fill="var(--text-main)" fontSize="13.5" fontWeight="700" className="font-code">
@@ -818,10 +882,16 @@ function FileEgoGraphCanvas({
             const ny = rightStartY + idx * (nodeH + gapY);
             const sp = splitFilePath(ed.path);
             const lm = langTagMeta(ed.path);
+            const active = hoveredPath === ed.path;
+            const dimmed = Boolean(hoveredPath) && !active;
             return (
               <g
                 key={`imp-${ed.path}`}
                 transform={`translate(${rightX}, ${ny})`}
+                opacity={dimmed ? 0.45 : 1}
+                style={{ transition: 'opacity 160ms ease' }}
+                onMouseEnter={() => setHoveredPath(ed.path)}
+                onMouseLeave={() => setHoveredPath('')}
                 onClick={() => onSelectFile(ed.path)}
                 className="cursor-pointer"
               >
@@ -830,8 +900,10 @@ function FileEgoGraphCanvas({
                   height={nodeH}
                   rx={9}
                   fill="var(--bg-surface-solid)"
-                  stroke="var(--border-subtle)"
-                  strokeWidth="1.1"
+                  stroke={active ? 'var(--accent-indigo)' : 'var(--border-subtle)'}
+                  strokeWidth={active ? 1.6 : 1.1}
+                  className="cg-card-shadow"
+                  style={{ transition: 'stroke 150ms ease' }}
                 />
                 <circle cx={12} cy={17} r={3} fill={lm.dot} />
                 <text x={20} y={20} fill="var(--text-main)" fontSize="12" fontWeight="600" className="font-code">
@@ -908,6 +980,7 @@ export function CodeGraphTab({
   initialFile?: { path: string; nonce: number } | null;
   leadingSlot?: React.ReactNode;
 }) {
+  const reduced = useReducedMotion();
   const [centerMode, setCenterMode] = useState<CenterStageMode>('graph');
   const [codeJump, setCodeJump] = useState<CodeJumpTarget | null>(null);
   const [graphLens, setGraphLens] = useState<GraphLens>('architecture');
@@ -1139,11 +1212,11 @@ export function CodeGraphTab({
           className="w-full pr-2.5 py-1 text-left flex items-center justify-between gap-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
         >
           <span className="min-w-0 flex items-center gap-1.5">
-            {isExpanded ? (
-              <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-            )}
+            <ChevronRight
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+                isExpanded ? 'rotate-90 text-[var(--accent-primary)]' : ''
+              }`}
+            />
             {isExpanded ? (
               <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-primary)] opacity-85 shrink-0" />
             ) : (
@@ -1616,26 +1689,32 @@ export function CodeGraphTab({
                         <button
                           type="button"
                           onClick={() => setGraphLens('architecture')}
-                          className={`px-2.5 py-1 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          className={`relative px-2.5 py-1 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                             graphLens === 'architecture'
-                              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
+                              ? 'text-[var(--accent-primary)] font-semibold'
                               : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
                           }`}
                         >
-                          <Layers className="w-3 h-3" />
-                          <span>模块架构拓扑</span>
+                          {graphLens === 'architecture' && (
+                            <SlidingPill layoutId="cg-lens-pill" className="bg-[var(--accent-soft)] !rounded-full" />
+                          )}
+                          <Layers className="relative z-10 w-3 h-3" />
+                          <span className="relative z-10">模块架构拓扑</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setGraphLens('ego')}
-                          className={`px-2.5 py-1 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          className={`relative px-2.5 py-1 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                             graphLens === 'ego'
-                              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
+                              ? 'text-[var(--accent-primary)] font-semibold'
                               : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
                           }`}
                         >
-                          <GitFork className="w-3 h-3" />
-                          <span>文件上下游链路</span>
+                          {graphLens === 'ego' && (
+                            <SlidingPill layoutId="cg-lens-pill" className="bg-[var(--accent-soft)] !rounded-full" />
+                          )}
+                          <GitFork className="relative z-10 w-3 h-3" />
+                          <span className="relative z-10">文件上下游链路</span>
                         </button>
                       </div>
 
@@ -1659,7 +1738,7 @@ export function CodeGraphTab({
                             −
                           </button>
                           <span className="min-w-[38px] text-center text-[var(--text-sub)]">
-                            {Math.round(graphZoom * 100)}%
+                            <AnimatedNumber value={Math.round(graphZoom * 100)} />%
                           </span>
                           <button
                             type="button"
@@ -1684,28 +1763,48 @@ export function CodeGraphTab({
                     </div>
 
                     <div className="flex-1 min-h-0 overflow-hidden">
-                      {graphLens === 'architecture' ? (
-                        <ModuleTopologyCanvas
-                          modules={filteredModules}
-                          edges={cgOverview.module_edges ?? []}
-                          activeModule={activeModule}
-                          selectedFilePath={selectedFilePath}
-                          zoom={graphZoom}
-                          onSelectModule={setActiveModule}
-                          onInspectTopFile={(fp, toEgo) => {
-                            onSelectFile(fp);
-                            if (toEgo) setGraphLens('ego');
-                          }}
-                        />
-                      ) : (
-                        <FileEgoGraphCanvas
-                          fileDetail={fileDetail}
-                          incomingEdges={incomingEdges}
-                          outgoingEdges={outgoingEdges}
-                          zoom={graphZoom}
-                          onSelectFile={onSelectFile}
-                        />
-                      )}
+                      <AnimatePresence mode="wait" initial={false}>
+                        {graphLens === 'architecture' ? (
+                          <motion.div
+                            key="lens-architecture"
+                            initial={reduced ? false : { opacity: 0, scale: 0.985 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={reduced ? undefined : { opacity: 0, scale: 0.985 }}
+                            transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                            className="w-full h-full"
+                          >
+                            <ModuleTopologyCanvas
+                              modules={filteredModules}
+                              edges={cgOverview.module_edges ?? []}
+                              activeModule={activeModule}
+                              selectedFilePath={selectedFilePath}
+                              zoom={graphZoom}
+                              onSelectModule={setActiveModule}
+                              onInspectTopFile={(fp, toEgo) => {
+                                onSelectFile(fp);
+                                if (toEgo) setGraphLens('ego');
+                              }}
+                            />
+                          </motion.div>
+                        ) : (
+                          <motion.div
+                            key={`lens-ego-${fileDetail?.path || 'none'}`}
+                            initial={reduced ? false : { opacity: 0, scale: 0.985 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={reduced ? undefined : { opacity: 0, scale: 0.985 }}
+                            transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                            className="w-full h-full"
+                          >
+                            <FileEgoGraphCanvas
+                              fileDetail={fileDetail}
+                              incomingEdges={incomingEdges}
+                              outgoingEdges={outgoingEdges}
+                              zoom={graphZoom}
+                              onSelectFile={onSelectFile}
+                            />
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
                   </div>
                 ) : centerMode === 'modules' ? (
@@ -1718,6 +1817,9 @@ export function CodeGraphTab({
                     {filteredModules.map((mod) => {
                       const isExpanded = expandedModule === mod.name;
                       const isFiltered = activeModule === mod.name;
+                      const totalCoupling = mod.depends_on.length + mod.used_by.length;
+                      const outPct = totalCoupling > 0 ? Math.round((mod.depends_on.length / totalCoupling) * 100) : 0;
+                      const inPct = totalCoupling > 0 ? 100 - outPct : 0;
                       return (
                         <div key={mod.name} className={isFiltered ? 'bg-[var(--accent-soft)]/30' : ''}>
                           <button
@@ -1726,11 +1828,13 @@ export function CodeGraphTab({
                             className="w-full px-4 py-2.5 text-left hover:bg-[var(--bg-hover)] transition-colors flex items-center justify-between gap-3 cursor-pointer"
                           >
                             <div className="min-w-0 flex items-center gap-2">
-                              {isExpanded ? (
-                                <ChevronDown className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                              ) : (
-                                <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                              )}
+                              <ChevronRight
+                                className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                                  isExpanded
+                                    ? 'rotate-90 text-[var(--accent-primary)]'
+                                    : 'text-[var(--text-muted)]'
+                                }`}
+                              />
                               <span className="font-code text-[12.5px] font-medium text-[var(--text-main)] truncate">
                                 {mod.name}
                               </span>
@@ -1739,13 +1843,29 @@ export function CodeGraphTab({
                               <span>
                                 {mod.files} 文件 · {mod.symbols} 符号
                               </span>
-                              <span className="hidden sm:inline w-24 text-right">
-                                →{mod.depends_on.length} · ←{mod.used_by.length}
-                              </span>
+                              <div className="hidden sm:flex flex-col items-end gap-1 w-24">
+                                <span className="text-[11.5px]">
+                                  <span className="text-indigo-400">→{mod.depends_on.length}</span>
+                                  <span className="mx-1 opacity-50">·</span>
+                                  <span className="text-emerald-500">←{mod.used_by.length}</span>
+                                </span>
+                                <div className="w-16 h-[2.5px] rounded-full bg-[var(--bg-elevated)] overflow-hidden flex">
+                                  {outPct > 0 && <span className="h-full bg-indigo-400/85" style={{ width: `${outPct}%` }} />}
+                                  {inPct > 0 && <span className="h-full bg-emerald-500/85" style={{ width: `${inPct}%` }} />}
+                                </div>
+                              </div>
                             </div>
                           </button>
 
+                          <AnimatePresence initial={false}>
                           {isExpanded && (
+                            <motion.div
+                              initial={reduced ? false : { height: 0, opacity: 0 }}
+                              animate={{ height: 'auto', opacity: 1 }}
+                              exit={reduced ? undefined : { height: 0, opacity: 0 }}
+                              transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                              className="overflow-hidden"
+                            >
                             <div className="px-4 pb-3 pt-1.5 pl-9 space-y-2 bg-[var(--bg-subtle)]">
                               <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-sub)] font-code">
@@ -1790,7 +1910,9 @@ export function CodeGraphTab({
                                 </div>
                               )}
                             </div>
+                            </motion.div>
                           )}
+                          </AnimatePresence>
                         </div>
                       );
                     })}

@@ -1,5 +1,6 @@
 import { RadioStrategyStrip, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { useRef, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   ArrowRightLeft,
@@ -33,6 +34,7 @@ import {
   AppTooltip,
   CenterModal,
   ConfirmAction,
+  EASE_OUT_EXPO,
   GlassCard,
   PaginationBar,
   PayloadPreviewBlock,
@@ -42,6 +44,7 @@ import {
   SlideDrawer,
   useToast,
 } from '../components/Primitives';
+import { AnimatedNumber, SpotlightSurface } from '../components/MotionCraft';
 
 export type AccessSubTab = 'clients' | 'tokens' | 'audit';
 
@@ -372,7 +375,7 @@ export function AccessPage({
                   <span className="text-[14.5px] font-semibold">MCP 暴露策略</span>
                   {exposure.saved_schema_tokens > 0 && exposure.full_schema_tokens > 0 && (
                     <span className="text-[11.5px] font-mono-num px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
-                      省 {Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)}% Schema Token
+                      省 <AnimatedNumber value={Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)} />% Schema Token
                     </span>
                   )}
                 </div>
@@ -389,18 +392,54 @@ export function AccessPage({
                 />
               </div>
 
+              {/* EvilCharts-style Live Schema Token Compression Gauge */}
+              {exposure.full_schema_tokens > 0 && (() => {
+                const usedPct = Math.max(
+                  4,
+                  Math.min(100, Math.round((exposure.est_schema_tokens / exposure.full_schema_tokens) * 100))
+                );
+                const savedPct = Math.max(0, 100 - usedPct);
+                return (
+                  <div className="flex items-center gap-3">
+                    <div className="relative flex-1 h-2 rounded-full bg-emerald-500/12 border border-[var(--border-subtle)]/70 overflow-hidden">
+                      <div
+                        className="absolute inset-0 opacity-65"
+                        style={{
+                          backgroundImage:
+                            'repeating-linear-gradient(45deg, rgba(16,185,129,0.22) 0, rgba(16,185,129,0.22) 4px, transparent 4px, transparent 8px)',
+                        }}
+                      />
+                      <motion.div
+                        animate={{ width: `${usedPct}%` }}
+                        transition={{ duration: 0.38, ease: EASE_OUT_EXPO }}
+                        className="relative h-full rounded-full bg-[var(--accent-primary)]"
+                      />
+                    </div>
+                    <div className="shrink-0 flex items-center gap-2 text-[11px] font-mono-num text-[var(--text-muted)]">
+                      <span>常驻 {usedPct}%</span>
+                      {savedPct > 0 && <span className="text-emerald-500 font-medium">已省 {savedPct}%</span>}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-4 flex-wrap text-[12.5px]">
                 <div className="flex items-center gap-5 flex-wrap font-mono-num text-[var(--text-sub)]">
                   <span>
-                    暴露工具 <strong className="text-[var(--text-main)]">{exposure.exposed_count}</strong>/{exposure.total_available}
+                    暴露工具 <strong className="text-[var(--text-main)]"><AnimatedNumber value={exposure.exposed_count} /></strong>/{exposure.total_available}
                     {exposure.pruned_count > 0 && (
-                      <span className="text-[var(--text-muted)] ml-1">（隐藏 {exposure.pruned_count}）</span>
+                      <span className="text-[var(--text-muted)] ml-1">（隐藏 <AnimatedNumber value={exposure.pruned_count} />）</span>
                     )}
                   </span>
                   <span>
-                    常驻预估 <strong className="text-[var(--accent-primary)]">~{fmtTok(exposure.est_schema_tokens)} tok</strong>
+                    常驻预估{' '}
+                    <strong className="text-[var(--accent-primary)]">
+                      ~<AnimatedNumber value={exposure.est_schema_tokens} format={fmtTok} /> tok
+                    </strong>
                     {exposure.saved_schema_tokens > 0 && (
-                      <span className="text-emerald-500 ml-1">省 ~{fmtTok(exposure.saved_schema_tokens)}</span>
+                      <span className="text-emerald-500 ml-1">
+                        省 ~<AnimatedNumber value={exposure.saved_schema_tokens} format={fmtTok} />
+                      </span>
                     )}
                   </span>
                   <span className="hidden md:inline-flex items-center gap-1.5 font-sans">
@@ -424,18 +463,28 @@ export function AccessPage({
                 </button>
               </div>
 
-              {showExposedTools && (
-                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[var(--border-subtle)]/70">
-                  {exposure.exposed_tools.map((name) => (
-                    <span
-                      key={name}
-                      className="font-code text-[11.5px] px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-sub)]"
-                    >
-                      {name}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {showExposedTools && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                    className="overflow-hidden"
+                  >
+                    <div className="flex flex-wrap gap-1.5 pt-2.5 border-t border-[var(--border-subtle)]/70">
+                      {exposure.exposed_tools.map((name) => (
+                        <span
+                          key={name}
+                          className="font-code text-[11.5px] px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-sub)]"
+                        >
+                          {name}
+                        </span>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </GlassCard>
           )}
 
@@ -453,7 +502,7 @@ export function AccessPage({
                 if (rt) matchedRuntimeKeys.add(`${rt.client_name}-${rt.token_name}`);
 
                 return (
-                  <div
+                  <SpotlightSurface
                     key={c.id}
                     className={`p-4 rounded-xl border flex flex-col justify-between gap-3 transition-colors ${
                       c.linked
@@ -556,7 +605,7 @@ export function AccessPage({
                         />
                       )}
                     </div>
-                  </div>
+                  </SpotlightSurface>
                 );
               };
 

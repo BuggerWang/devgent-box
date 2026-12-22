@@ -396,6 +396,7 @@ export function InspectorMicroTabs<T extends string>({
   value: T;
   onChange: (id: T) => void;
 }) {
+  const uid = useId();
   return (
     <div className="flex items-center gap-3.5 h-full shrink-0" role="tablist">
       {items.map((it) => {
@@ -430,7 +431,11 @@ export function InspectorMicroTabs<T extends string>({
               </span>
             )}
             {active && (
-              <span className="absolute left-0 right-0 -bottom-[1px] h-[2px] rounded-full bg-[var(--accent-primary)]" />
+              <motion.span
+                layoutId={`micro-tab-${uid}`}
+                transition={SPRING_SNAPPY}
+                className="absolute left-0 right-0 -bottom-[1px] h-[2px] rounded-full bg-[var(--accent-primary)]"
+              />
             )}
           </button>
         );
@@ -451,6 +456,7 @@ export function RadioStrategyStrip<T extends string>({
   value: T;
   onChange: (id: T) => void;
 }) {
+  const uid = useId();
   return (
     <div className="inline-flex items-center gap-1.5 flex-wrap" role="radiogroup">
       {items.map((it) => {
@@ -462,20 +468,33 @@ export function RadioStrategyStrip<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(it.id)}
-            className={`h-8 px-3 rounded-lg border text-[13px] inline-flex items-center gap-2 transition-colors cursor-pointer ${
+            className={`relative h-8 px-3 rounded-lg border text-[13px] inline-flex items-center gap-2 transition-colors cursor-pointer ${
               active
-                ? 'border-[var(--accent-primary)]/55 bg-[var(--accent-soft)] text-[var(--text-main)] font-medium'
+                ? 'border-[var(--accent-primary)]/55 text-[var(--text-main)] font-medium'
                 : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[var(--text-sub)] hover:text-[var(--text-main)]'
             }`}
           >
+            {active && (
+              <motion.span
+                layoutId={`radio-strategy-${uid}`}
+                transition={SPRING_SNAPPY}
+                className="pointer-events-none absolute inset-0 rounded-[7px] bg-[var(--accent-soft)]"
+              />
+            )}
             <span
-              className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+              className={`relative z-10 w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
                 active ? 'border-[var(--accent-primary)]' : 'border-[var(--text-muted)]/60'
               }`}
             >
-              {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary)]" />}
+              {active && (
+                <motion.span
+                  layoutId={`radio-dot-${uid}`}
+                  transition={SPRING_SNAPPY}
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary)]"
+                />
+              )}
             </span>
-            <span>{it.label}</span>
+            <span className="relative z-10">{it.label}</span>
           </button>
         );
       })}

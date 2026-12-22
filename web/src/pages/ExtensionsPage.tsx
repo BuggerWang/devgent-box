@@ -4,7 +4,6 @@ import {
   Blocks,
   CheckCircle2,
   Code2,
-  Copy,
   Globe,
   Loader2,
   Pencil,
@@ -41,6 +40,7 @@ import {
   SegmentedTabs,
   useToast,
 } from '../components/Primitives';
+import { AnimatedNumber, MorphCopyIcon, SlidingPill } from '../components/MotionCraft';
 
 export type ExtSubTab = 'mcps' | 'tools' | 'playground';
 type SubTab = ExtSubTab;
@@ -185,6 +185,7 @@ export function ExtensionsPage({
   const [pgRunning, setPgRunning] = useState(false);
   const [pgResult, setPgResult] = useState<PlaygroundResult | null>(null);
   const [pgViewMode, setPgViewMode] = useState<'wire' | 'json'>('wire');
+  const [copiedPgOut, setCopiedPgOut] = useState(false);
 
   useEffect(() => {
     if (activeWorkspace?.id && !pgWsId) {
@@ -570,7 +571,7 @@ export function ExtensionsPage({
             mcps.map((m) => {
               const activeCount = (m.cached_tools ?? []).filter((t) => !t.disabled).length;
               return (
-                <GlassCard key={m.id} className="p-5 space-y-3.5">
+                <GlassCard spotlight key={m.id} className="p-5 space-y-3.5">
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -714,7 +715,7 @@ export function ExtensionsPage({
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {customTools.map((ct) => (
-                <GlassCard key={ct.id} className="p-5 flex flex-col justify-between gap-3">
+                <GlassCard spotlight key={ct.id} className="p-5 flex flex-col justify-between gap-3">
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -813,7 +814,7 @@ export function ExtensionsPage({
                   className="field-input w-full pl-8 text-[13px]"
                 />
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
                 {(
                   [
                     { id: 'all', label: '全部' },
@@ -826,13 +827,16 @@ export function ExtensionsPage({
                     key={f.id}
                     type="button"
                     onClick={() => setPgSourceFilter(f.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[12px] font-medium transition cursor-pointer ${
+                    className={`relative px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
                       pgSourceFilter === f.id
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)]'
+                        ? 'text-[var(--accent-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                     }`}
                   >
-                    {f.label}
+                    {pgSourceFilter === f.id && (
+                      <SlidingPill layoutId="pg-source-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                    )}
+                    <span className="relative z-10">{f.label}</span>
                   </button>
                 ))}
               </div>
@@ -906,25 +910,46 @@ export function ExtensionsPage({
                         />
                       </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (pgInputMode === 'form') {
-                          setPgJsonText(JSON.stringify(cleanArgs(pgFormVals, pgProps), null, 2));
-                          setPgInputMode('json');
-                        } else {
-                          try {
-                            const parsed = JSON.parse(pgJsonText || '{}');
-                            setPgFormVals((prev) => ({ ...prev, ...parsed }));
-                          } catch {}
-                          setPgInputMode('form');
-                        }
-                      }}
-                      className="px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Code2 className="w-3.5 h-3.5" />
-                      {pgInputMode === 'form' ? 'JSON' : '表单'}
-                    </button>
+                    <div className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[12px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (pgInputMode !== 'form') {
+                            try {
+                              const parsed = JSON.parse(pgJsonText || '{}');
+                              setPgFormVals((prev) => ({ ...prev, ...parsed }));
+                            } catch {}
+                            setPgInputMode('form');
+                          }
+                        }}
+                        className={`relative px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                          pgInputMode === 'form' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                        }`}
+                      >
+                        {pgInputMode === 'form' && (
+                          <SlidingPill layoutId="pg-input-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                        )}
+                        <span className="relative z-10">表单</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (pgInputMode !== 'json') {
+                            setPgJsonText(JSON.stringify(cleanArgs(pgFormVals, pgProps), null, 2));
+                            setPgInputMode('json');
+                          }
+                        }}
+                        className={`relative px-2.5 py-1.5 rounded-lg font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          pgInputMode === 'json' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                        }`}
+                      >
+                        {pgInputMode === 'json' && (
+                          <SlidingPill layoutId="pg-input-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                        )}
+                        <Code2 className="relative z-10 w-3.5 h-3.5" />
+                        <span className="relative z-10">JSON</span>
+                      </button>
+                    </div>
                     <PrimaryButton onClick={handleRunPlayground} disabled={pgRunning}>
                       {pgRunning ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -1015,14 +1040,16 @@ export function ExtensionsPage({
                           )}
                           {pgResult.ok ? 'ALLOW' : 'ERROR'}
                         </span>
-                        <span className="font-mono-num text-[var(--text-sub)]">{pgResult.latency_ms}ms</span>
+                        <span className="font-mono-num text-[var(--text-sub)]">
+                          <AnimatedNumber value={pgResult.latency_ms} />ms
+                        </span>
                         <span className="font-mono-num text-[var(--text-sub)]">{fmtBytes(pgResult.response_bytes)}</span>
                         <span className="px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)] font-mono-num font-medium">
-                          ≈ {pgResult.est_tokens} tokens
+                          ≈ <AnimatedNumber value={pgResult.est_tokens} /> tokens
                         </span>
                         {(pgResult.saved_tokens ?? 0) > 0 && (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-500 font-mono-num font-medium">
-                            已省 ≈ {pgResult.saved_tokens} tok
+                            已省 ≈ <AnimatedNumber value={pgResult.saved_tokens ?? 0} /> tok
                           </span>
                         )}
                         {pgResult.wire_format === 'toon/v1' && (
@@ -1063,24 +1090,30 @@ export function ExtensionsPage({
                             <button
                               type="button"
                               onClick={() => setPgViewMode('wire')}
-                              className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                              className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
                                 pgViewMode === 'wire'
-                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
+                                  ? 'text-[var(--accent-primary)] font-medium'
                                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                               }`}
                             >
-                              Agent 实收
+                              {pgViewMode === 'wire' && (
+                                <SlidingPill layoutId="pg-view-mode-pill" className="bg-[var(--accent-soft)]" />
+                              )}
+                              <span className="relative z-10">Agent 实收</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => setPgViewMode('json')}
-                              className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                              className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
                                 pgViewMode === 'json'
-                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
+                                  ? 'text-[var(--accent-primary)] font-medium'
                                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                               }`}
                             >
-                              原始 JSON
+                              {pgViewMode === 'json' && (
+                                <SlidingPill layoutId="pg-view-mode-pill" className="bg-[var(--accent-soft)]" />
+                              )}
+                              <span className="relative z-10">原始 JSON</span>
                             </button>
                           </div>
                         )}
@@ -1093,11 +1126,14 @@ export function ExtensionsPage({
                                 : JSON.stringify(pgResult.data, null, 2)
                               : pgResult.error || '';
                             navigator.clipboard?.writeText(txt);
+                            setCopiedPgOut(true);
+                            setTimeout(() => setCopiedPgOut(false), 1500);
                             toast('已复制响应内容');
                           }}
                           className="text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
                         >
-                          <Copy className="w-3.5 h-3.5" /> 复制
+                          <MorphCopyIcon copied={copiedPgOut} className="w-3.5 h-3.5" />
+                          {copiedPgOut ? '已复制' : '复制'}
                         </button>
                       </div>
                     </div>

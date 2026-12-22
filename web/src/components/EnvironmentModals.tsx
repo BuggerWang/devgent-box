@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Check, FolderGit2, Lock } from 'lucide-react';
 import {
   type DatabaseConfig,
@@ -29,6 +29,7 @@ import {
   RemoteDirPicker,
   SearchIndexPicker,
 } from './ResourcePickers';
+import { SlidingPill } from './MotionCraft';
 
 export interface EnvFormState {
   id: string;
@@ -160,6 +161,7 @@ export function AccessModeSegment({
   busy?: boolean;
   onChange: (mode: string) => void;
 }) {
+  const uid = useId();
   const isSSH = mount.target_type === 'ssh';
   const isLocalService = mount.target_type === 'local_service';
   const poolLocked = Boolean(mount.pool_locked || !mount.target_writable);
@@ -206,17 +208,27 @@ export function AccessModeSegment({
                 ? '当前环境已开启只读保护'
                 : opt.label
             }
-            className={`h-[24px] px-2 rounded-md text-[12px] transition-colors ${
+            className={`relative h-[24px] px-2 rounded-md text-[12px] transition-colors ${
               active
                 ? opt.id === 'confirm'
-                  ? 'bg-amber-500/14 text-amber-500 font-medium'
-                  : 'bg-[var(--bg-surface-solid)] text-[var(--text-main)] font-medium shadow-xs'
+                  ? 'text-amber-500 font-medium'
+                  : 'text-[var(--text-main)] font-medium'
                 : blockedByLock
                 ? 'text-[var(--text-muted)]/45 cursor-not-allowed'
                 : 'text-[var(--text-sub)] hover:text-[var(--text-main)] cursor-pointer'
             }`}
           >
-            {opt.label}
+            {active && (
+              <SlidingPill
+                layoutId={`access-seg-${uid}`}
+                className={
+                  opt.id === 'confirm'
+                    ? 'bg-amber-500/14'
+                    : 'bg-[var(--bg-surface-solid)] shadow-xs'
+                }
+              />
+            )}
+            <span className="relative z-10">{opt.label}</span>
           </button>
         );
       })}

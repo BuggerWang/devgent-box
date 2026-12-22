@@ -11,11 +11,9 @@ import scala from 'highlight.js/lib/languages/scala';
 import {
   AlertTriangle,
   BookOpen,
-  Check,
   ChevronDown,
   ChevronUp,
   Code2,
-  Copy,
   ExternalLink,
   FileCode2,
   FileWarning,
@@ -28,6 +26,7 @@ import {
 } from 'lucide-react';
 import { api, type CodeFileContent } from '../lib/api';
 import { AppTooltip, useToast } from './Primitives';
+import { MorphCopyIcon, SlidingPill } from './MotionCraft';
 
 let extraRegistered = false;
 function ensureExtraLanguages() {
@@ -429,26 +428,28 @@ export function CodeFileViewer({
                   setMdViewMode('preview');
                   setFindOpen(false);
                 }}
-                className={`px-2 py-0.5 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`relative px-2 py-0.5 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
                   mdViewMode === 'preview'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    ? 'text-[var(--accent-primary)]'
                     : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <BookOpen className="w-3 h-3" />
-                渲染
+                {mdViewMode === 'preview' && <SlidingPill layoutId="codeviewer-md-pill" className="bg-[var(--accent-soft)]" />}
+                <BookOpen className="relative z-10 w-3 h-3" />
+                <span className="relative z-10">渲染</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMdViewMode('source')}
-                className={`px-2 py-0.5 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`relative px-2 py-0.5 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
                   mdViewMode === 'source'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    ? 'text-[var(--accent-primary)]'
                     : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <Code2 className="w-3 h-3" />
-                源码
+                {mdViewMode === 'source' && <SlidingPill layoutId="codeviewer-md-pill" className="bg-[var(--accent-soft)]" />}
+                <Code2 className="relative z-10 w-3 h-3" />
+                <span className="relative z-10">源码</span>
               </button>
             </div>
           )}
@@ -509,7 +510,7 @@ export function CodeFileViewer({
                 onClick={handleCopy}
                 className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                <MorphCopyIcon copied={copied} className="w-3.5 h-3.5" checkClassName="text-emerald-500" />
               </button>
             </AppTooltip>
           )}

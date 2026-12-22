@@ -6,7 +6,9 @@ import {
   type ResolvedEnvironment,
   type Workspace,
 } from '../lib/api';
+import { motion } from 'motion/react';
 import { AppTooltip } from './Primitives';
+import { SpotlightSurface } from './MotionCraft';
 import { AccessModeSegment, kindTagLabel, mountScopeSummary } from './EnvironmentModals';
 
 export function EnvironmentResourcesGrid({
@@ -61,13 +63,28 @@ export function EnvironmentResourcesGrid({
   const renderHealthDot = (mountId: string) => {
     const item = healthByMountId.get(mountId);
     if (!item) return null;
-    const cls = item.status === 'ok' ? 'bg-emerald-400' : item.status === 'warn' ? 'bg-amber-400' : 'bg-rose-400';
+    const isOk = item.status === 'ok';
+    const isWarn = item.status === 'warn';
+    const dotCls = isOk ? 'bg-emerald-400' : isWarn ? 'bg-amber-400' : 'bg-rose-400';
+    const latCls =
+      !isOk
+        ? isWarn
+          ? 'text-amber-400'
+          : 'text-rose-400'
+        : item.latency_ms > 200
+        ? 'text-amber-400'
+        : 'text-emerald-500';
     return (
-      <AppTooltip content={`${item.detail}${item.latency_ms > 0 ? ` (\${item.latency_ms}ms)` : ''}`}>
-        <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-muted)] shrink-0">
-          <span className={`w-1.5 h-1.5 rounded-full ${cls}`} />
-          {item.latency_ms > 0 ? <span className="font-mono-num">{item.latency_ms}ms</span> : null}
-        </span>
+      <AppTooltip content={`${item.detail}${item.latency_ms > 0 ? ` (${item.latency_ms}ms)` : ''}`}>
+        <motion.span
+          initial={{ opacity: 0, scale: 0.88 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.18 }}
+          className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-[var(--bg-subtle)] text-[11px] shrink-0"
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${dotCls}`} />
+          {item.latency_ms > 0 ? <span className={`font-mono-num font-medium ${latCls}`}>{item.latency_ms}ms</span> : null}
+        </motion.span>
       </AppTooltip>
     );
   };
@@ -75,7 +92,7 @@ export function EnvironmentResourcesGrid({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Card 1: Multi-Repository Code Mounts */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col">
+      <SpotlightSurface className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col">
         <header className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FolderGit2 className="w-4 h-4 text-[var(--text-sub)]" />
@@ -174,10 +191,10 @@ export function EnvironmentResourcesGrid({
             </div>
           )}
         </div>
-      </section>
+      </SpotlightSurface>
 
       {/* Card 2: Datastores */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col">
+      <SpotlightSurface className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col">
         <header className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-[var(--text-sub)]" />
@@ -241,10 +258,10 @@ export function EnvironmentResourcesGrid({
             ))
           )}
         </div>
-      </section>
+      </SpotlightSurface>
 
       {/* Card 3: Services & SSH Hosts */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col">
+      <SpotlightSurface className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col">
         <header className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Server className="w-4 h-4 text-[var(--text-sub)]" />
@@ -316,10 +333,10 @@ export function EnvironmentResourcesGrid({
             ))
           )}
         </div>
-      </section>
+      </SpotlightSurface>
 
       {/* Card 4: Runtime Toolchains & Verification */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col justify-between">
+      <SpotlightSurface className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] flex flex-col justify-between">
         <div>
           <header className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -426,7 +443,7 @@ export function EnvironmentResourcesGrid({
             </div>
           )}
         </div>
-      </section>
+      </SpotlightSurface>
     </div>
   );
 }

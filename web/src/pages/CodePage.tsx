@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -27,7 +28,8 @@ import {
   type StructuredDiff,
   type Workspace,
 } from '../lib/api';
-import { AetherSelect, ConfirmAction, GlassCard, SegmentedTabs, useToast } from '../components/Primitives';
+import { AetherSelect, ConfirmAction, EASE_OUT_EXPO, GlassCard, SegmentedTabs, useToast } from '../components/Primitives';
+import { AnimatedNumber, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
 import { GitBranchSwitcher } from '../components/GitBranchSwitcher';
 import { CodeDiffViewer } from '../components/CodeDiffViewer';
 import { CodeGraphTab } from '../components/CodeGraphTab';
@@ -56,6 +58,7 @@ export function CodePage({
   hideBranchSwitcher?: boolean;
 }) {
   const toast = useToast();
+  const reduced = useReducedMotion();
   const [tab, setTab] = useState<CodeTab>(initialTab === 'rules' ? 'graph' : (initialTab ?? 'graph'));
   const [historyMode, setHistoryMode] = useState<HistoryMode>(initialHistoryMode ?? 'commits');
 
@@ -402,16 +405,22 @@ export function CodePage({
             key={m.id}
             type="button"
             onClick={() => setTab(m.id)}
-            className={`px-2.5 h-full rounded-[6px] inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`relative px-2.5 h-full rounded-[6px] inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
               act
-                ? 'bg-[var(--bg-surface-solid)] text-[var(--text-main)] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                ? 'text-[var(--text-main)] font-semibold'
                 : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
             }`}
           >
-            <span className={act ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'}>{m.icon}</span>
-            <span>{m.label}</span>
+            {act && (
+              <SlidingPill
+                layoutId="code-studio-mode-pill"
+                className="bg-[var(--bg-surface-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.06)] !rounded-[6px]"
+              />
+            )}
+            <span className={`relative z-10 ${act ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'}`}>{m.icon}</span>
+            <span className="relative z-10">{m.label}</span>
             {m.badge !== undefined && (
-              <span className="px-1 py-0.2 rounded text-[10px] font-mono-num bg-amber-500/20 text-amber-500">
+              <span className="relative z-10 px-1 py-0.2 rounded text-[10px] font-mono-num bg-amber-500/20 text-amber-500">
                 {m.badge}
               </span>
             )}
@@ -481,16 +490,19 @@ export function CodePage({
               <button
                 type="button"
                 onClick={() => setHistoryMode('working')}
-                className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                className={`relative px-3 py-1 rounded-md text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   historyMode === 'working'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                    ? 'text-[var(--text-main)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <FileCode2 className="w-3.5 h-3.5" />
-                工作区改动
+                {historyMode === 'working' && (
+                  <SlidingPill layoutId="code-history-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                )}
+                <FileCode2 className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">工作区改动</span>
                 {(dash?.dirty_files ?? 0) > 0 && (
-                  <span className="font-mono-num text-[10.5px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-500">
+                  <span className="relative z-10 font-mono-num text-[10.5px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-500">
                     {dash?.dirty_files}
                   </span>
                 )}
@@ -498,26 +510,32 @@ export function CodePage({
               <button
                 type="button"
                 onClick={() => setHistoryMode('commits')}
-                className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                className={`relative px-3 py-1 rounded-md text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   historyMode === 'commits'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                    ? 'text-[var(--text-main)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <GitCommitHorizontal className="w-3.5 h-3.5" />
-                提交历史
+                {historyMode === 'commits' && (
+                  <SlidingPill layoutId="code-history-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                )}
+                <GitCommitHorizontal className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">提交历史</span>
               </button>
               <button
                 type="button"
                 onClick={() => setHistoryMode('compare')}
-                className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                className={`relative px-3 py-1 rounded-md text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   historyMode === 'compare'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                    ? 'text-[var(--text-main)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <GitCompare className="w-3.5 h-3.5" />
-                分支对比
+                {historyMode === 'compare' && (
+                  <SlidingPill layoutId="code-history-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                )}
+                <GitCompare className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">分支对比</span>
               </button>
             </div>
 
@@ -721,29 +739,45 @@ export function CodePage({
           <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* 12-week cadence */}
-            <GlassCard className="lg:col-span-8 p-5 space-y-3">
+            <GlassCard spotlight className="lg:col-span-8 p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[14.5px] font-semibold">近 12 周提交节奏</span>
                 <span className="text-[12.5px] font-mono-num text-[var(--accent-primary)]">
-                  {dash?.total_known && <>当前分支 {dash.total_commits} 次提交 · </>}统计样本 {dash?.commits_sampled ?? 0} 条
+                  {dash?.total_known && (
+                    <>
+                      当前分支 <AnimatedNumber value={dash.total_commits} /> 次提交 ·{' '}
+                    </>
+                  )}
+                  统计样本 <AnimatedNumber value={dash?.commits_sampled ?? 0} /> 条
                 </span>
               </div>
               <div className="grid grid-cols-12 gap-2 h-32 items-end pt-3">
-                {(dash?.weekly ?? []).map((w) => {
+                {(dash?.weekly ?? []).map((w, idx) => {
                   const pct = Math.max(8, Math.round((w.count / maxWeek) * 100));
+                  const isPeak = w.count > maxWeek * 0.7;
                   return (
                     <div key={w.label} className="h-full flex flex-col items-center justify-end gap-1 group">
-                      <span className="text-[10px] font-mono-num text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition">
+                      <span className="text-[10px] font-mono-num text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity">
                         {w.count}
                       </span>
-                      <div
+                      <motion.div
+                        initial={reduced ? false : { scaleY: 0, opacity: 0.4 }}
+                        animate={{ scaleY: 1, opacity: w.count === 0 ? 0.14 : 0.88 }}
+                        transition={{
+                          duration: 0.42,
+                          delay: Math.min(idx * 0.025, 0.28),
+                          ease: EASE_OUT_EXPO,
+                        }}
                         title={`${w.label}: ${w.count} 次提交`}
-                        className="w-full rounded-t-md transition-[height,opacity,filter] duration-200 group-hover:brightness-115"
+                        className="w-full rounded-t-md transition-[filter,transform] duration-150 group-hover:brightness-115 group-hover:scale-y-[1.03]"
                         style={{
                           height: `${w.count === 0 ? 6 : pct}%`,
-                          background:
-                            w.count > maxWeek * 0.7 ? 'var(--accent-indigo)' : 'var(--accent-primary)',
-                          opacity: w.count === 0 ? 0.14 : 0.82,
+                          transformOrigin: 'bottom',
+                          background: isPeak ? 'var(--accent-indigo)' : 'var(--accent-primary)',
+                          boxShadow:
+                            w.count > 0
+                              ? 'inset 0 1px 0 rgba(255,255,255,0.28)'
+                              : undefined,
                         }}
                       />
                     </div>
@@ -759,13 +793,13 @@ export function CodePage({
             </GlassCard>
 
             {/* Contributors */}
-            <GlassCard className="lg:col-span-4 p-5 space-y-3">
+            <GlassCard spotlight className="lg:col-span-4 p-5 space-y-3">
               <div className="text-[14.5px] font-semibold">贡献者分布</div>
               {(dash?.contributors ?? []).length === 0 ? (
                 <div className="text-[13px] text-[var(--text-muted)]">暂无记录</div>
               ) : (
                 <div className="space-y-2">
-                  {dash!.contributors.slice(0, 6).map((c) => (
+                  {dash!.contributors.slice(0, 6).map((c, idx) => (
                     <button
                       key={c.author}
                       type="button"
@@ -782,8 +816,15 @@ export function CodePage({
                         <span className="font-mono-num text-[var(--text-muted)] shrink-0">{c.count}</span>
                       </div>
                       <div className="h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
+                        <motion.div
+                          initial={reduced ? false : { scaleX: 0 }}
+                          animate={{ scaleX: 1 }}
+                          transition={{
+                            duration: 0.46,
+                            delay: Math.min(idx * 0.04, 0.24),
+                            ease: EASE_OUT_EXPO,
+                          }}
+                          className="h-full rounded-full origin-left"
                           style={{
                             width: `${Math.round((c.count / maxContrib) * 100)}%`,
                             background: 'var(--accent-primary)',
@@ -809,22 +850,23 @@ export function CodePage({
               ) : (
                 <div className="space-y-2">
                   {hotFiles.slice(0, 10).map((item) => (
-                    <button
-                      key={item.path}
-                      type="button"
-                      onClick={() => openSingleFileHistory(item.path)}
-                      className="w-full text-left p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition cursor-pointer space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-code text-[12.5px] font-semibold text-[var(--text-main)] truncate">
-                          {item.path}
-                        </span>
-                        <span className="font-mono-num text-[11.5px] px-2 py-0.5 rounded-md bg-amber-500/12 text-amber-500 shrink-0">
-                          近期修改 {item.count} 次
-                        </span>
-                      </div>
-                      <div className="text-[12px] text-[var(--text-muted)] truncate">{item.last_message}</div>
-                    </button>
+                    <SpotlightSurface key={item.path} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition">
+                      <button
+                        type="button"
+                        onClick={() => openSingleFileHistory(item.path)}
+                        className="w-full text-left p-3 cursor-pointer space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-code text-[12.5px] font-semibold text-[var(--text-main)] truncate">
+                            {item.path}
+                          </span>
+                          <span className="font-mono-num text-[11.5px] px-2 py-0.5 rounded-md bg-amber-500/12 text-amber-500 shrink-0">
+                            近期修改 {item.count} 次
+                          </span>
+                        </div>
+                        <div className="text-[12px] text-[var(--text-muted)] truncate">{item.last_message}</div>
+                      </button>
+                    </SpotlightSurface>
                   ))}
                 </div>
               )}
@@ -841,7 +883,7 @@ export function CodePage({
               ) : (
                 <div className="space-y-2">
                   {dash!.cochanges.slice(0, 10).map((c) => (
-                    <div
+                    <SpotlightSurface
                       key={c.file_a + c.file_b}
                       className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-1.5"
                     >
@@ -868,7 +910,7 @@ export function CodePage({
                           {c.file_b}
                         </button>
                       </div>
-                    </div>
+                    </SpotlightSurface>
                   ))}
                 </div>
               )}

@@ -1,13 +1,11 @@
 import { TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   ArrowUpRight,
   BarChart3,
   Bot,
-  Check,
-  Copy,
   Layers,
   ShieldCheck,
   Zap,
@@ -37,6 +35,7 @@ import {
 import { BrandMark } from '../components/BrandMark';
 import { AmbientDeckOverlay } from '../components/AmbientEffect';
 import { MCPAnalyticsView } from '../components/MCPAnalyticsView';
+import { AnimatedNumber, MorphCopyIcon, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
 
 const CATEGORY_COLOR: Record<string, string> = {
   code: 'bg-indigo-500',
@@ -111,50 +110,73 @@ function extractWireBadge(summary?: string): { label: string; cls: string } | nu
 }
 
 /**
- * Luminous Optical Fiber Connector between Agent -> Core -> Target.
+ * Magic UI-inspired Bidirectional Dual-Arc AnimatedBeam (Request top arc + Response bottom arc).
  */
 function OpticalBeam({
   color,
   delayed = false,
-  id,
+  id = 'beam',
 }: {
   color: string;
   delayed?: boolean;
-  id: string;
+  id?: string;
 }) {
+  const fwdId = `magic-fwd-${id}`;
+  const revId = `magic-rev-${id}`;
+  const returnColor = 'var(--accent-primary)';
   return (
-    <div className="hidden sm:flex items-center w-14 xl:w-[68px] h-5 shrink-0 relative overflow-hidden" aria-hidden="true">
-      <svg viewBox="0 0 68 20" className="w-full h-full overflow-visible">
+    <div className="hidden sm:flex flex-1 min-w-[40px] h-7 items-center px-1" aria-hidden="true">
+      <svg className="w-full h-full overflow-visible" viewBox="0 0 180 28" preserveAspectRatio="none">
         <defs>
-          <linearGradient id={`comet-grad-${id}`} x1="0%" y1="0%" x2="100%" y2="0%">
+          <linearGradient id={fwdId} x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stopColor={color} stopOpacity="0" />
-            <stop offset="72%" stopColor={color} stopOpacity="0.65" />
-            <stop offset="100%" stopColor={color} stopOpacity="1" />
+            <stop offset="55%" stopColor={color} stopOpacity="0.95" />
+            <stop offset="100%" stopColor="var(--accent-cyan)" stopOpacity="1" />
           </linearGradient>
-          <clipPath id={`beam-clip-${id}`}>
-            <rect x="4" y="0" width="60" height="20" />
-          </clipPath>
+          <linearGradient id={revId} x1="100%" y1="0%" x2="0%" y2="0%">
+            <stop offset="0%" stopColor="var(--accent-cyan)" stopOpacity="0" />
+            <stop offset="55%" stopColor="var(--accent-cyan)" stopOpacity="0.85" />
+            <stop offset="100%" stopColor={returnColor} stopOpacity="0.95" />
+          </linearGradient>
         </defs>
 
-        <line x1="4" y1="10" x2="64" y2="10" stroke="var(--border-bright)" strokeWidth="1.2" opacity="0.55" />
-        <circle cx="4" cy="10" r="2" fill="var(--bg-surface-solid)" stroke={color} strokeWidth="1.2" opacity="0.85" />
+        {/* Top arc: Request (Agent -> Core -> Tool) */}
         <path
-          d="M60 7 L64 10 L60 13"
+          d="M2 12 Q 90 2, 178 12"
           fill="none"
-          stroke={color}
-          strokeWidth="1.35"
+          stroke="var(--border-bright)"
+          strokeOpacity="0.55"
+          strokeWidth="1.2"
+          vectorEffect="non-scaling-stroke"
+        />
+        <path
+          d="M2 12 Q 90 2, 178 12"
+          fill="none"
+          stroke={`url(#${fwdId})`}
+          strokeWidth="2.1"
           strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity="0.75"
+          vectorEffect="non-scaling-stroke"
+          className={`magic-beam-fwd ${delayed ? 'magic-beam-delayed' : ''}`}
         />
 
-        <g clipPath={`url(#beam-clip-${id})`}>
-          <g className={delayed ? 'optical-comet-delayed' : 'optical-comet'}>
-            <rect x="0" y="9" width="26" height="2" rx="1" fill={`url(#comet-grad-${id})`} />
-            <circle cx="26" cy="10" r="4.2" fill={color} opacity="0.22" />
-            <circle cx="26" cy="10" r="2" fill={color} />
-          </g>
-        </g>
+        {/* Bottom arc: Response (Tool -> Core -> Agent) */}
+        <path
+          d="M2 16 Q 90 26, 178 16"
+          fill="none"
+          stroke="var(--border-bright)"
+          strokeOpacity="0.55"
+          strokeWidth="1.2"
+          vectorEffect="non-scaling-stroke"
+        />
+        <path
+          d="M2 16 Q 90 26, 178 16"
+          fill="none"
+          stroke={`url(#${revId})`}
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+          className={`magic-beam-rev ${delayed ? 'magic-beam-delayed' : ''}`}
+        />
       </svg>
     </div>
   );
@@ -221,11 +243,12 @@ function MicroSparkline({
 }
 
 /**
- * Calm, Vercel-style smooth spline area chart for call activity.
- * Looks balanced and refined even with sparse local-gateway traffic.
+ * EvilCharts-inspired smooth spline area chart with subtle diagonal hatch texture,
+ * luminous curve draw-in, and pointer-following floating telemetry pill.
  */
-function SmoothTrendChart({ buckets }: { buckets: AnalyticsBucket[] }) {
+function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; rangeKey: string }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const reduced = useReducedMotion();
 
   const safeBuckets = useMemo(() => {
     if (buckets && buckets.length > 0) return buckets;
@@ -275,20 +298,36 @@ function SmoothTrendChart({ buckets }: { buckets: AnalyticsBucket[] }) {
       : '';
 
   const hovered = hoverIdx !== null ? pts[hoverIdx] : null;
+  const hoveredLeftPct = hovered ? (hovered.x / w) * 100 : 0;
+  const tooltipAlign =
+    hoveredLeftPct < 18 ? 'translateX(0%)' : hoveredLeftPct > 82 ? 'translateX(-100%)' : 'translateX(-50%)';
   const midIdx = Math.floor(safeBuckets.length / 2);
 
   return (
     <div className="flex-1 min-h-[180px] flex flex-col justify-between gap-2.5">
       <div className="relative flex-1 min-h-[144px]" onMouseLeave={() => setHoverIdx(null)}>
-        {/* Hover telemetry pill */}
-        {hovered && (
-          <div className="pointer-events-none absolute top-0 left-0 z-20 inline-flex items-center gap-2.5 px-2.5 py-1 rounded-lg border border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/95 shadow-sm font-mono-num text-[11.5px]">
-            <span className="text-[var(--text-main)] font-medium">{hovered.b.label}</span>
-            <span className="text-emerald-500">放行 {hovered.b.allow}</span>
-            {hovered.b.deny > 0 && <span className="text-rose-400">拦截 {hovered.b.deny}</span>}
-            {hovered.b.error > 0 && <span className="text-amber-500">异常 {hovered.b.error}</span>}
-          </div>
-        )}
+        {/* Pointer-following floating telemetry pill */}
+        <AnimatePresence>
+          {hovered && (
+            <motion.div
+              key="trend-tooltip"
+              initial={{ opacity: 0, y: 4, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 3, scale: 0.97 }}
+              transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
+              style={{
+                left: `${Math.min(98, Math.max(2, hoveredLeftPct))}%`,
+                transform: tooltipAlign,
+              }}
+              className="pointer-events-none absolute top-0 z-20 inline-flex items-center gap-2.5 px-2.5 py-1 rounded-lg border border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/95 backdrop-blur-md shadow-md font-mono-num text-[11.5px] whitespace-nowrap transition-[left] duration-150 ease-out"
+            >
+              <span className="text-[var(--text-main)] font-medium">{hovered.b.label}</span>
+              <span className="text-emerald-500">放行 {hovered.b.allow}</span>
+              {hovered.b.deny > 0 && <span className="text-rose-400">拦截 {hovered.b.deny}</span>}
+              {hovered.b.error > 0 && <span className="text-amber-500">异常 {hovered.b.error}</span>}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <svg
           viewBox={`0 0 ${w} ${h}`}
@@ -297,8 +336,31 @@ function SmoothTrendChart({ buckets }: { buckets: AnalyticsBucket[] }) {
         >
           <defs>
             <linearGradient id="overview-trend-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity={hasAny ? 0.2 : 0.04} />
+              <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity={hasAny ? 0.22 : 0.04} />
+              <stop offset="72%" stopColor="var(--accent-primary)" stopOpacity={hasAny ? 0.05 : 0.01} />
               <stop offset="100%" stopColor="var(--accent-primary)" stopOpacity="0" />
+            </linearGradient>
+            <pattern
+              id="overview-trend-hatch"
+              width="7"
+              height="7"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(42)"
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="7"
+                stroke="var(--accent-primary)"
+                strokeWidth="1"
+                strokeOpacity={hasAny ? 0.14 : 0}
+              />
+            </pattern>
+            <linearGradient id="overview-crosshair-grad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity="0.15" />
+              <stop offset="50%" stopColor="var(--accent-primary)" stopOpacity="0.65" />
+              <stop offset="100%" stopColor="var(--accent-primary)" stopOpacity="0.1" />
             </linearGradient>
           </defs>
 
@@ -319,16 +381,42 @@ function SmoothTrendChart({ buckets }: { buckets: AnalyticsBucket[] }) {
             );
           })}
 
-          {areaPath && <path d={areaPath} fill="url(#overview-trend-area)" />}
+          {areaPath && (
+            <>
+              <motion.path
+                key={`area-${rangeKey}`}
+                d={areaPath}
+                fill="url(#overview-trend-area)"
+                initial={reduced ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+              />
+              {hasAny && (
+                <motion.path
+                  key={`hatch-${rangeKey}`}
+                  d={areaPath}
+                  fill="url(#overview-trend-hatch)"
+                  initial={reduced ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
+                />
+              )}
+            </>
+          )}
+
           {curvePath && (
-            <path
+            <motion.path
+              key={`curve-${rangeKey}`}
               d={curvePath}
               fill="none"
               stroke="var(--accent-primary)"
               strokeWidth={hasAny ? '2' : '1.2'}
               vectorEffect="non-scaling-stroke"
               strokeLinecap="round"
-              opacity={hasAny ? 0.95 : 0.35}
+              className={hasAny ? 'trend-line-glow' : undefined}
+              initial={reduced ? false : { pathLength: 0, opacity: 0.35 }}
+              animate={{ pathLength: 1, opacity: hasAny ? 0.96 : 0.35 }}
+              transition={{ duration: 0.62, ease: EASE_OUT_EXPO }}
             />
           )}
 
@@ -338,10 +426,9 @@ function SmoothTrendChart({ buckets }: { buckets: AnalyticsBucket[] }) {
               y1={padT}
               x2={hovered.x}
               y2={padT + innerH}
-              stroke="var(--border-bright)"
-              strokeWidth="1"
+              stroke="url(#overview-crosshair-grad)"
+              strokeWidth="1.25"
               vectorEffect="non-scaling-stroke"
-              strokeDasharray="2 3"
             />
           )}
 
@@ -433,6 +520,8 @@ export function OverviewPage({
     setEnvironments(envs ?? []);
   }, [workspaceId]);
 
+  const [freshLogIds, setFreshLogIds] = useState<Set<number>>(() => new Set());
+
   useEffect(() => {
     if (!workspaceId) return;
     let alive = true;
@@ -445,6 +534,20 @@ export function OverviewPage({
         const rec = parsed.payload as AuditLog;
         if (!rec) return;
         setLiveLogs((prev) => [rec, ...prev].slice(0, 30));
+        setFreshLogIds((prev) => {
+          const next = new Set(prev);
+          next.add(rec.id);
+          return next;
+        });
+        setTimeout(() => {
+          if (!alive) return;
+          setFreshLogIds((prev) => {
+            if (!prev.has(rec.id)) return prev;
+            const next = new Set(prev);
+            next.delete(rec.id);
+            return next;
+          });
+        }, 1200);
         setData((prev) =>
           prev
             ? {
@@ -500,6 +603,10 @@ export function OverviewPage({
   };
 
   const lockedEnvCount = useMemo(() => environments.filter((e) => e.read_only_locked).length, [environments]);
+  const activeEnv = useMemo(
+    () => environments.find((e) => e.is_active) || environments[0] || null,
+    [environments]
+  );
 
   const filteredLogs = useMemo(() => {
     if (logFilter === 'all') return liveLogs;
@@ -584,13 +691,14 @@ export function OverviewPage({
                 key={r.id}
                 type="button"
                 onClick={() => setRange(r.id)}
-                className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
                   range === r.id
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
+                    ? 'text-[var(--accent-primary)] font-semibold'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
-                {r.label}
+                {range === r.id && <SlidingPill layoutId="overview-range-pill" className="bg-[var(--accent-soft)]" />}
+                <span className="relative z-10">{r.label}</span>
               </button>
             ))}
           </div>
@@ -656,8 +764,12 @@ export function OverviewPage({
                               </span>
                             </div>
                             <div className="h-1 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${CATEGORY_COLOR[t.category] ?? 'bg-sky-400'}`}
+                              <motion.div
+                                key={`${range}-${t.tool_name}`}
+                                initial={{ scaleX: 0 }}
+                                animate={{ scaleX: 1 }}
+                                transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+                                className={`h-full rounded-full origin-left ${CATEGORY_COLOR[t.category] ?? 'bg-sky-400'}`}
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
@@ -736,29 +848,18 @@ export function OverviewPage({
       ) : (
         <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-y-auto xl:overflow-hidden pr-0.5">
           {/* =================================================================
-              LAYER 1: Live Optical Flow Deck (Agent ──► Devgent Core ──► Tool)
+              LAYER 1: 7:5 Aligned Dual Header Deck (Pipeline + Gateway Status)
               ================================================================= */}
-          <div className="shrink-0 relative telemetry-deck rounded-2xl border border-[var(--border-subtle)] shadow-[var(--card-shadow)] overflow-hidden">
-            <AmbientDeckOverlay />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px]"
-              style={{
-                background:
-                  'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent-primary) 55%, transparent) 25%, color-mix(in srgb, var(--accent-emerald) 45%, transparent) 75%, transparent 100%)',
-              }}
-            />
-            <div className="relative z-10 px-4 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5 min-w-0 flex-wrap sm:flex-nowrap">
+          <div className="shrink-0 grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+            {/* Left 7 cols: Elastic Optical Flow Pipeline (aligned with Trend card below) */}
+            <div className="xl:col-span-7 relative telemetry-deck rounded-2xl border border-[var(--border-subtle)] shadow-[var(--card-shadow)] overflow-hidden flex items-center">
+              <AmbientDeckOverlay />
+              <div className="relative z-10 w-full px-4 py-3 flex items-center gap-1.5 min-w-0 flex-wrap sm:flex-nowrap">
                 <button
                   type="button"
                   onClick={() => onNavigate('access')}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/90 text-[12.5px] font-medium transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)]/80 text-[12.5px] font-medium transition-colors cursor-pointer shrink-0"
                 >
-                  <span className="w-6 h-6 rounded-lg bg-sky-500/12 border border-sky-500/25 flex items-center justify-center text-sky-400 shrink-0">
-                    <Bot className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="max-w-[148px] truncate text-[var(--text-main)]">{activeAgentLabel}</span>
                   <span className="relative flex h-2 w-2 shrink-0">
                     {(onlineAgents.length > 0 || latest) && (
                       <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
@@ -769,35 +870,17 @@ export function OverviewPage({
                       }`}
                     />
                   </span>
+                  <Bot className="w-3.5 h-3.5 text-[var(--text-sub)] shrink-0" />
+                  <span className="max-w-[138px] truncate text-[var(--text-main)]">{activeAgentLabel}</span>
                 </button>
 
                 <OpticalBeam color={beam1Color} id="in" />
 
-                <div className="cyber-core-node inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--bg-surface-solid)] shrink-0">
-                  <BrandMark size={20} />
-                  <div className="leading-tight">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[12.5px] font-semibold tracking-tight text-[var(--text-main)]">
-                        Devgent Core
-                      </span>
-                      <span className="px-1.5 py-0.2 rounded bg-[var(--accent-soft)] font-code text-[10px] text-[var(--accent-primary)]">
-                        AES-256
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={copyEndpoint}
-                      title="复制 MCP 地址"
-                      className="inline-flex items-center gap-1 font-code text-[11px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
-                    >
-                      <span>{window.location.host}/mcp</span>
-                      {copiedEndpoint ? (
-                        <Check className="w-2.5 h-2.5 text-emerald-500" />
-                      ) : (
-                        <Copy className="w-2.5 h-2.5 opacity-60" />
-                      )}
-                    </button>
-                  </div>
+                <div className="cyber-core-node inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--bg-surface-solid)] shrink-0">
+                  <BrandMark size={18} />
+                  <span className="text-[12.5px] font-semibold tracking-tight text-[var(--text-main)]">
+                    Devgent Core
+                  </span>
                 </div>
 
                 <OpticalBeam color={beam2Color} delayed id="out" />
@@ -810,12 +893,10 @@ export function OverviewPage({
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
                     onClick={() => setSelectedAudit(latest)}
-                    className={`min-w-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    className={`min-w-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
                       decisionIsDeny
-                        ? 'border-rose-500/40 bg-rose-500/[0.07] hover:border-rose-400/70'
-                        : decisionIsErr
-                        ? 'border-amber-500/40 bg-amber-500/[0.07] hover:border-amber-400/70'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/90 hover:border-[var(--border-bright)]'
+                        ? 'border-rose-500/35 bg-rose-500/[0.06] hover:border-rose-400/60'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/80 hover:border-[var(--border-bright)]'
                     }`}
                   >
                     <span
@@ -825,7 +906,11 @@ export function OverviewPage({
                     />
                     <span
                       className={`font-code text-[12.5px] font-medium shrink-0 ${
-                        decisionIsDeny ? 'text-rose-400' : 'text-[var(--accent-cyan)]'
+                        decisionIsDeny
+                          ? 'text-rose-500'
+                          : decisionIsErr
+                          ? 'text-amber-500'
+                          : 'text-[var(--text-main)]'
                       }`}
                     >
                       {latest.tool_name}
@@ -837,11 +922,6 @@ export function OverviewPage({
                         {latestWire.label}
                       </span>
                     )}
-                    {latest.target && (
-                      <span className="font-code text-[12px] text-[var(--text-main)] truncate max-w-[164px]">
-                        {latest.target}
-                      </span>
-                    )}
                     <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] shrink-0">
                       {latest.latency_ms}ms
                     </span>
@@ -851,34 +931,84 @@ export function OverviewPage({
                   <button
                     type="button"
                     onClick={() => onNavigate('access')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/65 text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:border-[var(--accent-primary)] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] bg-[var(--bg-subtle)]/65 text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:border-[var(--accent-primary)] transition-colors cursor-pointer shrink-0"
                   >
                     <span>待命 · 接入客户端</span>
                     <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                   </button>
                 )}
               </div>
+            </div>
 
-              <div className="flex items-center gap-2 shrink-0 xl:border-l xl:border-[var(--border-subtle)] xl:pl-3">
-                {exposure && (
+            {/* Right 5 cols: Gateway Endpoint, Active Env & Exposure Strategy (aligned with Live Stream below) */}
+            <div className="xl:col-span-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] px-4 py-2.5 flex items-center justify-between gap-3 min-w-0">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={copyEndpoint}
+                    title="复制 MCP 地址"
+                    className="inline-flex items-center gap-1.5 font-code text-[12.5px] font-medium text-[var(--text-main)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer truncate"
+                  >
+                    <span className="truncate">{window.location.host}/mcp</span>
+                    <MorphCopyIcon
+                      copied={copiedEndpoint}
+                      className="w-3 h-3 text-[var(--text-muted)]"
+                      checkClassName="text-emerald-500"
+                    />
+                  </button>
+                  <span className="px-1.5 py-0.2 rounded bg-[var(--accent-soft)] font-code text-[10px] font-medium text-[var(--accent-primary)] shrink-0">
+                    AES-256
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)] truncate">
+                  {activeEnv && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('environments')}
+                        className="inline-flex items-center gap-1 hover:text-[var(--text-main)] transition-colors cursor-pointer truncate"
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            activeEnv.read_only_locked ? 'bg-amber-400' : 'bg-emerald-500'
+                          }`}
+                        />
+                        <span className="truncate">{activeEnv.name}</span>
+                      </button>
+                      <span>·</span>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => onNavigate('access')}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--accent-border)] bg-[var(--bg-surface-solid)]/80 text-[12px] transition-colors cursor-pointer"
+                    className="hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0 font-mono-num"
                   >
-                    <Zap className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                    <span className="font-medium text-[var(--text-main)]">{EXPOSURE_MODE_LABEL[exposure.mode]}</span>
-                    <span className="font-mono-num text-[var(--text-muted)]">
-                      {exposure.exposed_count}/{exposure.total_available}
-                    </span>
-                    {schemaSavePct > 0 && (
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-500/12 text-emerald-500 font-mono-num text-[11px] font-semibold">
-                        -{schemaSavePct}%
-                      </span>
-                    )}
+                    {onlineAgents.length > 0
+                      ? `${onlineAgents.length} 客户端在线`
+                      : `${runtimeAgents.length} 已接入客户端`}
                   </button>
-                )}
+                </div>
               </div>
+
+              {exposure && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('access')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)]/80 text-[12px] transition-colors cursor-pointer shrink-0"
+                >
+                  <Zap className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                  <span className="font-medium text-[var(--text-main)]">{EXPOSURE_MODE_LABEL[exposure.mode]}</span>
+                  <span className="font-mono-num text-[var(--text-muted)]">
+                    {exposure.exposed_count}/{exposure.total_available}
+                  </span>
+                  {schemaSavePct > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/12 text-emerald-500 font-mono-num text-[11px] font-semibold">
+                      -{schemaSavePct}%
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
@@ -886,19 +1016,21 @@ export function OverviewPage({
               LAYER 2: Unified 4-Column Hairline Telemetry Rail
               ================================================================= */}
           <div className="shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)] overflow-hidden">
-            <div className="px-5 py-4 flex flex-col justify-between gap-2">
+            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                 <span>MCP 调用（{range}）</span>
-                <span className="font-mono-num text-emerald-500 font-medium">放行 {allowRate}%</span>
+                <span className="font-mono-num text-emerald-500 font-medium">
+                  放行 <AnimatedNumber value={allowRate} />%
+                </span>
               </div>
               <div className="flex items-end justify-between gap-2">
                 <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
-                  {totalRangeCalls.toLocaleString()}
+                  <AnimatedNumber value={totalRangeCalls} />
                 </div>
                 <MicroSparkline buckets={ana?.buckets ?? []} stroke="var(--accent-primary)" id="calls" />
               </div>
               <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                <span>今日 {stats.total_today.toLocaleString()}</span>
+                <span>今日 <AnimatedNumber value={stats.total_today} /></span>
                 <span>
                   {(ana?.error_calls ?? 0) > 0 ? (
                     <span className="text-amber-500">{ana?.error_calls} 异常</span>
@@ -907,9 +1039,9 @@ export function OverviewPage({
                   )}
                 </span>
               </div>
-            </div>
+            </SpotlightSurface>
 
-            <div className="px-5 py-4 flex flex-col justify-between gap-2">
+            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                 <span>上下文载荷</span>
                 <span className="font-mono-num text-emerald-500 font-medium">
@@ -922,7 +1054,7 @@ export function OverviewPage({
               </div>
               <div className="flex items-end justify-between gap-2">
                 <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
-                  {fmtTokens(ana?.total_est_tokens ?? 0)}
+                  <AnimatedNumber value={ana?.total_est_tokens ?? 0} format={fmtTokens} />
                   <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">tok</span>
                 </div>
                 <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 font-code text-[10.5px] text-emerald-500">
@@ -939,9 +1071,9 @@ export function OverviewPage({
                   明细 →
                 </button>
               </div>
-            </div>
+            </SpotlightSurface>
 
-            <div className="px-5 py-4 flex flex-col justify-between gap-2">
+            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                 <span>P95 延迟</span>
                 <span className="font-mono-num text-sky-400 font-medium">
@@ -950,7 +1082,7 @@ export function OverviewPage({
               </div>
               <div className="flex items-end justify-between gap-2">
                 <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
-                  {ana?.p95_latency_ms ?? 0}
+                  <AnimatedNumber value={ana?.p95_latency_ms ?? 0} />
                   <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">ms</span>
                 </div>
                 <div className="flex items-center gap-[3px] pb-1" title={`缓存命中率 ${cacheHitRate}%`}>
@@ -968,12 +1100,12 @@ export function OverviewPage({
                 </div>
               </div>
               <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                <span>均值 {ana?.avg_latency_ms ?? 0} ms</span>
-                <span>命中 {(cacheStats?.hits ?? 0).toLocaleString()}</span>
+                <span>均值 <AnimatedNumber value={ana?.avg_latency_ms ?? 0} /> ms</span>
+                <span>命中 <AnimatedNumber value={cacheStats?.hits ?? 0} /></span>
               </div>
-            </div>
+            </SpotlightSurface>
 
-            <div className="px-5 py-4 flex flex-col justify-between gap-2">
+            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                 <span>安全策略</span>
                 <span
@@ -986,7 +1118,7 @@ export function OverviewPage({
               </div>
               <div className="flex items-end justify-between gap-2">
                 <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
-                  {(ana?.masked_hits ?? 0).toLocaleString()}
+                  <AnimatedNumber value={ana?.masked_hits ?? 0} />
                   <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">脱敏</span>
                 </div>
                 <ShieldCheck
@@ -999,7 +1131,7 @@ export function OverviewPage({
                 <span>只读环境 {lockedEnvCount}</span>
                 <span>令牌 {counts.active_tokens}</span>
               </div>
-            </div>
+            </SpotlightSurface>
           </div>
 
           {/* =================================================================
@@ -1027,7 +1159,7 @@ export function OverviewPage({
 
               {/* Upper Smooth Spline Area Chart */}
               <div className="flex-1 min-h-0 px-5 pt-4 pb-3 flex flex-col">
-                <SmoothTrendChart buckets={ana?.buckets ?? []} />
+                <SmoothTrendChart buckets={ana?.buckets ?? []} rangeKey={`${range}-${workspaceId}`} />
               </div>
 
               {/* Lower Hairline Split: Top Tools | Connected Clients */}
@@ -1066,8 +1198,12 @@ export function OverviewPage({
                               </span>
                             </div>
                             <div className="h-1 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${CATEGORY_COLOR[t.category] ?? 'bg-sky-400'}`}
+                              <motion.div
+                                key={`${range}-${t.tool_name}`}
+                                initial={{ scaleX: 0 }}
+                                animate={{ scaleX: 1 }}
+                                transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+                                className={`h-full rounded-full origin-left ${CATEGORY_COLOR[t.category] ?? 'bg-sky-400'}`}
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
@@ -1142,13 +1278,16 @@ export function OverviewPage({
                         key={f.id}
                         type="button"
                         onClick={() => setLogFilter(f.id)}
-                        className={`px-1.5 py-0.5 rounded-md transition-colors cursor-pointer ${
+                        className={`relative px-1.5 py-0.5 rounded-md transition-colors cursor-pointer ${
                           logFilter === f.id
-                            ? 'bg-[var(--bg-surface-solid)] text-[var(--text-main)] font-medium shadow-xs'
+                            ? 'text-[var(--text-main)] font-medium'
                             : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                         }`}
                       >
-                        {f.label}
+                        {logFilter === f.id && (
+                          <SlidingPill layoutId="overview-logfilter-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                        )}
+                        <span className="relative z-10">{f.label}</span>
                       </button>
                     ))}
                   </div>
@@ -1178,18 +1317,24 @@ export function OverviewPage({
               ) : (
                 <div className="relative flex-1 min-h-0">
                   <div className="xl:absolute xl:inset-0 overflow-y-auto divide-y divide-[var(--border-subtle)]/75 max-h-[520px] xl:max-h-none pb-5">
-                    {filteredLogs.slice(0, 20).map((log) => {
-                      const wire = extractWireBadge(log.privacy_summary);
-                      return (
-                        <motion.button
-                          key={log.id}
-                          type="button"
-                          initial={{ opacity: 0.7 }}
-                          animate={{ opacity: 1 }}
-                          transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-                          onClick={() => setSelectedAudit(log)}
-                          className="w-full px-5 py-3 text-left hover:bg-[var(--bg-hover)]/75 transition-colors cursor-pointer space-y-1"
-                        >
+                    <AnimatePresence initial={false}>
+                      {filteredLogs.slice(0, 20).map((log) => {
+                        const wire = extractWireBadge(log.privacy_summary);
+                        const isFresh = freshLogIds.has(log.id);
+                        return (
+                          <motion.button
+                            key={log.id}
+                            layout="position"
+                            type="button"
+                            initial={{ opacity: 0, y: -10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                            onClick={() => setSelectedAudit(log)}
+                            className={`w-full px-5 py-3 text-left hover:bg-[var(--bg-hover)]/75 transition-colors duration-300 cursor-pointer space-y-1 ${
+                              isFresh ? 'bg-emerald-500/[0.07]' : ''
+                            }`}
+                          >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <span
@@ -1247,9 +1392,10 @@ export function OverviewPage({
                               <span>{fmtRelativeTime(log.ts)}</span>
                             </span>
                           </div>
-                        </motion.button>
-                      );
-                    })}
+                          </motion.button>
+                        );
+                      })}
+                    </AnimatePresence>
                   </div>
                   <div
                     aria-hidden="true"
