@@ -84,7 +84,10 @@ func TestEnvironmentsInheritanceCloneAndCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Auto-bootstrap `local` environment migrates legacy binding & .env group
+	// 2. Explicit bootstrap helper migrates legacy binding & .env group into `local`
+	if _, err := st.EnsureWorkspaceDefaultEnvironment(ws.ID); err != nil {
+		t.Fatal(err)
+	}
 	localEnv, err := st.ResolveWorkspaceEnvironment(ws.ID, "")
 	if err != nil {
 		t.Fatal(err)

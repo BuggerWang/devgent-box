@@ -278,14 +278,6 @@ CREATE INDEX IF NOT EXISTS idx_env_mounts_env ON environment_mounts(env_id, slot
 
 	// Normalize legacy verbose default label if unmodified
 	_, _ = s.db.Exec(`UPDATE environments SET name = '本地开发' WHERE slug = 'local' AND name = '本地开发 (Local)'`)
-
-	// Auto-bootstrap default `local` environment for every existing workspace that has 0 environments yet.
-	wss, err := s.ListWorkspaces()
-	if err == nil {
-		for _, ws := range wss {
-			_, _ = s.EnsureWorkspaceDefaultEnvironment(ws.ID)
-		}
-	}
 	return nil
 }
 
@@ -1014,9 +1006,6 @@ func (s *Store) loadAssetCatalogLookup(workspaceID string) assetCatalogLookup {
 
 // ListResolvedEnvironments returns all environments in a workspace with inheritance and effective policies materialized.
 func (s *Store) ListResolvedEnvironments(workspaceID string) ([]ResolvedEnvironment, error) {
-	if _, err := s.EnsureWorkspaceDefaultEnvironment(workspaceID); err != nil {
-		return nil, err
-	}
 	rawEnvs, err := s.listRawEnvironments(workspaceID)
 	if err != nil {
 		return nil, err
@@ -1326,11 +1315,6 @@ func fallbackFreeDevProfile() PolicyProfile {
 
 func (s *Store) CreateEnvironment(e Environment) (*ResolvedEnvironment, error) {
 	e.WorkspaceID = strings.TrimSpace(e.WorkspaceID)
-	if e.WorkspaceID != "" {
-		if _, err := s.EnsureWorkspaceDefaultEnvironment(e.WorkspaceID); err != nil {
-			return nil, err
-		}
-	}
 	slug, err := NormalizeEnvSlug(e.Slug)
 	if err != nil {
 		return nil, err
@@ -1497,13 +1481,18 @@ func (s *Store) DeleteEnvironment(envID string) error {
 	if err != nil || cur == nil {
 		return nil
 	}
-	rawEnvs, err := s.listRawEnvironments(cur.WorkspaceID)
+	rows, err := s.db.Query(`SELECT id FROM environments ORDER BY is_active DESC, created_at ASC`)
 	if err != nil {
 		return err
 	}
-	if len(rawEnvs) <= 1 {
-		return errors.New("每个项目至少需保留一个环境")
+	var allIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			allIDs = append(allIDs, id)
+		}
 	}
+	_ = rows.Close()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -1511,15 +1500,15 @@ func (s *Store) DeleteEnvironment(envID string) error {
 	defer func() { _ = tx.Rollback() }()
 
 	// Detach children inheriting from this environment to point to cur.BaseEnvID
-	_, _ = tx.Exec(`UPDATE environments SET base_env_id = ? WHERE workspace_id = ? AND base_env_id = ?`, cur.BaseEnvID, cur.WorkspaceID, cur.ID)
+	_, _ = tx.Exec(`UPDATE environments SET base_env_id = ? WHERE base_env_id = ?`, cur.BaseEnvID, cur.ID)
 	_, _ = tx.Exec(`DELETE FROM environment_mounts WHERE env_id = ?`, cur.ID)
 	if _, err := tx.Exec(`DELETE FROM environments WHERE id = ?`, cur.ID); err != nil {
 		return err
 	}
 	if cur.IsActive {
-		for _, other := range rawEnvs {
-			if other.ID != cur.ID {
-				_, _ = tx.Exec(`UPDATE environments SET is_active = 1 WHERE id = ?`, other.ID)
+		for _, otherID := range allIDs {
+			if otherID != cur.ID {
+				_, _ = tx.Exec(`UPDATE environments SET is_active = 1 WHERE id = ?`, otherID)
 				break
 			}
 		}

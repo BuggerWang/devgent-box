@@ -128,15 +128,9 @@ func (s *Store) listAllRawEnvironments() ([]Environment, error) {
 	return out, rows.Err()
 }
 
-// ensureLegacyEnvsBackfilled seeds default environments for workspaces that have none yet
-// and ensures every workspace-created environment has at least one code_repo mount so it works seamlessly in multi-repo mode.
+// ensureLegacyEnvsBackfilled ensures every existing workspace-created environment has at least one code_repo mount
+// so it works seamlessly in multi-repo mode, without auto-creating new default environments.
 func (s *Store) ensureLegacyEnvsBackfilled() {
-	wss, err := s.ListWorkspaces()
-	if err == nil {
-		for _, w := range wss {
-			_, _ = s.EnsureWorkspaceDefaultEnvironment(w.ID)
-		}
-	}
 	rawEnvs, err := s.listAllRawEnvironments()
 	if err != nil {
 		return

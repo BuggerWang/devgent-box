@@ -73,8 +73,14 @@ func TestMCPEnvironmentRoutingGuardrailsAndCompare(t *testing.T) {
 	_, _ = rawStage.Exec(`INSERT INTO orders(env_tag) VALUES ('stage-1'), ('stage-2'), ('stage-3')`)
 	_ = rawStage.Close()
 
-	// Mount devDB as primary-db in default `local` environment
-	localEnv, err := st.ResolveWorkspaceEnvironment(ws.ID, "local")
+	// Create `local` environment and mount devDB as primary-db
+	localEnv, err := st.CreateEnvironment(store.Environment{
+		WorkspaceID:     ws.ID,
+		Slug:            "local",
+		Name:            "本地开发",
+		PolicyProfileID: "pol_free_dev",
+		IsActive:        true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

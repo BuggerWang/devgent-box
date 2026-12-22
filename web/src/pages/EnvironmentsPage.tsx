@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Copy,
   GitFork,
   KeyRound,
   Layers,
@@ -37,6 +36,7 @@ import {
   type Workspace,
 } from '../lib/api';
 import { AppTooltip, ConfirmAction, PrimaryButton, useToast } from '../components/Primitives';
+import { MorphCopyIcon } from '../components/MotionCraft';
 import { type AssetSwitcherItem } from '../components/AssetSwitcherBar';
 import {
   ContextPickerPill,
@@ -138,6 +138,7 @@ export function EnvironmentsPage({
 
   const [showMountModal, setShowMountModal] = useState(false);
   const [editingMountId, setEditingMountId] = useState('');
+  const [copiedKey, setCopiedKey] = useState('');
   const [mountForm, setMountForm] = useState<MountFormState>({
     slot_kind: 'datastore',
     slot_key: '',
@@ -815,13 +816,15 @@ export function EnvironmentsPage({
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(currentEnv.slug);
+                    setCopiedKey('env-slug');
+                    setTimeout(() => setCopiedKey((cur) => (cur === 'env-slug' ? '' : cur)), 1500);
                     toast(`已复制环境标识 ${currentEnv.slug}`);
                   }}
                   title="点击复制环境标识（Agent 调用 env 参数时使用）"
                   className="px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-code text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <span>env=&quot;{currentEnv.slug}&quot;</span>
-                  <Copy className="w-3 h-3 opacity-65" />
+                  <MorphCopyIcon copied={copiedKey === 'env-slug'} className="w-3 h-3 opacity-65" checkClassName="text-emerald-500" />
                 </button>
                 {currentEnv.base_env_slug && (
                   <span className="px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[12px] text-[var(--text-sub)] inline-flex items-center gap-1">
@@ -884,16 +887,19 @@ export function EnvironmentsPage({
                   <Pencil className="w-3.5 h-3.5" />
                   <span>设置</span>
                 </button>
-                {environments.length > 1 && (
-                  <ConfirmAction
-                    label="确认删除"
-                    onConfirm={async () => {
+                <ConfirmAction
+                  label="确认删除"
+                  onConfirm={async () => {
+                    try {
                       await api.deleteEnvironment(currentEnv.id);
+                      setSelectedEnvId('');
                       toast(`环境「${currentEnv.name}」已删除`);
                       await loadAll();
-                    }}
-                  />
-                )}
+                    } catch (e: any) {
+                      toast(e?.message || '删除环境失败', 'err');
+                    }
+                  }}
+                />
               </div>
             </div>
 
@@ -1105,13 +1111,15 @@ export function EnvironmentsPage({
                             type="button"
                             onClick={() => {
                               navigator.clipboard.writeText(t.token);
+                              setCopiedKey(t.token);
+                              setTimeout(() => setCopiedKey((cur) => (cur === t.token ? '' : cur)), 1500);
                               toast(`已复制 ${t.token}`);
                             }}
                             className="h-[26px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)]/60 font-code text-[11.5px] text-[var(--text-main)] inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <span>{t.token}</span>
                             <span className="text-[var(--text-muted)] max-w-[160px] truncate">{t.preview_value}</span>
-                            <Copy className="w-3 h-3 text-[var(--text-muted)]" />
+                            <MorphCopyIcon copied={copiedKey === t.token} className="w-3 h-3 text-[var(--text-muted)]" checkClassName="text-emerald-500" />
                           </button>
                         </AppTooltip>
                       ))}
