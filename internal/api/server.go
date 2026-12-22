@@ -21,6 +21,7 @@ import (
 	sshconn "github.com/BuggerWang/devgent-box/internal/connectors/ssh"
 	"github.com/BuggerWang/devgent-box/internal/engine/codegraph"
 	"github.com/BuggerWang/devgent-box/internal/engine/envvault"
+	"github.com/BuggerWang/devgent-box/internal/engine/memory"
 	"github.com/BuggerWang/devgent-box/internal/engine/runner"
 	"github.com/BuggerWang/devgent-box/internal/engine/scm"
 	"github.com/BuggerWang/devgent-box/internal/mcp"
@@ -39,6 +40,7 @@ type Server struct {
 	search      *searchconn.Manager
 	ext         *extconn.Manager
 	codegraph   *codegraph.Engine
+	memory      *memory.Engine
 	runner      *runner.Manager
 	env         *envvault.Service
 	bus         *telemetry.Bus
@@ -230,6 +232,8 @@ func (s *Server) registerRoutes() {
 
 	// Extension routes: Local FS Picker, Elasticsearch/Solr, Project Profile, Runbooks, Local Runner
 	s.registerExtensionRoutes()
+	s.registerMemoryRoutes()
+	s.registerStackRoutes()
 
 	// Embedded SPA Frontend
 	s.mux.Handle("/", s.handleSPA())

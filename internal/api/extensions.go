@@ -514,12 +514,38 @@ func (s *Server) handleServiceLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"lines": []any{}})
 		return
 	}
-	tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
+	q := r.URL.Query()
+	tail, _ := strconv.Atoi(q.Get("tail"))
+	mode := strings.ToLower(strings.TrimSpace(q.Get("mode")))
+	levelFilter := strings.ToLower(strings.TrimSpace(q.Get("level")))
+	grep := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	id := r.PathValue("id")
-	writeJSON(w, http.StatusOK, map[string]any{
+
+	resp := map[string]any{
 		"runtime": s.runner.Status(id),
-		"lines":   s.runner.Logs(id, tail),
-	})
+	}
+	if mode == "errors" {
+		resp["error_report"] = s.runner.ErrorClusters(id, 3, 12)
+		resp["lines"] = s.runner.Logs(id, 40)
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	lines := s.runner.Logs(id, tail)
+	if levelFilter != "" || grep != "" {
+		filtered := make([]runner.LogLine, 0, len(lines))
+		for _, l := range lines {
+			if levelFilter != "" && !strings.EqualFold(l.Level, levelFilter) {
+				continue
+			}
+			if grep != "" && !strings.Contains(strings.ToLower(l.Text), grep) && !strings.Contains(strings.ToLower(l.TraceID), grep) {
+				continue
+			}
+			filtered = append(filtered, l)
+		}
+		lines = filtered
+	}
+	resp["lines"] = lines
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- Custom Agent Client Adapters & Batch Link ---

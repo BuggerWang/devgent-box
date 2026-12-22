@@ -2,23 +2,33 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BuggerWang/devgent-box/internal/engine/toolchain"
+	"github.com/BuggerWang/devgent-box/internal/kit"
 	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/procutil"
 	"github.com/BuggerWang/devgent-box/internal/store"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
-const maxLogLinesPerService = 2000
+const (
+	maxLogLinesPerService = 3000
+	maxLogBytesPerService = 2 * 1024 * 1024 // 2 MiB bounded per service
+	maxSingleLogLineBytes = 32 * 1024
+)
 
 type ServiceRuntime struct {
 	ServiceID   string   `json:"service_id"`
@@ -33,12 +43,88 @@ type ServiceRuntime struct {
 	Toolchains  []string `json:"toolchains,omitempty"`
 	EnvInjected int      `json:"env_injected"`
 	LogLines    int      `json:"log_lines"`
+	ErrorCount  int      `json:"error_count"`
+	Ready       bool     `json:"ready"`
+	ReadyDetail string   `json:"ready_detail,omitempty"`
 }
 
 type LogLine struct {
-	TS     string `json:"ts"`
-	Stream string `json:"stream"` // stdout | stderr | system
-	Text   string `json:"text"`
+	TS      string `json:"ts"`
+	Stream  string `json:"stream"` // stdout | stderr | system
+	Level   string `json:"level"`  // debug | info | warn | error
+	TraceID string `json:"trace_id,omitempty"`
+	Text    string `json:"text"`
+}
+
+type ErrorCluster struct {
+	Signature string   `json:"signature"`
+	Count     int      `json:"count"`
+	LastTS    string   `json:"last_ts"`
+	TraceID   string   `json:"trace_id,omitempty"`
+	Context   []string `json:"context"`
+}
+
+type ErrorSliceReport struct {
+	ServiceID     string         `json:"service_id"`
+	TotalLogLines int            `json:"total_log_lines"`
+	ErrorLines    int            `json:"error_lines"`
+	Clusters      []ErrorCluster `json:"clusters"`
+}
+
+var (
+	traceIDPattern  = regexp.MustCompile(`(?i)(?:trace[_-]?id|req(?:uest)?[_-]?id)[=:\s"]+([a-z0-9_-]{6,64})`)
+	ansiEscapeRegex = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+	normDigitsRegex = regexp.MustCompile(`\b(?:0x[0-9a-fA-F]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\d{2,})\b`)
+)
+
+func decodeConsoleBytes(raw []byte) string {
+	if utf8.Valid(raw) {
+		return string(raw)
+	}
+	if decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw); err == nil && utf8.Valid(decoded) {
+		return string(decoded)
+	}
+	return string(bytes.ToValidUTF8(raw, []byte("?")))
+}
+
+func classifyLogLine(stream, text string) (level string, traceID string) {
+	stripped := ansiEscapeRegex.ReplaceAllString(text, "")
+	if m := traceIDPattern.FindStringSubmatch(stripped); len(m) == 2 {
+		traceID = m[1]
+	}
+	low := strings.ToLower(stripped)
+	switch {
+	case strings.Contains(low, "panic:") || strings.Contains(low, "traceback (most recent") ||
+		strings.Contains(low, "fatal") || strings.Contains(low, "exception") ||
+		strings.Contains(low, "level=error") || strings.Contains(low, "[error]") ||
+		strings.Contains(low, " error:") || strings.HasPrefix(low, "error:") ||
+		strings.Contains(low, " err ") || strings.Contains(low, "failed to "):
+		return "error", traceID
+	case strings.Contains(low, "level=warn") || strings.Contains(low, "[warn]") ||
+		strings.Contains(low, "warning:") || strings.HasPrefix(low, "warn"):
+		return "warn", traceID
+	case strings.Contains(low, "level=info") || strings.Contains(low, "[info]") ||
+		strings.HasPrefix(low, "info:") || strings.HasPrefix(low, "info "):
+		// Fixes Uvicorn / Go slog / Python logging writing INFO lines to stderr.
+		return "info", traceID
+	case strings.Contains(low, "level=debug") || strings.Contains(low, "[debug]") ||
+		strings.HasPrefix(low, "debug:"):
+		return "debug", traceID
+	case stream == "stderr":
+		return "warn", traceID
+	default:
+		return "info", traceID
+	}
+}
+
+func normalizeErrorSignature(text string) string {
+	clean := ansiEscapeRegex.ReplaceAllString(strings.TrimSpace(text), "")
+	clean = traceIDPattern.ReplaceAllString(clean, "trace_id=#")
+	clean = normDigitsRegex.ReplaceAllString(clean, "#")
+	if len(clean) > 120 {
+		clean = clean[:120]
+	}
+	return clean
 }
 
 type procInstance struct {
@@ -53,14 +139,20 @@ type procInstance struct {
 	envSlug      string
 	toolchains   []string
 	envInjected  int
+	errorCount   int
+	ready        bool
+	readyDetail  string
 	secretValues []string // exact secret values scrubbed from logs in real time
-	logs         []LogLine
+	logs         *kit.RingBuffer[LogLine]
 }
 
 func (p *procInstance) appendLog(stream, text string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	clean := text
+	if len(clean) > maxSingleLogLineBytes {
+		clean = clean[:maxSingleLogLineBytes] + " ...[truncated]"
+	}
 	// Scrub exact injected secret values first so accidental console.log(process.env.SECRET) never leaks
 	for _, sv := range p.secretValues {
 		if len(sv) >= 6 && strings.Contains(clean, sv) {
@@ -68,14 +160,17 @@ func (p *procInstance) appendLog(stream, text string) {
 		}
 	}
 	clean, _ = policy.RedactSecrets(clean)
-	p.logs = append(p.logs, LogLine{
-		TS:     time.Now().Format("15:04:05"),
-		Stream: stream,
-		Text:   clean,
-	})
-	if len(p.logs) > maxLogLinesPerService {
-		p.logs = p.logs[len(p.logs)-maxLogLinesPerService:]
+	lvl, tid := classifyLogLine(stream, clean)
+	if lvl == "error" {
+		p.errorCount++
 	}
+	p.logs.Push(LogLine{
+		TS:      time.Now().Format("15:04:05"),
+		Stream:  stream,
+		Level:   lvl,
+		TraceID: tid,
+		Text:    clean,
+	})
 }
 
 func (p *procInstance) snapshot() ServiceRuntime {
@@ -97,7 +192,10 @@ func (p *procInstance) snapshot() ServiceRuntime {
 		EnvSlug:     p.envSlug,
 		Toolchains:  tcs,
 		EnvInjected: p.envInjected,
-		LogLines:    len(p.logs),
+		LogLines:    p.logs.Len(),
+		ErrorCount:  p.errorCount,
+		Ready:       p.ready,
+		ReadyDetail: p.readyDetail,
 	}
 }
 
@@ -107,14 +205,7 @@ func (p *procInstance) tailLogs(n int) []LogLine {
 	if n <= 0 || n > 500 {
 		n = 200
 	}
-	if len(p.logs) <= n {
-		cp := make([]LogLine, len(p.logs))
-		copy(cp, p.logs)
-		return cp
-	}
-	cp := make([]LogLine, n)
-	copy(cp, p.logs[len(p.logs)-n:])
-	return cp
+	return p.logs.Tail(n)
 }
 
 type Manager struct {
@@ -260,7 +351,7 @@ func (m *Manager) StartInEnv(svc store.ProjectService, envOverride string, human
 		cmd = exec.Command("cmd", "/C", svc.Command)
 	} else {
 		cmd = exec.Command("sh", "-c", svc.Command)
-		configureProcessGroup(cmd)
+		procutil.ConfigureGroup(cmd)
 	}
 	cmd.Dir = workDir
 	cmd.Env = childEnv
@@ -288,7 +379,7 @@ func (m *Manager) StartInEnv(svc store.ProjectService, envOverride string, human
 		toolchains:   tcAliases,
 		envInjected:  injectedCount,
 		secretValues: secretVals,
-		logs:         make([]LogLine, 0, 128),
+		logs:         kit.NewRingBuffer[LogLine](maxLogLinesPerService, maxLogBytesPerService, func(l LogLine) int { return len(l.Text) + 32 }),
 	}
 	tcNote := ""
 	if len(tcAliases) > 0 {
@@ -307,7 +398,7 @@ func (m *Manager) StartInEnv(svc store.ProjectService, envOverride string, human
 		sc := bufio.NewScanner(rd)
 		sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
 		for sc.Scan() {
-			inst.appendLog(stream, sc.Text())
+			inst.appendLog(stream, decodeConsoleBytes(sc.Bytes()))
 		}
 	}
 	go pump(stdout, "stdout")
@@ -352,7 +443,11 @@ func (m *Manager) Stop(serviceID string) (ServiceRuntime, error) {
 	inst.mu.Unlock()
 
 	if running && cmd != nil && cmd.Process != nil {
-		stopProcessTree(inst, cmd, pid)
+		procutil.SignalGroupGraceful(pid, 3*time.Second, func() bool {
+			inst.mu.Lock()
+			defer inst.mu.Unlock()
+			return inst.status != "running"
+		})
 	}
 	return inst.snapshot(), nil
 }

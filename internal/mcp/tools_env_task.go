@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BuggerWang/devgent-box/internal/engine/ports"
 	"github.com/BuggerWang/devgent-box/internal/engine/toolchain"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
@@ -77,22 +78,24 @@ func (s *Server) registerEnvAndTaskV2Tools() {
 		Handle:      s.handleMCPEnvContext,
 	})
 
-	// 2. env_service: Closed-loop local service lifecycle, live logs & verification suite
+	// 2. env_service: Closed-loop local service lifecycle, live logs, DAG orchestration & port radar
 	s.register(ToolSpec{
 		Name:        "env_service",
-		Description: "Manage local services and run verification checks inside the active environment: status, tail/filter logs, start/restart/stop with wired reference variables, or run verify command & healthcheck.",
+		Description: "Manage local services, DAG startup, AI error log slicing, port radar, and verification checks inside the active environment: status, logs (supports mode=errors deduplicated exception clusters & level filter), start/restart/stop, start_all/stop_all (topological DAG + readiness probes), ports (local listening port conflict radar), or verify.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"action": map[string]any{
 					"type":        "string",
-					"enum":        []string{"status", "logs", "start", "restart", "stop", "verify"},
-					"description": "status (all mounted/workspace services), logs (recent service output), start/restart/stop (lifecycle), verify (run environment verify_cmd & health_url).",
+					"enum":        []string{"status", "logs", "start", "restart", "stop", "start_all", "stop_all", "ports", "verify"},
+					"description": "status | logs | start | restart | stop | start_all (DAG wave launch + readiness probes) | stop_all (reverse DAG stop) | ports (local TCP listening radar) | verify.",
 				},
 				"service": map[string]any{"type": "string", "description": "Service name, slot_key, or ID (required for logs/start/restart/stop)"},
 				"env":     map[string]any{"type": "string", "description": "Optional environment slug override"},
+				"mode":    map[string]any{"type": "string", "description": "For action=logs: tail (default) | errors (token-saving deduplicated error clusters with +/-3 context lines)"},
+				"level":   map[string]any{"type": "string", "description": "Optional log level filter: error | warn | info | debug"},
 				"tail":    map[string]any{"type": "integer", "description": "Max log lines (default 80)"},
-				"grep":    map[string]any{"type": "string", "description": "Optional case-insensitive filter on service logs"},
+				"grep":    map[string]any{"type": "string", "description": "Optional case-insensitive filter on service logs or trace_id"},
 				"command": map[string]any{"type": "string", "description": "Optional ad-hoc test command override when action=verify"},
 				"cwd":     map[string]any{"type": "string", "description": "Optional working directory hint"},
 			},
@@ -374,17 +377,73 @@ func (s *Server) handleMCPEnvService(ctx context.Context, c ToolCallContext) (To
 		if fErr != nil {
 			return ToolResult{}, fErr
 		}
+		if strings.EqualFold(strings.TrimSpace(argStr(c.Args, "mode")), "errors") {
+			rep := s.runner.ErrorClusters(sv.ID, 3, 10)
+			return ToolResult{
+				Data:           map[string]any{"service": sv.Name, "error_report": rep},
+				Target:         "service:" + sv.Name,
+				PrivacySummary: fmt.Sprintf("sliced %d error clusters from %d lines of %s", len(rep.Clusters), rep.TotalLogLines, sv.Name),
+			}, nil
+		}
 		tail := argInt(c.Args, "tail", 80)
 		lines := s.runner.Logs(sv.ID, tail)
 		grep := strings.ToLower(strings.TrimSpace(argStr(c.Args, "grep")))
+		level := strings.ToLower(strings.TrimSpace(argStr(c.Args, "level")))
 		out := make([]string, 0, len(lines))
 		for _, l := range lines {
-			if grep != "" && !strings.Contains(strings.ToLower(l.Text), grep) {
+			if level != "" && !strings.EqualFold(l.Level, level) {
 				continue
 			}
-			out = append(out, fmt.Sprintf("[%s] %s", l.Stream, l.Text))
+			if grep != "" && !strings.Contains(strings.ToLower(l.Text), grep) && !strings.Contains(strings.ToLower(l.TraceID), grep) {
+				continue
+			}
+			lvlTag := strings.ToUpper(l.Level)
+			if lvlTag == "" {
+				lvlTag = strings.ToUpper(l.Stream)
+			}
+			out = append(out, fmt.Sprintf("%s [%s] %s", l.TS, lvlTag, l.Text))
 		}
 		return ToolResult{Data: map[string]any{"service": sv.Name, "lines": out}, Target: "service:" + sv.Name, PrivacySummary: fmt.Sprintf("read %d log lines of %s", len(out), sv.Name)}, nil
+
+	case "start_all", "stop_all":
+		if s.runner == nil {
+			return ToolResult{}, errors.New("service runner unavailable")
+		}
+		if env != nil {
+			if gErr := policy.CheckGate(env.EffectivePolicy.ProcessLifecycle, "process_lifecycle", env.Slug); gErr != nil {
+				return ToolResult{Denied: true}, gErr
+			}
+		}
+		wsID := ""
+		if ws != nil {
+			wsID = ws.ID
+		} else if env != nil {
+			wsID = store.PrimaryWorkspaceIDForEnv(env)
+		}
+		svcs, lErr := s.store.ListProjectServices(wsID)
+		if lErr != nil || len(svcs) == 0 {
+			return ToolResult{}, errors.New("no local services configured in workspace")
+		}
+		if action == "stop_all" {
+			rts := s.runner.StopStack(svcs)
+			return ToolResult{Data: map[string]any{"stopped": len(rts), "runtimes": rts}, Target: "stack:stop", PrivacySummary: fmt.Sprintf("stopped %d services", len(rts))}, nil
+		}
+		envID := ""
+		if env != nil {
+			envID = env.ID
+		}
+		rep, sErr := s.runner.StartStack(ctx, svcs, envID, false, 20*time.Second)
+		if sErr != nil {
+			return ToolResult{}, sErr
+		}
+		return ToolResult{Data: rep, Target: "stack:start", PrivacySummary: fmt.Sprintf("DAG started %d services in %d waves (ok=%v)", len(rep.Steps), rep.WaveCount, rep.OK)}, nil
+
+	case "ports":
+		list, pErr := ports.ScanListening(ctx)
+		if pErr != nil {
+			return ToolResult{}, pErr
+		}
+		return ToolResult{Data: map[string]any{"count": len(list), "ports": list}, Target: "local:ports", PrivacySummary: fmt.Sprintf("scanned %d listening TCP ports", len(list))}, nil
 
 	case "start", "restart", "stop":
 		if s.runner == nil {
