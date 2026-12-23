@@ -23,17 +23,18 @@ import {
 } from 'lucide-react';
 import { api, type CodeTableImpactResult, type ColumnInfo, type DatabaseConfig, type DatabaseListResult, type EphemeralStatus, type SchemaListResult, type SSHHost } from '../lib/api';
 import { LRUCache } from '../lib/lru';
+import { readStorage, readStorageString, writeStorage, writeStorageString } from '../lib/persist';
 import {
   AetherSelect,
   AetherSwitch,
   CenterModal,
-  ChoicePills,
   CollapsibleSection,
   ConfirmAction,
   FormField,
   FormSection,
   GlassCard,
   HoldConfirmButton,
+  NumericInput,
   PaginationBar,
   PrimaryButton,
   SecondaryButton,
@@ -164,9 +165,25 @@ function draftKey(cache: DBViewCache) {
   return JSON.stringify([cache.activeDatabase, cache.activeSchema]);
 }
 
+const STORAGE_DB_ACTIVE = 'dgb:db:activeId';
+const STORAGE_DB_TABS = 'dgb:db:openTabs';
+const STORAGE_DB_PINNED = 'dgb:db:pinnedIds';
+const STORAGE_DB_CTX_PREFIX = 'dgb:db:ctx:';
+
+interface PersistedDBContext {
+  activeDatabase?: string;
+  activeSchema?: string;
+  sqlDraft?: string;
+}
+
+function saveDBContext(dbId: string, ctx: PersistedDBContext) {
+  if (!dbId) return;
+  writeStorage(STORAGE_DB_CTX_PREFIX + dbId, ctx);
+}
+
 const dbViewCache = new Map<string, DBViewCache>();
-let lastActiveDbId = '';
-let recentOpenDbIds: string[] = [];
+let lastActiveDbId = readStorageString(STORAGE_DB_ACTIVE, '');
+let recentOpenDbIds: string[] = readStorage<string[]>(STORAGE_DB_TABS, []);
 const DB_METRICS_STALE_MS = 12_000;
 const DB_LIVE_POLL_MS = 12_000;
 
@@ -298,8 +315,13 @@ function parseDatabaseURI(raw: string, fallbackKind: DatabaseConfig['kind']) {
 function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
   let c = dbViewCache.get(cfg.id);
   if (!c) {
-    const initDB = isTwoLevelCatalog(cfg.kind) ? defaultCatalogForCfg(cfg) : cfg.db_name || '';
-    const initSchema = defaultSchemaForCfg(cfg);
+    const saved = readStorage<PersistedDBContext | null>(STORAGE_DB_CTX_PREFIX + cfg.id, null);
+    const initDB = saved?.activeDatabase || (isTwoLevelCatalog(cfg.kind) ? defaultCatalogForCfg(cfg) : cfg.db_name || '');
+    const initSchema = saved?.activeSchema || defaultSchemaForCfg(cfg);
+    const drafts = new Map<string, string>();
+    if (saved?.sqlDraft) {
+      drafts.set(JSON.stringify([initDB, initSchema]), saved.sqlDraft);
+    }
     c = {
       metrics: null,
       metricsAt: 0,
@@ -312,7 +334,7 @@ function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
       metaLoaded: false,
       selectedTable: '',
       columns: [],
-      drafts: new Map(),
+      drafts,
       tablePreviews: new LRUCache<string, TablePreviewCacheEntry>(60),
       queryRes: null,
       explainText: '',
@@ -390,24 +412,35 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [sqlitePickerOpen, setSqlitePickerOpen] = useState(false);
   const [quickSSHOpen, setQuickSSHOpen] = useState(false);
   const [openDbIds, setOpenDbIds] = useState<string[]>(() => [...recentOpenDbIds]);
+  const [pinnedDbIds, setPinnedDbIds] = useState<string[]>(() => readStorage<string[]>(STORAGE_DB_PINNED, []));
+
+  const togglePinDb = (id: string) => {
+    setPinnedDbIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
+      writeStorage(STORAGE_DB_PINNED, next);
+      return next;
+    });
+  };
 
   const active = dbs.find((d) => d.id === activeId) ?? dbs[0];
   activeIdRef.current = active?.id ?? '';
 
-  // Keep recently opened databases as quick-switch tabs (max 6, persisted across page switches)
+  // Keep recently opened databases as quick-switch tabs (max 8, persisted in localStorage across refresh)
   useEffect(() => {
     if (!active) return;
+    writeStorageString(STORAGE_DB_ACTIVE, active.id);
     setOpenDbIds((prev) => {
       const validIds = new Set(dbs.map((d) => d.id));
       let next = prev.filter((id) => validIds.has(id));
       if (!next.includes(active.id)) {
         next = [...next, active.id];
-        if (next.length > 6) {
+        if (next.length > 8) {
           const dropIdx = next.findIndex((id) => id !== active.id);
           if (dropIdx >= 0) next.splice(dropIdx, 1);
         }
       }
       recentOpenDbIds = next;
+      writeStorage(STORAGE_DB_TABS, next);
       return next;
     });
   }, [active?.id, dbs]);
@@ -418,14 +451,14 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   );
 
   const closeDbTab = (id: string) => {
-    setOpenDbIds((prev) => {
-      const next = prev.filter((x) => x !== id);
-      recentOpenDbIds = next;
-      if (active?.id === id && next.length > 0) {
-        setActiveId(next[next.length - 1]);
-      }
-      return next;
-    });
+    if (openDbIds.length <= 1) return;
+    const next = openDbIds.filter((x) => x !== id);
+    recentOpenDbIds = next;
+    writeStorage(STORAGE_DB_TABS, next);
+    setOpenDbIds(next);
+    if (active?.id === id && next.length > 0) {
+      setActiveId(next[next.length - 1]);
+    }
   };
 
   const switcherItems = useMemo<AssetSwitcherItem[]>(
@@ -498,6 +531,11 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     const cache = getOrCreateDBCache(active);
     cache.drafts.set(draftKey(cache), sql);
     setSqlInput(sql);
+    saveDBContext(active.id, {
+      activeDatabase: cache.activeDatabase,
+      activeSchema: cache.activeSchema,
+      sqlDraft: sql,
+    });
   };
 
   useLayoutEffect(() => {
@@ -714,6 +752,11 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     const nextSchema = sRes?.default_schema || (active.kind === 'mssql' ? 'dbo' : 'public');
     c.activeSchema = nextSchema;
     setActiveSchema(nextSchema);
+    saveDBContext(active.id, {
+      activeDatabase: nextDB,
+      activeSchema: nextSchema,
+      sqlDraft: c.drafts.get(draftKey(c)) ?? '',
+    });
     restoreEditor(c, active.kind);
     await loadTablesForSchema(active, nextSchema, false, nextDB);
   };
@@ -724,6 +767,11 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
     request.current.schema++;
     setSchemaLoading(false);
     c.activeSchema = nextSchema;
+    saveDBContext(active.id, {
+      activeDatabase: c.activeDatabase,
+      activeSchema: nextSchema,
+      sqlDraft: c.drafts.get(draftKey(c)) ?? '',
+    });
     c.tables = [];
     c.metaLoaded = false;
     setTables([]);
@@ -1015,36 +1063,27 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         <>
           <TopbarSlot
             context={
-              <>
-                <ContextPickerPill
-                  items={switcherItems}
-                  activeId={active?.id ?? ''}
-                  onSelect={setActiveId}
-                  onAdd={openCreate}
-                  addLabel="添加数据源"
-                  searchPlaceholder="搜索库名、类型、地址或备注..."
-                />
-                {active &&
-                  (active.kind === 'redis' ? (
-                    <UnderlineTabs
-                      value={redisTab}
-                      onChange={setRedisTab}
-                      items={[
-                        { id: 'scan', label: 'Key 浏览', icon: <Search className="w-3.5 h-3.5" /> },
-                        { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
-                      ]}
-                    />
-                  ) : (
-                    <UnderlineTabs
-                      value={sqlTab}
-                      onChange={setSqlTab}
-                      items={[
-                        { id: 'query', label: active.kind === 'mongodb' ? '集合与查询' : '表结构与查询', icon: <Table2 className="w-3.5 h-3.5" /> },
-                        { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
-                      ]}
-                    />
-                  ))}
-              </>
+              active ? (
+                active.kind === 'redis' ? (
+                  <UnderlineTabs
+                    value={redisTab}
+                    onChange={setRedisTab}
+                    items={[
+                      { id: 'scan', label: 'Key 浏览', icon: <Search className="w-3.5 h-3.5" /> },
+                      { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                    ]}
+                  />
+                ) : (
+                  <UnderlineTabs
+                    value={sqlTab}
+                    onChange={setSqlTab}
+                    items={[
+                      { id: 'query', label: active.kind === 'mongodb' ? '集合与查询' : '表结构与查询', icon: <Table2 className="w-3.5 h-3.5" /> },
+                      { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                    ]}
+                  />
+                )
+              ) : null
             }
             actions={
               active ? (
@@ -1056,8 +1095,9 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         holdMs={1200}
                         icon={<Lock className="w-3 h-3" />}
                         label="只读"
-                        holdLabel="解锁中..."
-                        title="长按 1.2 秒解锁 Agent 写入权限（中途松手自动弹回防误触）"
+                        holdLabel="解锁中"
+                        className="w-[76px] justify-center"
+                        title="当前只读保护 · 长按 1.2 秒解锁 Agent 写入权限"
                         onConfirm={async () => {
                           try {
                             await api.updateDatabase(active.id, {
@@ -1093,10 +1133,10 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                           }
                         }}
                         title="当前允许 Agent 写入 · 点击立即锁回只读保护"
-                        className="btn-press h-[30px] px-2.5 rounded-lg border border-amber-500/45 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-press h-[30px] w-[76px] justify-center px-2 rounded-lg border border-amber-500/45 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <LockOpen className="w-3 h-3" />
-                        可写 · 锁回
+                        可写
                       </button>
                     ))}
                   <TopbarButton
@@ -1153,51 +1193,109 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
 
           {metricErr && <div className="p-3.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[13px] font-mono-num text-rose-400">{metricErr}</div>}
 
-          {openDbTabs.length > 1 && (
-            <div className="shrink-0 flex items-center gap-1 px-1.5 py-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 overflow-x-auto no-scrollbar">
-              {openDbTabs.map((d) => {
-                const isAct = active?.id === d.id;
-                const dotCls =
-                  d.kind === 'redis'
-                    ? 'bg-rose-400'
-                    : d.kind === 'mongodb'
-                      ? 'bg-emerald-400'
-                      : d.kind === 'clickhouse'
-                        ? 'bg-amber-400'
-                        : 'bg-sky-400';
-                return (
-                  <div
-                    key={d.id}
-                    onClick={() => setActiveId(d.id)}
-                    className={`group relative flex items-center gap-1.5 h-[28px] pl-2.5 pr-1.5 rounded-lg text-[12.5px] cursor-pointer transition-colors shrink-0 ${
-                      isAct ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
-                    }`}
-                  >
-                    {isAct && (
-                      <SlidingPill
-                        layoutId="db-session-tab"
-                        className="rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-bright)] shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
-                      />
-                    )}
-                    <span className={`relative z-10 w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
-                    <span className="relative z-10 truncate max-w-[140px]">{d.alias}</span>
-                    <span className="relative z-10 text-[10px] font-mono-num px-1 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-                      {shortBadgeForKind(d.kind)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        closeDbTab(d.id);
+          {dbs.length > 0 && openDbTabs.length > 0 && (
+            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)]/75 pb-2">
+              <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+                {openDbTabs.map((d) => {
+                  const isAct = active?.id === d.id;
+                  const dotCls =
+                    d.kind === 'redis'
+                      ? 'bg-rose-400'
+                      : d.kind === 'mongodb'
+                        ? 'bg-emerald-400'
+                        : d.kind === 'clickhouse'
+                          ? 'bg-amber-400'
+                          : 'bg-sky-400';
+                  return (
+                    <div
+                      key={d.id}
+                      onClick={() => setActiveId(d.id)}
+                      onAuxClick={(e) => {
+                        if (e.button === 1 && openDbTabs.length > 1) {
+                          e.preventDefault();
+                          closeDbTab(d.id);
+                        }
                       }}
-                      title="关闭标签（不会删除数据源）"
-                      className="relative z-10 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] opacity-60 group-hover:opacity-100 transition cursor-pointer"
+                      title={d.kind === 'sqlite' ? d.db_name : `${d.host}:${d.port}`}
+                      className={`group relative flex items-center gap-1.5 h-[28px] pl-2.5 ${openDbTabs.length > 1 ? 'pr-1.5' : 'pr-2.5'} rounded-lg text-[12.5px] cursor-pointer transition-colors shrink-0 select-none ${
+                        isAct ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)]/60'
+                      }`}
                     >
-                      <X className="w-3 h-3" />
+                      {isAct && (
+                        <SlidingPill
+                          layoutId="db-session-tab"
+                          className="rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-bright)] shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
+                        />
+                      )}
+                      <span className={`relative z-10 w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
+                      <span className="relative z-10 truncate max-w-[140px]">{d.alias}</span>
+                      <span className="relative z-10 text-[10px] font-code px-1 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                        {shortBadgeForKind(d.kind)}
+                      </span>
+                      {openDbTabs.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            closeDbTab(d.id);
+                          }}
+                          title="关闭标签（中键也可关闭，不删除数据源）"
+                          className="relative z-10 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] opacity-50 group-hover:opacity-100 transition cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Clear, discoverable trailing '+ 切换' trigger right after last tab (TablePlus / Warp style) */}
+                <ContextPickerPill
+                  items={switcherItems}
+                  activeId={active?.id ?? ''}
+                  onSelect={setActiveId}
+                  onAdd={openCreate}
+                  addLabel="添加数据源"
+                  searchPlaceholder="搜索或打开数据源..."
+                  pinnedIds={pinnedDbIds}
+                  onTogglePin={togglePinDb}
+                  filterOptions={[
+                    { id: 'all', label: '全部' },
+                    { id: 'sql', label: 'SQL' },
+                    { id: 'kv', label: 'KV/Doc' },
+                  ]}
+                  getItemFilterGroup={(it) => (it.badge === 'REDIS' || it.badge === 'MONGO' ? 'kv' : 'sql')}
+                  customTrigger={({ open, toggle, triggerRef }) => (
+                    <button
+                      ref={triggerRef}
+                      type="button"
+                      onClick={toggle}
+                      title="打开或切换其他数据源"
+                      className={`h-[28px] px-2 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
+                        open
+                          ? 'bg-[var(--bg-surface-solid)] border-[var(--accent-primary)]/50 text-[var(--text-main)]'
+                          : 'border-dashed border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)]/60'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>打开</span>
                     </button>
-                  </div>
-                );
-              })}
+                  )}
+                />
+              </div>
+
+              {active && (
+                <div className="hidden md:flex items-center gap-2 text-[11.5px] font-mono-num text-[var(--text-muted)] shrink-0">
+                  <span className="truncate max-w-[260px]">
+                    {active.kind === 'sqlite' ? active.db_name : `${active.host}:${active.port}`}
+                  </span>
+                  {active.tunnel_host_id && (
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/12 text-indigo-400 text-[10.5px] font-medium">
+                      经 {hosts.find((h) => h.id === active.tunnel_host_id)?.alias || 'SSH 隧道'}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1894,23 +1992,23 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         onClose={() => setDrawerOpen(false)}
         footer={
           <div className="space-y-2.5">
-            {testMsg && <div className={`text-[12.5px] font-mono-num ${testMsg.startsWith('✓') ? 'text-emerald-400' : 'text-rose-400'}`}>{testMsg}</div>}
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={handleTestUnsaved}
-                className="btn-press px-4 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[13.5px] text-[var(--text-sub)] cursor-pointer"
+            {testMsg && (
+              <div
+                className={`px-3 py-2 rounded-lg border text-[12px] font-mono-num leading-relaxed ${
+                  testMsg.startsWith('✓')
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-500'
+                    : testMsg === '测试中...'
+                      ? 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-sub)]'
+                      : 'border-rose-500/35 bg-rose-500/10 text-rose-500'
+                }`}
               >
-                测试连接
-              </button>
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setDrawerOpen(false)}
-                  className="px-4 py-2 rounded-xl text-[13.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-                >
-                  取消
-                </button>
+                {testMsg}
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <SecondaryButton onClick={handleTestUnsaved}>测试连接</SecondaryButton>
+              <div className="flex gap-2">
+                <SecondaryButton onClick={() => setDrawerOpen(false)}>取消</SecondaryButton>
                 <PrimaryButton onClick={handleSave}>保存配置</PrimaryButton>
               </div>
             </div>
@@ -1918,26 +2016,7 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
         }
       >
         <div className="space-y-4">
-          <ChoicePills
-            value={form.kind}
-            onChange={(val) => {
-              const k = val as DatabaseConfig['kind'];
-              setForm({ ...form, kind: k, port: defaultPortForKind(k) });
-            }}
-            options={[
-              { value: 'postgres', label: 'PostgreSQL', badge: 'SQL' },
-              { value: 'mysql', label: 'MySQL', badge: 'SQL' },
-              { value: 'clickhouse', label: 'ClickHouse', badge: 'OLAP' },
-              { value: 'mssql', label: 'SQL Server', badge: 'SQL' },
-              { value: 'oracle', label: 'Oracle', badge: 'SQL' },
-              { value: 'mongodb', label: 'MongoDB', badge: 'DOC' },
-              { value: 'redis', label: 'Redis', badge: 'KV' },
-              { value: 'sqlite', label: 'SQLite', badge: 'FILE' },
-            ]}
-          />
-
           <FormSection
-            title="连接信息"
             action={
               !form.id && form.kind !== 'sqlite' ? (
                 <button
@@ -2033,58 +2112,76 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                 </motion.div>
               )}
             </AnimatePresence>
+            {/* Row 1 (50 / 50): Alias & Engine Type */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="别名" required>
+                <input
+                  value={form.alias}
+                  onChange={(e) => setForm({ ...form, alias: e.target.value })}
+                  className="field-input font-mono-num"
+                />
+              </FormField>
+              <FormField label="数据库类型" required>
+                <AetherSelect
+                  value={form.kind}
+                  onChange={(val) => {
+                    const k = val as DatabaseConfig['kind'];
+                    setForm({ ...form, kind: k, port: defaultPortForKind(k) });
+                  }}
+                  options={[
+                    { value: 'postgres', label: 'PostgreSQL', badge: 'SQL' },
+                    { value: 'mysql', label: 'MySQL', badge: 'SQL' },
+                    { value: 'clickhouse', label: 'ClickHouse', badge: 'OLAP' },
+                    { value: 'mssql', label: 'SQL Server', badge: 'SQL' },
+                    { value: 'oracle', label: 'Oracle', badge: 'SQL' },
+                    { value: 'mongodb', label: 'MongoDB', badge: 'DOC' },
+                    { value: 'redis', label: 'Redis', badge: 'KV' },
+                    { value: 'sqlite', label: 'SQLite', badge: 'FILE' },
+                  ]}
+                />
+              </FormField>
+            </div>
+
             {form.kind === 'sqlite' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <FormField label="别名" required>
-                  <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} className="field-input font-mono-num" />
-                </FormField>
-                <FormField label="文件路径" required className="sm:col-span-2">
-                  <div className="flex items-center gap-1.5">
-                    <input value={form.db_name} onChange={(e) => setForm({ ...form, db_name: e.target.value })} placeholder="/path/to/app.db" className="field-input font-mono-num flex-1 min-w-0" />
-                    <button
-                      type="button"
-                      onClick={() => setSqlitePickerOpen(true)}
-                      title="浏览选择本机 SQLite 文件"
-                      className="btn-press h-[36px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                      选择
-                    </button>
-                  </div>
-                </FormField>
-              </div>
+              <FormField label="数据库文件路径" required>
+                <div className="relative flex items-center">
+                  <input
+                    value={form.db_name}
+                    onChange={(e) => setForm({ ...form, db_name: e.target.value })}
+                    placeholder="/path/to/app.db"
+                    className="field-input font-code pr-[72px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSqlitePickerOpen(true)}
+                    title="浏览选择本机 SQLite 文件"
+                    className="absolute right-1.5 h-[26px] px-2 rounded-md text-[11.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-1 cursor-pointer transition"
+                  >
+                    <FolderOpen className="w-3 h-3" />
+                    浏览
+                  </button>
+                </div>
+              </FormField>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  <FormField label="别名" required>
-                    <input
-                      value={form.alias}
-                      onChange={(e) => setForm({ ...form, alias: e.target.value })}
-                      className="field-input font-mono-num"
-                    />
-                  </FormField>
-                  <FormField label="主机地址" required>
+                {/* Row 2 (75 / 25): Network Endpoint (Host + Port) */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                  <FormField label="主机地址" required className="sm:col-span-9">
                     <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="127.0.0.1" className="field-input font-mono-num" />
                   </FormField>
-                  <FormField label="端口" required hint={form.kind === 'clickhouse' ? '9000/8123' : undefined}>
-                    <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} className="field-input font-mono-num" />
+                  <FormField label="端口" required hint={form.kind === 'clickhouse' ? '9000/8123' : undefined} className="sm:col-span-3">
+                    <NumericInput
+                      value={form.port}
+                      onChange={(port) => setForm({ ...form, port })}
+                      fallback={defaultPortForKind(form.kind)}
+                      max={65535}
+                      maxLength={5}
+                    />
                   </FormField>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  <FormField label={form.kind === 'redis' ? 'DB 索引' : form.kind === 'oracle' ? '服务名 / SID' : '数据库名'}>
-                    {form.kind === 'redis' ? (
-                      <input value={form.db_name} onChange={(e) => setForm({ ...form, db_name: e.target.value })} placeholder="0" className="field-input font-mono-num" />
-                    ) : (
-                      <DatabaseTargetPicker
-                        dbId={form.id || undefined}
-                        dbKind={form.kind}
-                        mode="catalog"
-                        value={form.db_name}
-                        onChange={(v) => setForm({ ...form, db_name: v })}
-                      />
-                    )}
-                  </FormField>
+                {/* Row 3 (50 / 50): Credentials — aligned with Row 1 */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <FormField label="用户名">
                     <input
                       name="dgb-db-user"
@@ -2097,45 +2194,54 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                   <FormField
                     label="密码"
                     hint={
-                      form.id && form.has_secret
-                        ? form.clear_password
-                          ? '将清空'
-                          : '留空不变'
-                        : undefined
+                      form.id && form.has_secret && !form.password ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className={form.clear_password ? 'text-amber-500' : ''}>
+                            {form.clear_password ? '保存时清空' : '留空不变'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, clear_password: !form.clear_password })}
+                            className="text-[var(--accent-primary)] hover:underline cursor-pointer"
+                          >
+                            {form.clear_password ? '撤销' : '清空'}
+                          </button>
+                        </span>
+                      ) : undefined
                     }
                   >
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        name="dgb-db-pass"
-                        type="password"
-                        autoComplete="new-password"
-                        value={form.password}
-                        onChange={(e) => setForm({ ...form, password: e.target.value, clear_password: false })}
-                        placeholder={form.clear_password ? '保存时将清空密码' : undefined}
-                        className="field-input font-mono-num flex-1 min-w-0"
-                      />
-                      {form.id && form.has_secret && !form.password && (
-                        <button
-                          type="button"
-                          onClick={() => setForm({ ...form, clear_password: !form.clear_password })}
-                          className={`shrink-0 px-2.5 py-2 rounded-xl border text-[11.5px] font-medium cursor-pointer transition ${
-                            form.clear_password
-                              ? 'border-amber-500/45 bg-amber-500/12 text-amber-400'
-                              : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-rose-500/40 hover:text-rose-400'
-                          }`}
-                        >
-                          {form.clear_password ? '取消' : '清空'}
-                        </button>
-                      )}
-                    </div>
+                    <input
+                      name="dgb-db-pass"
+                      type="password"
+                      autoComplete="new-password"
+                      value={form.password}
+                      onChange={(e) => setForm({ ...form, password: e.target.value, clear_password: false })}
+                      placeholder={form.clear_password ? '保存时将清空密码' : undefined}
+                      className="field-input font-mono-num"
+                    />
                   </FormField>
                 </div>
+
+                {/* Row 4 (Full width): Target Database / Index with seamless inline picker */}
+                <FormField label={form.kind === 'redis' ? 'DB 索引' : form.kind === 'oracle' ? '服务名 / SID' : '数据库名'}>
+                  {form.kind === 'redis' ? (
+                    <input value={form.db_name} onChange={(e) => setForm({ ...form, db_name: e.target.value })} placeholder="0" className="field-input font-mono-num" />
+                  ) : (
+                    <DatabaseTargetPicker
+                      dbId={form.id || undefined}
+                      dbKind={form.kind}
+                      mode="catalog"
+                      value={form.db_name}
+                      onChange={(v) => setForm({ ...form, db_name: v })}
+                    />
+                  )}
+                </FormField>
               </>
             )}
           </FormSection>
 
           {form.kind !== 'redis' && (
-            <div className="px-4 py-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 flex items-center justify-between gap-4">
+            <div className="border-t border-[var(--border-subtle)]/80 pt-3.5 flex items-center justify-between gap-4">
               <div className="text-[13px] font-medium text-[var(--text-main)]">允许 Agent 写入数据</div>
               <AetherSwitch
                 checked={!form.readonly}

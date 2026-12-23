@@ -25,12 +25,12 @@ import {
   type SSHHost,
 } from '../lib/api';
 import { LRUCache } from '../lib/lru';
+import { readStorage, readStorageString, writeStorage, writeStorageString } from '../lib/persist';
 import { type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import {
   AetherSelect,
   AetherSwitch,
   CenterModal,
-  ChoicePills,
   CollapsibleSection,
   ConfirmAction,
   FormField,
@@ -89,8 +89,17 @@ export function SearchPage() {
   const toast = useToast();
   const [engines, setEngines] = useState<SearchEngine[]>([]);
   const [servers, setServers] = useState<SSHHost[]>([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(() => readStorageString('dgb:search:activeId', ''));
+  const [pinnedEngineIds, setPinnedEngineIds] = useState<string[]>(() => readStorage<string[]>('dgb:search:pinnedIds', []));
   const [subTab, setSubTab] = useState<'query' | 'mapping'>('query');
+
+  const togglePinEngine = (id: string) => {
+    setPinnedEngineIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
+      writeStorage('dgb:search:pinnedIds', next);
+      return next;
+    });
+  };
 
   const [indices, setIndices] = useState<SearchIndexInfo[]>([]);
   const [indexFilter, setIndexFilter] = useState('');
@@ -165,6 +174,7 @@ export function SearchPage() {
 
   useEffect(() => {
     if (selected) {
+      writeStorageString('dgb:search:activeId', selected.id);
       loadIndices(selected);
     }
   }, [selected?.id]);
@@ -364,6 +374,8 @@ export function SearchPage() {
                 onAdd={openCreate}
                 addLabel="新增检索集群"
                 searchPlaceholder="搜索检索集群名称、地址或备注..."
+                pinnedIds={pinnedEngineIds}
+                onTogglePin={togglePinEngine}
               />
               {selected && (
                 <UnderlineTabs
@@ -859,27 +871,7 @@ export function SearchPage() {
             </div>
           )}
 
-          <ChoicePills
-            value={form.kind}
-            onChange={(v) =>
-              setForm((f) => ({
-                ...f,
-                kind: v as 'elasticsearch' | 'solr',
-                endpoint:
-                  f.id || (f.endpoint && f.endpoint !== 'http://127.0.0.1:9200' && f.endpoint !== 'http://127.0.0.1:8983/solr')
-                    ? f.endpoint
-                    : v === 'solr'
-                    ? 'http://127.0.0.1:8983/solr'
-                    : 'http://127.0.0.1:9200',
-              }))
-            }
-            options={[
-              { value: 'elasticsearch', label: 'Elasticsearch / OpenSearch', badge: 'ES' },
-              { value: 'solr', label: 'Apache Solr', badge: 'SOLR' },
-            ]}
-          />
-
-          <FormSection title="连接与鉴权">
+          <FormSection>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <FormField label="集群别名" required>
                 <input
@@ -888,15 +880,37 @@ export function SearchPage() {
                   className="field-input font-mono-num"
                 />
               </FormField>
-              <FormField label="Endpoint 地址" required>
-                <input
-                  value={form.endpoint}
-                  onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
-                  placeholder={form.kind === 'solr' ? 'http://10.0.0.12:8983/solr' : 'https://10.0.0.12:9200'}
-                  className="field-input font-mono-num"
+              <FormField label="引擎类型" required>
+                <AetherSelect
+                  value={form.kind}
+                  onChange={(v) =>
+                    setForm((f) => ({
+                      ...f,
+                      kind: v as 'elasticsearch' | 'solr',
+                      endpoint:
+                        f.id || (f.endpoint && f.endpoint !== 'http://127.0.0.1:9200' && f.endpoint !== 'http://127.0.0.1:8983/solr')
+                          ? f.endpoint
+                          : v === 'solr'
+                          ? 'http://127.0.0.1:8983/solr'
+                          : 'http://127.0.0.1:9200',
+                    }))
+                  }
+                  options={[
+                    { value: 'elasticsearch', label: 'Elasticsearch / OpenSearch', badge: 'ES' },
+                    { value: 'solr', label: 'Apache Solr', badge: 'SOLR' },
+                  ]}
                 />
               </FormField>
             </div>
+
+            <FormField label="Endpoint 地址" required>
+              <input
+                value={form.endpoint}
+                onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
+                placeholder={form.kind === 'solr' ? 'http://10.0.0.12:8983/solr' : 'https://10.0.0.12:9200'}
+                className="field-input font-mono-num"
+              />
+            </FormField>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <FormField label="鉴权方式">

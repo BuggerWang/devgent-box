@@ -63,6 +63,7 @@ import {
   CenterModal,
   ConfirmAction,
   GlassCard,
+  NumericInput,
   PayloadPreviewBlock,
   PrimaryButton,
   SecondaryButton,
@@ -743,7 +744,7 @@ export function ProjectsPage({
                 onAdd={onOpenCreateWorkspace}
                 addLabel="导入代码库"
                 searchPlaceholder="搜索代码库名称或路径..."
-                maxWidthClass="max-w-[160px]"
+                widthClass="w-[168px]"
               />
               <UnderlineTabs
                 value={activeGroup}
@@ -2356,10 +2357,11 @@ export function ProjectsPage({
             </div>
             <div>
               <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">监听端口</label>
-              <input
-                type="number"
-                value={svcForm.port || ''}
-                onChange={(e) => setSvcForm({ ...svcForm, port: Number(e.target.value) || 0 })}
+              <NumericInput
+                value={svcForm.port}
+                onChange={(port) => setSvcForm({ ...svcForm, port })}
+                max={65535}
+                maxLength={5}
                 className="field-input w-full font-mono-num text-[13.5px]"
               />
             </div>

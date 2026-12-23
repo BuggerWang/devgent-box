@@ -1231,19 +1231,32 @@ code {
 
   .field-input {
     width: 100%;
-    padding: 8px 11px;
-    border-radius: 9px;
+    height: 36px;
+    padding: 7px 11px;
+    border-radius: 8px;
     border: 1px solid var(--border-subtle);
     background: var(--input-bg);
     color: var(--text-main);
-    font-size: 14px;
+    font-size: 13px;
+    font-weight: 400;
     line-height: 20px;
     outline: none;
     transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
   }
 
+  textarea.field-input {
+    height: auto;
+    padding: 8px 11px;
+  }
+
+  html.light-theme .field-input {
+    background: #ffffff;
+    box-shadow: 0 1px 1.5px rgba(15, 23, 42, 0.035);
+  }
+
   .field-input::placeholder {
     color: var(--text-muted);
+    font-weight: 400;
   }
 
   .field-input:hover {
@@ -1253,7 +1266,7 @@ code {
   .field-input:focus {
     background: var(--bg-surface-solid);
     border-color: var(--accent-primary);
-    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent-primary) 16%, transparent);
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent-primary) 15%, transparent);
   }
 
   .cta-primary {

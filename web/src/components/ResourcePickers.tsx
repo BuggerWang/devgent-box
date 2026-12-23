@@ -142,25 +142,25 @@ export function RemoteDirPicker({
 
   return (
     <div>
-      <div className="flex items-center gap-2">
+      <div className="relative flex items-center">
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="field-input flex-1 font-code text-[13px]"
+          className={`field-input font-code text-[13px] ${serverId ? 'pr-[72px]' : ''}`}
         />
         {serverId && (
           <button
             type="button"
             onClick={handleToggleOpen}
-            className={`px-3 py-2 rounded-xl border text-[12.5px] font-medium flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+            className={`absolute right-1.5 h-[26px] px-2 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
               open
-                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)] text-[var(--text-sub)] hover:text-[var(--text-main)]'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                : 'text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)]'
             }`}
           >
-            <FolderOpen className="w-3.5 h-3.5" />
-            {open ? '收起' : '浏览目录'}
+            <FolderOpen className="w-3 h-3" />
+            {open ? '收起' : '浏览'}
           </button>
         )}
       </div>
@@ -542,25 +542,25 @@ export function DatabaseTargetPicker({
 
   return (
     <div>
-      <div className="flex items-center gap-2">
+      <div className="relative flex items-center">
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="field-input flex-1 font-code text-[13px]"
+          className={`field-input font-code text-[13px] ${dbId && dbKind !== 'sqlite' && dbKind !== 'redis' ? 'pr-[68px]' : ''}`}
         />
         {dbId && dbKind !== 'sqlite' && dbKind !== 'redis' && (
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            className={`px-3 py-2 rounded-xl border text-[12.5px] font-medium flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+            className={`absolute right-1.5 h-[26px] px-2 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
               open
-                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)] text-[var(--text-sub)] hover:text-[var(--text-main)]'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                : 'text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)]'
             }`}
           >
-            <Database className="w-3.5 h-3.5" />
-            {open ? '收起' : '查询选择'}
+            <Database className="w-3 h-3" />
+            {open ? '收起' : '选择'}
           </button>
         )}
       </div>
@@ -848,25 +848,25 @@ export function SearchIndexPicker({
 
   return (
     <div>
-      <div className="flex items-center gap-2">
+      <div className="relative flex items-center">
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="field-input flex-1 font-code text-[13px]"
+          className={`field-input font-code text-[13px] ${engineId ? 'pr-[68px]' : ''}`}
         />
         {engineId && (
           <button
             type="button"
             onClick={handleToggle}
-            className={`px-3 py-2 rounded-xl border text-[12.5px] font-medium flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+            className={`absolute right-1.5 h-[26px] px-2 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
               open
-                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)] text-[var(--text-sub)] hover:text-[var(--text-main)]'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                : 'text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)]'
             }`}
           >
-            <Search className="w-3.5 h-3.5" />
-            {open ? '收起' : '查询索引'}
+            <Search className="w-3 h-3" />
+            {open ? '收起' : '选择'}
           </button>
         )}
       </div>

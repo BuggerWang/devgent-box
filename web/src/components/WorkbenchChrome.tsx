@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, useIsPresent } from 'motion/react';
-import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Plus, Search, Star, X } from 'lucide-react';
 import { SPRING_SNAPPY } from './Primitives';
 import type { AssetSwitcherItem, AssetSwitcherTag } from './AssetSwitcherBar';
 
@@ -157,7 +157,13 @@ export function ContextPickerPill({
   emptyLabel = '选择实例',
   leadingIcon,
   slashPrefix = true,
-  maxWidthClass = 'max-w-[200px]',
+  widthClass = 'w-[184px]',
+  pinnedIds,
+  onTogglePin,
+  filterOptions,
+  getItemFilterGroup,
+  customTrigger,
+  popoverWidth = 420,
 }: {
   items: AssetSwitcherItem[];
   activeId: string;
@@ -168,42 +174,71 @@ export function ContextPickerPill({
   emptyLabel?: string;
   leadingIcon?: React.ReactNode;
   slashPrefix?: boolean;
-  maxWidthClass?: string;
+  widthClass?: string;
+  pinnedIds?: string[];
+  onTogglePin?: (id: string) => void;
+  filterOptions?: { id: string; label: string }[];
+  getItemFilterGroup?: (item: AssetSwitcherItem) => string;
+  customTrigger?: (opts: {
+    open: boolean;
+    toggle: () => void;
+    triggerRef: React.RefObject<HTMLButtonElement | null>;
+  }) => React.ReactNode;
+  popoverWidth?: number;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [filterGroup, setFilterGroup] = useState('all');
   const [highlightIdx, setHighlightIdx] = useState(0);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 320 });
+  const [pos, setPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: popoverWidth });
 
   const activeItem = useMemo(() => items.find((i) => i.id === activeId) ?? items[0] ?? null, [items, activeId]);
+  const pinnedSet = useMemo(() => new Set(pinnedIds ?? []), [pinnedIds]);
 
-  const filtered = useMemo(() => {
+  const { ordered, pinnedCount } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (it) =>
+    const matched = items.filter((it) => {
+      if (filterGroup !== 'all' && getItemFilterGroup && getItemFilterGroup(it) !== filterGroup) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         it.label.toLowerCase().includes(q) ||
         (it.subtitle && it.subtitle.toLowerCase().includes(q)) ||
         (it.badge && it.badge.toLowerCase().includes(q)) ||
         (it.note && it.note.toLowerCase().includes(q)) ||
         (it.tags && it.tags.some((t) => t.label.toLowerCase().includes(q)))
-    );
-  }, [items, query]);
+      );
+    });
+    if (!pinnedIds || pinnedIds.length === 0) {
+      return { ordered: matched, pinnedCount: 0 };
+    }
+    const pinned: AssetSwitcherItem[] = [];
+    const rest: AssetSwitcherItem[] = [];
+    for (const it of matched) {
+      if (pinnedSet.has(it.id)) pinned.push(it);
+      else rest.push(it);
+    }
+    return { ordered: [...pinned, ...rest], pinnedCount: pinned.length };
+  }, [items, query, filterGroup, getItemFilterGroup, pinnedIds, pinnedSet]);
 
   useEffect(() => {
     setHighlightIdx(0);
-  }, [query, open]);
+  }, [query, filterGroup, open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setFilterGroup('all');
+      return;
+    }
     const updatePos = () => {
       const el = triggerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const width = 332;
+      const width = Math.min(popoverWidth, window.innerWidth - 24);
       const maxLeft = Math.max(12, window.innerWidth - width - 12);
       setPos({
         top: rect.bottom + 6,
@@ -227,7 +262,7 @@ export function ContextPickerPill({
       window.removeEventListener('scroll', updatePos, true);
       document.removeEventListener('mousedown', onOutside);
     };
-  }, [open]);
+  }, [open, popoverWidth]);
 
   const commitSelect = (id: string) => {
     onSelect(id);
@@ -235,33 +270,112 @@ export function ContextPickerPill({
     setQuery('');
   };
 
-  return (
-    <div className="inline-flex items-center gap-1.5 shrink-0">
-      {slashPrefix && <span className="text-[var(--text-muted)]/50 text-[13px] select-none">/</span>}
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        title={activeItem?.subtitle ? `${activeItem.label} · ${activeItem.subtitle}` : activeItem?.label}
-        className={`h-[30px] px-2.5 rounded-lg border transition-colors inline-flex items-center gap-1.5 text-[13px] font-medium cursor-pointer ${
-          open
-            ? 'border-[var(--accent-primary)]/50 bg-[var(--bg-surface-solid)] text-[var(--text-main)]'
-            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] text-[var(--text-main)]'
+  const renderRow = (it: AssetSwitcherItem, idx: number) => {
+    const isAct = it.id === activeItem?.id;
+    const isHi = idx === highlightIdx;
+    const isPinned = pinnedSet.has(it.id);
+    return (
+      <div
+        key={it.id}
+        role="option"
+        aria-selected={isAct}
+        onMouseEnter={() => setHighlightIdx(idx)}
+        onClick={() => commitSelect(it.id)}
+        title={it.subtitle ? `${it.label} · ${it.subtitle}` : it.label}
+        className={`group w-full h-[34px] px-2.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer select-none ${
+          isAct
+            ? 'bg-[var(--accent-soft)]/75 text-[var(--text-main)]'
+            : isHi
+              ? 'bg-[var(--bg-hover)] text-[var(--text-main)]'
+              : 'text-[var(--text-sub)] hover:bg-[var(--bg-hover)]'
         }`}
       >
-        {leadingIcon ? (
-          <span className="shrink-0 flex items-center">{leadingIcon}</span>
-        ) : activeItem ? (
-          <span className={`w-2 h-2 rounded-full shrink-0 ${activeItem.dotClass}`} />
-        ) : null}
-        <span className={`truncate ${maxWidthClass}`}>{activeItem ? activeItem.label : emptyLabel}</span>
-        {activeItem?.badge && (
-          <span className="px-1 py-0.2 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[10px] font-code text-[var(--text-muted)] shrink-0">
-            {activeItem.badge}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${it.dotClass}`} />
+          <span className="text-[13px] font-medium text-[var(--text-main)] truncate max-w-[140px] shrink-0">
+            {it.label}
           </span>
-        )}
-        <ChevronDown className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+          {it.badge && (
+            <span className="px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[10px] font-code text-[var(--text-muted)] shrink-0">
+              {it.badge}
+            </span>
+          )}
+          {it.subtitle && (
+            <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] truncate flex-1 min-w-0">
+              {it.subtitle}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {it.tags?.slice(0, 2).map((t, ti) => (
+            <span
+              key={ti}
+              className={`px-1.5 py-0.2 rounded text-[10.5px] font-medium ${TAG_TONE_CLASS[t.tone ?? 'neutral']}`}
+            >
+              {t.label}
+            </span>
+          ))}
+          {onTogglePin && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePin(it.id);
+              }}
+              title={isPinned ? '取消置顶' : '置顶常用'}
+              className={`p-1 rounded hover:bg-[var(--bg-elevated)] transition cursor-pointer ${
+                isPinned
+                  ? 'text-amber-400 opacity-100'
+                  : 'text-[var(--text-muted)] opacity-0 group-hover:opacity-75 hover:!opacity-100'
+              }`}
+            >
+              <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-amber-400' : ''}`} />
+            </button>
+          )}
+          {isAct && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="inline-flex items-center gap-1.5 shrink-0">
+      {customTrigger ? (
+        customTrigger({ open, toggle: () => setOpen((v) => !v), triggerRef })
+      ) : (
+        <>
+          {slashPrefix && <span className="text-[var(--text-muted)]/50 text-[13px] select-none">/</span>}
+          <button
+            ref={triggerRef}
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            title={activeItem?.subtitle ? `${activeItem.label} · ${activeItem.subtitle}` : activeItem?.label}
+            className={`h-[30px] ${widthClass} px-2.5 rounded-lg border transition-colors inline-flex items-center justify-between gap-1.5 text-[13px] font-medium cursor-pointer ${
+              open
+                ? 'border-[var(--accent-primary)]/50 bg-[var(--bg-surface-solid)] text-[var(--text-main)]'
+                : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] text-[var(--text-main)]'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 min-w-0 flex-1">
+              {leadingIcon ? (
+                <span className="shrink-0 flex items-center">{leadingIcon}</span>
+              ) : activeItem ? (
+                <span className={`w-2 h-2 rounded-full shrink-0 ${activeItem.dotClass}`} />
+              ) : null}
+              <span className="truncate">{activeItem ? activeItem.label : emptyLabel}</span>
+            </span>
+            <span className="flex items-center gap-1 shrink-0">
+              {activeItem?.badge && (
+                <span className="px-1 py-0.2 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[10px] font-code text-[var(--text-muted)] shrink-0">
+                  {activeItem.badge}
+                </span>
+              )}
+              <ChevronDown className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+            </span>
+          </button>
+        </>
+      )}
 
       {open &&
         typeof document !== 'undefined' &&
@@ -275,17 +389,18 @@ export function ContextPickerPill({
                 setOpen(false);
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setHighlightIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+                setHighlightIdx((i) => (ordered.length ? (i + 1) % ordered.length : 0));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setHighlightIdx((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
-              } else if (e.key === 'Enter' && filtered[highlightIdx]) {
+                setHighlightIdx((i) => (ordered.length ? (i - 1 + ordered.length) % ordered.length : 0));
+              } else if (e.key === 'Enter' && ordered[highlightIdx]) {
                 e.preventDefault();
-                commitSelect(filtered[highlightIdx].id);
+                commitSelect(ordered[highlightIdx].id);
               }
             }}
-            className="fixed z-[130] rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-[0_14px_38px_rgba(0,0,0,0.28)] overflow-hidden flex flex-col"
+            className="fixed z-[130] rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-[0_16px_42px_rgba(0,0,0,0.22)] overflow-hidden flex flex-col"
           >
+            {/* Search & Optional Type Filter Chips */}
             <div className="px-2.5 py-2 border-b border-[var(--border-subtle)] flex items-center gap-2">
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
               <input
@@ -293,90 +408,83 @@ export function ContextPickerPill({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="flex-1 bg-transparent text-[13px] text-[var(--text-main)] placeholder:text-[var(--text-muted)] outline-none"
+                className="flex-1 min-w-0 bg-transparent text-[13px] text-[var(--text-main)] placeholder:text-[var(--text-muted)] outline-none"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                  className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
-            </div>
-
-            <div className="max-h-[280px] overflow-y-auto p-1.5 space-y-0.5">
-              {filtered.length === 0 ? (
-                <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">无匹配项</div>
-              ) : (
-                filtered.map((it, idx) => {
-                  const isAct = it.id === activeItem?.id;
-                  const isHi = idx === highlightIdx;
-                  return (
+              {filterOptions && filterOptions.length > 0 && (
+                <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] shrink-0">
+                  {filterOptions.map((opt) => (
                     <button
-                      key={it.id}
+                      key={opt.id}
                       type="button"
-                      onMouseEnter={() => setHighlightIdx(idx)}
-                      onClick={() => commitSelect(it.id)}
-                      className={`w-full px-2.5 py-2 rounded-lg text-left flex items-start justify-between gap-2 transition-colors cursor-pointer ${
-                        isAct
-                          ? 'bg-[var(--accent-soft)]/70 text-[var(--text-main)]'
-                          : isHi
-                            ? 'bg-[var(--bg-hover)] text-[var(--text-main)]'
-                            : 'text-[var(--text-sub)] hover:bg-[var(--bg-hover)]'
+                      onClick={() => setFilterGroup(opt.id)}
+                      className={`px-1.5 py-0.5 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                        filterGroup === opt.id
+                          ? 'bg-[var(--bg-surface-solid)] text-[var(--text-main)] shadow-[0_1px_1px_rgba(0,0,0,0.06)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`w-2 h-2 rounded-full shrink-0 ${it.dotClass}`} />
-                          <span className="text-[13px] font-medium text-[var(--text-main)] truncate">{it.label}</span>
-                          {it.badge && (
-                            <span className="px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[10px] font-code text-[var(--text-muted)] shrink-0">
-                              {it.badge}
-                            </span>
-                          )}
-                        </div>
-                        {(it.subtitle || (it.tags && it.tags.length > 0)) && (
-                          <div className="mt-0.5 pl-3.5 flex items-center gap-1.5 flex-wrap">
-                            {it.subtitle && (
-                              <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] truncate max-w-[210px]">
-                                {it.subtitle}
-                              </span>
-                            )}
-                            {it.tags?.map((t, ti) => (
-                              <span
-                                key={ti}
-                                className={`px-1.5 py-0.2 rounded text-[11.5px] font-medium ${TAG_TONE_CLASS[t.tone ?? 'neutral']}`}
-                              >
-                                {t.label}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      {isAct && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5" />}
+                      {opt.label}
                     </button>
-                  );
-                })
+                  ))}
+                </div>
               )}
             </div>
 
-            {onAdd && (
-              <div className="p-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+            {/* Compact Single-Line High-Density List (shows ~10 items without scrolling) */}
+            <div className="max-h-[344px] overflow-y-auto p-1.5 space-y-0.5">
+              {ordered.length === 0 ? (
+                <div className="py-7 text-center text-[12px] text-[var(--text-muted)]">无匹配项</div>
+              ) : pinnedCount > 0 ? (
+                <>
+                  <div className="px-2.5 pt-1 pb-0.5 text-[10.5px] font-medium text-[var(--text-muted)] flex items-center gap-1">
+                    <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
+                    置顶
+                  </div>
+                  {ordered.slice(0, pinnedCount).map((it, idx) => renderRow(it, idx))}
+                  {ordered.length > pinnedCount && (
+                    <>
+                      <div className="px-2.5 pt-2 pb-0.5 text-[10.5px] font-medium text-[var(--text-muted)]">
+                        全部 ({ordered.length - pinnedCount})
+                      </div>
+                      {ordered.slice(pinnedCount).map((it, idx) => renderRow(it, idx + pinnedCount))}
+                    </>
+                  )}
+                </>
+              ) : (
+                ordered.map((it, idx) => renderRow(it, idx))
+              )}
+            </div>
+
+            {/* Footer with Add Action + Keyboard Hint */}
+            <div className="px-2.5 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 flex items-center justify-between gap-2">
+              {onAdd ? (
                 <button
                   type="button"
                   onClick={() => {
                     setOpen(false);
                     onAdd();
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="px-2 py-1 rounded-lg text-[12.5px] font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{addLabel}</span>
                 </button>
-              </div>
-            )}
+              ) : (
+                <span />
+              )}
+              <span className="text-[11px] font-mono-num text-[var(--text-muted)] select-none">
+                ↑↓ 切换 · ↵ 打开
+              </span>
+            </div>
           </div>,
           document.body
         )}

@@ -35,6 +35,7 @@ import {
   FormField,
   FormSection,
   GlassCard,
+  NumericInput,
   PrimaryButton,
   SecondaryButton,
   SegmentedTabs,
@@ -1269,10 +1270,12 @@ export function ExtensionsPage({
                 />
               </FormField>
               <FormField label="调用超时" hint="毫秒">
-                <input
-                  type="number"
+                <NumericInput
                   value={mcpForm.timeout_ms}
-                  onChange={(e) => setMcpForm({ ...mcpForm, timeout_ms: Number(e.target.value) || 15000 })}
+                  onChange={(timeout_ms) => setMcpForm({ ...mcpForm, timeout_ms })}
+                  fallback={15000}
+                  max={300000}
+                  maxLength={6}
                   className="field-input w-full font-mono-num"
                 />
               </FormField>
@@ -1574,10 +1577,12 @@ export function ExtensionsPage({
               <FormSection title="运行边界与权限">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-center">
                   <FormField label="执行超时" hint="毫秒">
-                    <input
-                      type="number"
+                    <NumericInput
                       value={toolForm.timeout_ms}
-                      onChange={(e) => setToolForm({ ...toolForm, timeout_ms: Number(e.target.value) || 15000 })}
+                      onChange={(timeout_ms) => setToolForm({ ...toolForm, timeout_ms })}
+                      fallback={15000}
+                      max={300000}
+                      maxLength={6}
                       className="field-input w-full font-mono-num"
                     />
                   </FormField>

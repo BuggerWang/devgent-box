@@ -455,10 +455,10 @@ export function AetherSelect({
         onClick={() => setOpen((o) => !o)}
         className={cn(
           'w-full border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
-          isSm ? 'h-[30px] rounded-lg px-2.5 py-0 gap-2 text-[12.5px]' : 'h-[38px] rounded-[9px] px-3 py-0 gap-2 text-[13.5px]',
+          isSm ? 'h-[30px] rounded-lg px-2.5 py-0 gap-2 text-[12.5px]' : 'h-[36px] rounded-[8px] px-3 py-0 gap-2 text-[13px]',
           open
             ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-soft)] bg-[var(--bg-surface-solid)]'
-            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]',
+            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-[0_1px_1.5px_rgba(15,23,42,0.03)]',
         )}
       >
         <span className="flex items-center gap-2 min-w-0">
@@ -467,7 +467,7 @@ export function AetherSelect({
           <span
             className={cn(
               'truncate',
-              selected ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-muted)]',
+              selected ? 'text-[var(--text-main)] font-normal' : 'text-[var(--text-muted)]',
             )}
           >
             {selected ? selected.label : placeholder}
@@ -1704,11 +1704,11 @@ export function FormSection({
   className?: string;
 }) {
   return (
-    <div className={cn('rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-4 space-y-3.5', className)}>
+    <div className={cn('space-y-3.5', className)}>
       {(title || action) && (
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            {title && <span className="text-[12.5px] font-semibold text-[var(--text-main)] tracking-tight">{title}</span>}
+            {title && <span className="text-[12px] font-medium text-[var(--text-muted)] tracking-wide">{title}</span>}
             {hint && <span className="text-[11.5px] text-[var(--text-muted)] truncate">{hint}</span>}
           </div>
           {action && <div className="shrink-0">{action}</div>}
@@ -1746,6 +1746,71 @@ export function FormField({
   );
 }
 
+/**
+ * Clean numeric text input (ports, timeouts, etc.) without browser spinner arrows
+ * or jumping to 0 when cleared. Allows free backspace/paste and optional blur fallback.
+ */
+export function NumericInput({
+  value,
+  onChange,
+  fallback,
+  max,
+  maxLength = 6,
+  placeholder,
+  className = 'field-input font-mono-num',
+}: {
+  value: number | undefined;
+  onChange: (val: number) => void;
+  fallback?: number;
+  max?: number;
+  maxLength?: number;
+  placeholder?: string;
+  className?: string;
+}) {
+  const formatVal = (v: number | undefined) => (v && v > 0 ? String(v) : '');
+  const [draft, setDraft] = useState(() => formatVal(value));
+  const lastEmittedRef = useRef<number | undefined>(value);
+
+  useEffect(() => {
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value;
+      setDraft(formatVal(value));
+    }
+  }, [value]);
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      autoComplete="off"
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => {
+        const digits = e.target.value.replace(/\D/g, '').slice(0, maxLength);
+        if (digits === '') {
+          setDraft('');
+          lastEmittedRef.current = 0;
+          onChange(0);
+          return;
+        }
+        const rawNum = Number(digits);
+        const clamped = max !== undefined ? Math.min(rawNum, max) : rawNum;
+        setDraft(String(clamped));
+        lastEmittedRef.current = clamped;
+        onChange(clamped);
+      }}
+      onBlur={() => {
+        if (draft === '' && fallback !== undefined) {
+          setDraft(String(fallback));
+          lastEmittedRef.current = fallback;
+          onChange(fallback);
+        }
+      }}
+      className={className}
+    />
+  );
+}
+
 export function CollapsibleSection({
   title,
   summary,
@@ -1761,15 +1826,15 @@ export function CollapsibleSection({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/30 overflow-hidden">
+    <div className="border-t border-[var(--border-subtle)]/80 pt-3">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-elevated)]/55 transition cursor-pointer"
+        className="w-full py-1 flex items-center justify-between gap-3 text-left text-[var(--text-sub)] hover:text-[var(--text-main)] transition cursor-pointer"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <ChevronRight className={cn('w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 shrink-0', open && 'rotate-90 text-[var(--text-main)]')} />
-          <span className="text-[12.5px] font-semibold text-[var(--text-sub)]">{title}</span>
+          <span className="text-[12.5px] font-medium">{title}</span>
           {hasValue && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />}
         </div>
         {summary && (
@@ -1784,10 +1849,10 @@ export function CollapsibleSection({
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
             className="overflow-hidden"
           >
-            <div className="px-4 pb-4 pt-1 border-t border-[var(--border-subtle)]/70 space-y-3.5">
+            <div className="pt-3.5 space-y-3.5">
               {children}
             </div>
           </motion.div>
@@ -1813,7 +1878,11 @@ export function ChoicePills<T extends string>({
   const autoMultiRow = !cols && options.length > 4;
   return (
     <div
-      className={cn('grid gap-2', autoMultiRow && 'grid-cols-2 sm:grid-cols-4', className)}
+      className={cn(
+        'p-0.5 rounded-[9px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] grid gap-0.5',
+        autoMultiRow && 'grid-cols-2 sm:grid-cols-4',
+        className,
+      )}
       style={autoMultiRow ? undefined : { gridTemplateColumns: `repeat(${cols ?? options.length}, minmax(0, 1fr))` }}
     >
       {options.map((opt) => {
@@ -1824,18 +1893,15 @@ export function ChoicePills<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              'px-2.5 py-2 rounded-xl border text-[13px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer',
+              'h-[30px] px-2.5 rounded-[7px] text-[12.5px] flex items-center justify-center gap-1.5 transition cursor-pointer',
               active
-                ? 'border-[var(--accent-cyan)] bg-sky-500/12 text-[var(--text-main)] shadow-[0_0_0_1px_rgba(14,165,233,0.18)]'
-                : 'border-[var(--border-subtle)] bg-[var(--input-bg)] text-[var(--text-sub)] hover:border-[var(--border-bright)] hover:text-[var(--text-main)]',
+                ? 'bg-[var(--bg-surface-solid)] text-[var(--text-main)] font-medium border border-[var(--border-subtle)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                : 'border border-transparent text-[var(--text-sub)] hover:text-[var(--text-main)]',
             )}
           >
             <span className="truncate">{opt.label}</span>
             {opt.badge && (
-              <span className={cn(
-                'text-[10px] font-mono-num uppercase px-1.5 py-0.5 rounded shrink-0',
-                active ? 'bg-sky-500/20 text-[var(--accent-cyan)]' : 'bg-[var(--pill-bg)] text-[var(--text-muted)]',
-              )}>
+              <span className="text-[10px] font-mono-num uppercase text-[var(--text-muted)] shrink-0">
                 {opt.badge}
               </span>
             )}

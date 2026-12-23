@@ -37,6 +37,7 @@ import {
   type RemoteFileEntry,
   type SSHHost,
 } from '../lib/api';
+import { readStorage, readStorageString, writeStorage, writeStorageString } from '../lib/persist';
 import {
   AetherSelect,
   AetherSwitch,
@@ -48,6 +49,7 @@ import {
   FormField,
   FormSection,
   GlassCard,
+  NumericInput,
   PrimaryButton,
   RingGauge,
   SegmentedTabs,
@@ -102,8 +104,10 @@ interface ServerViewCache {
   filePreview: { path: string; content: string; truncated?: boolean } | null;
 }
 
+const STORAGE_SSH_ACTIVE = 'dgb:ssh:activeId';
+const STORAGE_SSH_PINNED = 'dgb:ssh:pinnedIds';
 const serverViewCache = new Map<string, ServerViewCache>();
-let lastActiveServerId = '';
+let lastActiveServerId = readStorageString(STORAGE_SSH_ACTIVE, '');
 const SERVER_METRICS_STALE_MS = 12_000;
 const SERVER_DOCKER_STALE_MS = 20_000;
 const SERVER_LIVE_POLL_MS = 10_000;
@@ -155,6 +159,15 @@ export function ServersPage({
   const [newTermMenuOpen, setNewTermMenuOpen] = useState(false);
   const newTermMenuRef = useRef<HTMLDivElement>(null);
   const [keyPickerOpen, setKeyPickerOpen] = useState(false);
+  const [pinnedServerIds, setPinnedServerIds] = useState<string[]>(() => readStorage<string[]>(STORAGE_SSH_PINNED, []));
+
+  const togglePinServer = (id: string) => {
+    setPinnedServerIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
+      writeStorage(STORAGE_SSH_PINNED, next);
+      return next;
+    });
+  };
   const requests = useRef(new Map<string, symbol>());
   const beginRequest = (kind: string) => {
     const id = Symbol();
@@ -326,6 +339,7 @@ export function ServersPage({
     probingRef.current = false;
     setProbing(false);
     lastActiveServerId = active.id;
+    writeStorageString(STORAGE_SSH_ACTIVE, active.id);
     const defaultRoot = active.allowed_roots?.[0] || '/';
     const config = JSON.stringify([active.host, active.port, active.username, active.auth_type, active.jump_host_id, active.allowed_roots, active.fingerprint, active.proxy_url, active.key_path]);
     if (serverViewCache.get(active.id)?.config !== config) serverViewCache.delete(active.id);
@@ -682,6 +696,8 @@ export function ServersPage({
                     onAdd={openCreate}
                     addLabel="添加服务器"
                     searchPlaceholder="搜索主机别名、IP、用户或备注..."
+                    pinnedIds={pinnedServerIds}
+                    onTogglePin={togglePinServer}
                   />
                   {active && (
                     <UnderlineTabs
@@ -692,7 +708,8 @@ export function ServersPage({
                         { id: 'docker', label: '容器', icon: <Box className="w-3.5 h-3.5" /> },
                         {
                           id: 'pty',
-                          label: termSessions.length > 0 ? `终端 ${termSessions.length}` : '终端',
+                          label: '终端',
+                          badge: termSessions.length > 0 ? termSessions.length : undefined,
                           icon: <Terminal className="w-3.5 h-3.5" />,
                         },
                         { id: 'sftp', label: '文件', icon: <FolderOpen className="w-3.5 h-3.5" /> },
@@ -709,13 +726,13 @@ export function ServersPage({
                       type="button"
                       onClick={() => openEdit(active)}
                       title={`${active.username}@${active.host}${active.port && active.port !== 22 ? `:${active.port}` : ''} · 点击调整读写策略`}
-                      className={`h-[30px] px-2.5 rounded-lg border text-[12.5px] font-medium cursor-pointer transition ${
+                      className={`h-[30px] w-[68px] justify-center inline-flex items-center rounded-lg border text-[12px] font-medium cursor-pointer transition ${
                         active.read_only === false
                           ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
                           : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
                       }`}
                     >
-                      {active.read_only === false ? '可写运维' : '只读'}
+                      {active.read_only === false ? '可写' : '只读'}
                     </button>
                     {active.web_url && (
                       <a
@@ -1200,8 +1217,8 @@ export function ServersPage({
               {/* TAB 3: PERSISTENT MULTI-SESSION WEB TERMINAL POOL (Never unmounts active SSH PTYs) */}
               {(termSessions.length > 0 || tab === 'pty') && (
                 <div className={tab === 'pty' ? 'flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden' : 'hidden'}>
-                  {/* Multi-Session Tab Bar */}
-                  <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                  {/* Multi-Session Tab Bar — frameless Warp-style strip matching DataPage */}
+                  <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/75 pb-2">
                     <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
                       {termSessions.map((s) => {
                         const isSel = s.id === activeTermId;
@@ -1576,34 +1593,44 @@ export function ServersPage({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-              <FormField label="别名" required className="sm:col-span-4">
+            {/* Row 1 (50 / 50): Alias & Username */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="别名" required>
                 <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} className="field-input font-mono-num" />
               </FormField>
-              <FormField label="主机地址" required className="sm:col-span-5">
-                <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="10.20.8.11" className="field-input font-mono-num" />
-              </FormField>
-              <FormField label="端口" required className="sm:col-span-3">
-                <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} className="field-input font-mono-num" />
+              <FormField label="用户名" required>
+                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="field-input font-mono-num" />
               </FormField>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end">
-              <FormField label="用户名" required className="sm:col-span-4">
-                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="field-input font-mono-num" />
+            {/* Row 2 (75 / 25): Host & Port */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+              <FormField label="主机地址" required className="sm:col-span-9">
+                <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="10.20.8.11" className="field-input font-mono-num" />
               </FormField>
-              <FormField label="认证方式" className="sm:col-span-8">
-                <ChoicePills
-                  value={form.auth_type}
-                  onChange={(val) => setForm({ ...form, auth_type: val as 'key' | 'password' | 'agent' })}
-                  options={[
-                    { value: 'key', label: 'SSH 私钥' },
-                    { value: 'password', label: '密码 / 令牌' },
-                    { value: 'agent', label: 'ssh-agent' },
-                  ]}
+              <FormField label="端口" required className="sm:col-span-3">
+                <NumericInput
+                  value={form.port}
+                  onChange={(port) => setForm({ ...form, port })}
+                  fallback={22}
+                  max={65535}
+                  maxLength={5}
                 />
               </FormField>
             </div>
+
+            {/* Row 3 (Full width): Auth Mode */}
+            <FormField label="认证方式">
+              <ChoicePills
+                value={form.auth_type}
+                onChange={(val) => setForm({ ...form, auth_type: val as 'key' | 'password' | 'agent' })}
+                options={[
+                  { value: 'key', label: 'SSH 私钥' },
+                  { value: 'password', label: '密码 / 令牌' },
+                  { value: 'agent', label: 'ssh-agent' },
+                ]}
+              />
+            </FormField>
 
             {form.auth_type === 'password' && (
               <FormField label="登录密码" hint={form.id ? '留空不变' : undefined}>
@@ -1612,34 +1639,34 @@ export function ServersPage({
             )}
 
             {form.auth_type === 'key' && (
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-                  <FormField label="私钥路径" className="sm:col-span-9">
-                    <div className="flex items-center gap-1.5">
-                      <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-mono-num flex-1 min-w-0" />
+                  <FormField label="私钥路径" className="sm:col-span-8">
+                    <div className="relative flex items-center">
+                      <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-code pr-[72px]" />
                       <button
                         type="button"
                         onClick={() => setKeyPickerOpen(true)}
                         title="浏览选择本机私钥文件"
-                        className="btn-press h-[36px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        className="absolute right-1.5 h-[26px] px-2 rounded-md text-[11.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-1 cursor-pointer transition"
                       >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                        选择文件
+                        <FolderOpen className="w-3 h-3" />
+                        浏览
                       </button>
                     </div>
                   </FormField>
-                  <FormField label="私钥口令" className="sm:col-span-3">
+                  <FormField label="私钥口令" className="sm:col-span-4">
                     <input name="dgb-ssh-passphrase" type="password" autoComplete="new-password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} className="field-input font-mono-num" />
                   </FormField>
                 </div>
                 <FormField label="内联私钥内容" hint="可选 · 优先于路径">
-                  <textarea rows={2} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="field-input font-mono-num text-[12px]" />
+                  <textarea rows={2} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="field-input font-code text-[12px]" />
                 </FormField>
               </div>
             )}
           </FormSection>
 
-          <div className="px-4 py-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 flex items-center justify-between gap-4">
+          <div className="border-t border-[var(--border-subtle)]/80 pt-3.5 flex items-center justify-between gap-4">
             <div className="text-[13px] font-medium text-[var(--text-main)]">允许 Agent 写入与运维</div>
             <AetherSwitch
               checked={!form.read_only}

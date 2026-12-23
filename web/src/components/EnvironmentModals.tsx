@@ -17,6 +17,7 @@ import {
   AetherSwitch,
   AppTooltip,
   CenterModal,
+  NumericInput,
   PrimaryButton,
   SecondaryButton,
   SlideDrawer,
@@ -701,16 +702,17 @@ export function EnvironmentDialogs({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1">端口覆盖</label>
-                <input
-                  type="number"
+                <NumericInput
                   className="field-input font-mono-num"
-                  value={mountForm.config.port_override || ''}
-                  onChange={(e) =>
+                  value={mountForm.config.port_override}
+                  onChange={(port) =>
                     setMountForm((f) => ({
                       ...f,
-                      config: { ...f.config, port_override: Number(e.target.value) || undefined },
+                      config: { ...f.config, port_override: port || undefined },
                     }))
                   }
+                  max={65535}
+                  maxLength={5}
                 />
               </div>
               <div>
@@ -836,11 +838,12 @@ export function EnvironmentDialogs({
             </div>
             <div>
               <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1">监听端口</label>
-              <input
-                type="number"
+              <NumericInput
                 className="field-input font-mono-num"
-                value={svcForm.port || ''}
-                onChange={(e) => setSvcForm((f) => ({ ...f, port: Number(e.target.value) || 0 }))}
+                value={svcForm.port}
+                onChange={(port) => setSvcForm((f) => ({ ...f, port }))}
+                max={65535}
+                maxLength={5}
               />
             </div>
           </div>

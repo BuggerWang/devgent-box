@@ -6,6 +6,7 @@ import {
   ChoicePills,
   FormField,
   FormSection,
+  NumericInput,
   PrimaryButton,
   SecondaryButton,
   useToast,
@@ -136,8 +137,8 @@ export function QuickSSHModal({
             </div>
           )}
 
-          <FormSection title="跳板机连接">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <FormSection>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <FormField label="别名" required>
                 <input
                   value={form.alias}
@@ -146,25 +147,6 @@ export function QuickSSHModal({
                   className="field-input"
                 />
               </FormField>
-              <FormField label="主机地址" required>
-                <input
-                  value={form.host}
-                  onChange={(e) => setForm({ ...form, host: e.target.value })}
-                  placeholder="10.0.0.1"
-                  className="field-input font-mono-num"
-                />
-              </FormField>
-              <FormField label="端口" required>
-                <input
-                  type="number"
-                  value={form.port}
-                  onChange={(e) => setForm({ ...form, port: Number(e.target.value) })}
-                  className="field-input font-mono-num"
-                />
-              </FormField>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <FormField label="用户名" required>
                 <input
                   value={form.username}
@@ -172,40 +154,61 @@ export function QuickSSHModal({
                   className="field-input font-mono-num"
                 />
               </FormField>
-              <FormField label="认证方式" className="sm:col-span-2">
-                <ChoicePills
-                  value={form.auth_type}
-                  onChange={(v) => setForm({ ...form, auth_type: v })}
-                  options={[
-                    { value: 'key', label: 'SSH 私钥' },
-                    { value: 'password', label: '密码' },
-                    { value: 'agent', label: 'ssh-agent' },
-                  ]}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+              <FormField label="主机地址" required className="sm:col-span-9">
+                <input
+                  value={form.host}
+                  onChange={(e) => setForm({ ...form, host: e.target.value })}
+                  placeholder="10.0.0.1"
+                  className="field-input font-mono-num"
+                />
+              </FormField>
+              <FormField label="端口" required className="sm:col-span-3">
+                <NumericInput
+                  value={form.port}
+                  onChange={(port) => setForm({ ...form, port })}
+                  fallback={22}
+                  max={65535}
+                  maxLength={5}
                 />
               </FormField>
             </div>
 
+            <FormField label="认证方式">
+              <ChoicePills
+                value={form.auth_type}
+                onChange={(v) => setForm({ ...form, auth_type: v })}
+                options={[
+                  { value: 'key', label: 'SSH 私钥' },
+                  { value: 'password', label: '密码' },
+                  { value: 'agent', label: 'ssh-agent' },
+                ]}
+              />
+            </FormField>
+
             {form.auth_type === 'key' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <FormField label="私钥路径" className="sm:col-span-2">
-                  <div className="flex items-center gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                <FormField label="私钥路径" className="sm:col-span-8">
+                  <div className="relative flex items-center">
                     <input
                       value={form.key_path}
                       onChange={(e) => setForm({ ...form, key_path: e.target.value })}
-                      className="field-input font-mono-num flex-1 min-w-0"
+                      className="field-input font-code pr-[72px]"
                     />
                     <button
                       type="button"
                       onClick={() => setKeyPickerOpen(true)}
                       title="浏览选择本机私钥文件"
-                      className="btn-press h-[36px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      className="absolute right-1.5 h-[26px] px-2 rounded-md text-[11.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-1 cursor-pointer transition"
                     >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                      选择
+                      <FolderOpen className="w-3 h-3" />
+                      浏览
                     </button>
                   </div>
                 </FormField>
-                <FormField label="私钥口令">
+                <FormField label="私钥口令" className="sm:col-span-4">
                   <input
                     type="password"
                     autoComplete="new-password"
