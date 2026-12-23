@@ -30,6 +30,7 @@ func (s *Server) registerExtensionRoutes() {
 	// Local Host Filesystem Picker (safe directory browse + optional native OS picker)
 	s.mux.HandleFunc("GET /api/fs/list", s.handleFSList)
 	s.mux.HandleFunc("POST /api/fs/pick-dir", s.handleFSPickDir)
+	s.mux.HandleFunc("POST /api/fs/pick-file", s.handleFSPickFile)
 
 	// Global Shared Search Engines Pool (Elasticsearch / Solr)
 	s.mux.HandleFunc("GET /api/search-engines", s.handleListSearchEngines)
