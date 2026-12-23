@@ -20,13 +20,12 @@
 }
 
 /* ============================================================================
-   Devgent Box — Linear / Geist-Inspired 5-Tier Perceptual Surface System
-   Surface Hierarchy (eliminates washed-out "all-white" collapse in Light Mode):
-   Tier 0 (--bg-base / --bg-sidebar): Inverted-L recessed outer application frame
-   Tier 1 (--bg-tree): High-contrast directory tree & schema explorer side rail
-   Tier 2 (--bg-canvas): Inset rounded workspace viewport sheet
-   Tier 3 (--bg-subtle / --input-bg): Sunken wells, filter inputs & code blocks
-   Tier 4 (--bg-surface-solid): Crisp elevated primary content cards & modals
+   Devgent Box — Unified Inverted-L + Single-Arc Flush 3-Tier Surface System
+   (Linear / Raycast / Arc / BoardUI inspired — zero T-junctions, zero white-on-white):
+   Tier 0 (--bg-base / --bg-sidebar / --bg-header): Seamless inverted-L outer chrome
+   Tier 1 (--bg-canvas): Single-arc top-left flush workspace viewport (soft studio neutral)
+   Tier 2 (--bg-tree / --bg-subtle / --input-bg): Explorer rails, sunken wells & code blocks
+   Tier 3 (--bg-surface-solid): Crisp elevated primary content cards & modals
    ============================================================================ */
 
 /* 1. MAGPIE — 曜石深松 (Graphite Ink & Deep Pine · Default) */
@@ -84,21 +83,21 @@ html[data-palette="magpie"] {
 
 html.light-theme,
 html.light-theme[data-palette="magpie"] {
-  --bg-base: #e6ebf1;
-  --bg-sidebar: #e6ebf1;
-  --bg-header: #e6ebf1;
-  --bg-canvas: #fafbfd;
-  --bg-tree: #ebeef4;
-  --bg-subtle: #eff3f7;
+  --bg-base: #eaeef4;
+  --bg-sidebar: #eaeef4;
+  --bg-header: #eaeef4;
+  --bg-canvas: #f5f7fa;
+  --bg-tree: #eef2f7;
+  --bg-subtle: #eef2f6;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #e3e9f0;
+  --bg-elevated: #e5ebf2;
   --bg-hover: rgba(15, 23, 42, 0.048);
 
-  --border-subtle: #d2dbe5;
-  --border-bright: #a7b5c5;
-  --border-rim: rgba(255, 255, 255, 0.9);
+  --border-subtle: #d8e0ea;
+  --border-bright: #aebcc9;
+  --border-rim: rgba(255, 255, 255, 0.88);
 
   --text-main: #0f1720;
   --text-sub: #364252;
@@ -130,8 +129,8 @@ html.light-theme[data-palette="magpie"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(15, 23, 32, 0.09), 0 1px 2px rgba(15, 23, 32, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(15, 23, 32, 0.18), 0 0 0 1px #c7d2de;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #e3e9f0;
-  --pill-active-border: #c8d3df;
+  --pill-bg: #e5ebf2;
+  --pill-active-border: #ced8e4;
 }
 
 /* 2. CLAUDE — 墨砚暖瓷 (Warm Espresso Ink & Archival Linen + Burnt Terracotta) */
@@ -187,21 +186,21 @@ html[data-palette="claude"] {
 }
 
 html.light-theme[data-palette="claude"] {
-  --bg-base: #eae4da;
-  --bg-sidebar: #eae4da;
-  --bg-header: #eae4da;
-  --bg-canvas: #f8f5ef;
-  --bg-tree: #efeae1;
-  --bg-subtle: #f3efe7;
+  --bg-base: #ede8df;
+  --bg-sidebar: #ede8df;
+  --bg-header: #ede8df;
+  --bg-canvas: #f6f3ec;
+  --bg-tree: #f0ebe2;
+  --bg-subtle: #f1ece3;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #e5dfd3;
+  --bg-elevated: #e7e1d5;
   --bg-hover: rgba(28, 25, 22, 0.048);
 
-  --border-subtle: #d7cfc1;
-  --border-bright: #b5a996;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #dcd3c4;
+  --border-bright: #baae9a;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #181613;
   --text-sub: #464038;
@@ -233,8 +232,8 @@ html.light-theme[data-palette="claude"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(28, 25, 22, 0.09), 0 1px 2px rgba(28, 25, 22, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(28, 25, 22, 0.18), 0 0 0 1px #ccc2b1;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #e6e0d4;
-  --pill-active-border: #cdc2b0;
+  --pill-bg: #e7e1d5;
+  --pill-active-border: #d1c6b4;
 }
 
 /* 3. LINEAR — 深海钛银 (Deep Slate Titanium & Steel Sapphire) */
@@ -290,21 +289,21 @@ html[data-palette="linear"] {
 }
 
 html.light-theme[data-palette="linear"] {
-  --bg-base: #e6ebf3;
-  --bg-sidebar: #e6ebf3;
-  --bg-header: #e6ebf3;
-  --bg-canvas: #f5f7fb;
-  --bg-tree: #ebeff6;
-  --bg-subtle: #eff3f8;
+  --bg-base: #e9eef6;
+  --bg-sidebar: #e9eef6;
+  --bg-header: #e9eef6;
+  --bg-canvas: #f4f7fb;
+  --bg-tree: #edf2f9;
+  --bg-subtle: #edf1f8;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #e2e8f2;
+  --bg-elevated: #e4eaf4;
   --bg-hover: rgba(15, 23, 42, 0.048);
 
-  --border-subtle: #d0dae7;
-  --border-bright: #a4b5ca;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #d5dfec;
+  --border-bright: #a8b9cf;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #0f172a;
   --text-sub: #334155;
@@ -336,8 +335,8 @@ html.light-theme[data-palette="linear"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.09), 0 1px 2px rgba(15, 23, 42, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(15, 23, 42, 0.18), 0 0 0 1px #c1cfe0;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #e2e8f2;
-  --pill-active-border: #c3d0e1;
+  --pill-bg: #e4eaf4;
+  --pill-active-border: #c9d6e7;
 }
 
 /* 4. CELADON — 青釉寒玉 (Deep Celadon Slate & Song Jade Teal) */
@@ -393,21 +392,21 @@ html[data-palette="celadon"] {
 }
 
 html.light-theme[data-palette="celadon"] {
-  --bg-base: #e3eef0;
-  --bg-sidebar: #e3eef0;
-  --bg-header: #e3eef0;
-  --bg-canvas: #f4f9fa;
-  --bg-tree: #e9f2f4;
-  --bg-subtle: #eef5f6;
+  --bg-base: #e7f0f2;
+  --bg-sidebar: #e7f0f2;
+  --bg-header: #e7f0f2;
+  --bg-canvas: #f3f8f9;
+  --bg-tree: #ecf4f6;
+  --bg-subtle: #ecf4f5;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #dfecee;
+  --bg-elevated: #e2edf0;
   --bg-hover: rgba(13, 30, 34, 0.048);
 
-  --border-subtle: #cadadf;
-  --border-bright: #9cb6be;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #cfe0e4;
+  --border-bright: #a0bbc2;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #0d191c;
   --text-sub: #33484d;
@@ -439,8 +438,8 @@ html.light-theme[data-palette="celadon"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(13, 25, 28, 0.09), 0 1px 2px rgba(13, 25, 28, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(13, 25, 28, 0.18), 0 0 0 1px #bbd0d5;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #dfecee;
-  --pill-active-border: #bdd0d5;
+  --pill-bg: #e2edf0;
+  --pill-active-border: #c2d6db;
 }
 
 /* 5. AMETHYST — 暮紫玄晶 (Twilight Obsidian & Iris Violet) */
@@ -496,21 +495,21 @@ html[data-palette="amethyst"] {
 }
 
 html.light-theme[data-palette="amethyst"] {
-  --bg-base: #eae8f3;
-  --bg-sidebar: #eae8f3;
-  --bg-header: #eae8f3;
-  --bg-canvas: #f7f6fb;
-  --bg-tree: #efedf7;
-  --bg-subtle: #f3f1f9;
+  --bg-base: #eceaf5;
+  --bg-sidebar: #eceaf5;
+  --bg-header: #eceaf5;
+  --bg-canvas: #f6f5fa;
+  --bg-tree: #f0eef7;
+  --bg-subtle: #f0eef8;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #e5e2f1;
+  --bg-elevated: #e6e3f2;
   --bg-hover: rgba(24, 18, 43, 0.048);
 
-  --border-subtle: #d5d0e6;
-  --border-bright: #b0a8ce;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #d9d4e9;
+  --border-bright: #b4acd2;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #141122;
   --text-sub: #3e3856;
@@ -542,8 +541,8 @@ html.light-theme[data-palette="amethyst"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(20, 17, 34, 0.09), 0 1px 2px rgba(20, 17, 34, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(20, 17, 34, 0.18), 0 0 0 1px #c8c1df;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #e5e2f1;
-  --pill-active-border: #c9c3e0;
+  --pill-bg: #e6e3f2;
+  --pill-active-border: #cfc9e4;
 }
 
 /* 6. GRAPHITE — 素墨纯银 (Pure Carbon Ink & Sterling Monochrome) */
@@ -599,21 +598,21 @@ html[data-palette="graphite"] {
 }
 
 html.light-theme[data-palette="graphite"] {
-  --bg-base: #e8e9ec;
-  --bg-sidebar: #e8e9ec;
-  --bg-header: #e8e9ec;
-  --bg-canvas: #f7f7f8;
-  --bg-tree: #eeeeF1;
-  --bg-subtle: #f2f2f5;
+  --bg-base: #ececef;
+  --bg-sidebar: #ececef;
+  --bg-header: #ececef;
+  --bg-canvas: #f6f6f8;
+  --bg-tree: #f0f0f3;
+  --bg-subtle: #f0f0f3;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #e4e5e9;
+  --bg-elevated: #e6e7eb;
   --bg-hover: rgba(24, 24, 27, 0.048);
 
-  --border-subtle: #d3d5da;
-  --border-bright: #aaadb5;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #d8dade;
+  --border-bright: #afb2ba;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #111113;
   --text-sub: #3f3f46;
@@ -645,8 +644,8 @@ html.light-theme[data-palette="graphite"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(24, 24, 27, 0.09), 0 1px 2px rgba(24, 24, 27, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(24, 24, 27, 0.18), 0 0 0 1px #c7c9cf;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #e4e5e9;
-  --pill-active-border: #c8cbd1;
+  --pill-bg: #e6e7eb;
+  --pill-active-border: #ced0d6;
 }
 
 /* 7. AMBER — 琥珀熔金 (Obsidian Gold · Avionics & Warp Cockpit) */
@@ -702,21 +701,21 @@ html[data-palette="amber"] {
 }
 
 html.light-theme[data-palette="amber"] {
-  --bg-base: #ece6db;
-  --bg-sidebar: #ece6db;
-  --bg-header: #ece6db;
-  --bg-canvas: #faf7f0;
-  --bg-tree: #f1ece2;
-  --bg-subtle: #f4f0e6;
+  --bg-base: #efe9de;
+  --bg-sidebar: #efe9de;
+  --bg-header: #efe9de;
+  --bg-canvas: #f8f5ee;
+  --bg-tree: #f2ede3;
+  --bg-subtle: #f3eee4;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #e7e0d2;
+  --bg-elevated: #e9e2d4;
   --bg-hover: rgba(28, 22, 14, 0.048);
 
-  --border-subtle: #dad0be;
-  --border-bright: #b9aa90;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #ded5c4;
+  --border-bright: #bdae95;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #1a150e;
   --text-sub: #4b4133;
@@ -748,8 +747,8 @@ html.light-theme[data-palette="amber"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(28, 22, 14, 0.09), 0 1px 2px rgba(28, 22, 14, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(28, 22, 14, 0.18), 0 0 0 1px #d0c4ae;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #e8e1d3;
-  --pill-active-border: #cfc3ad;
+  --pill-bg: #e9e2d4;
+  --pill-active-border: #d4c8b2;
 }
 
 /* 8. ROSE — 绯樱暮雪 (Rosé Pine & Archival Dawn) */
@@ -805,21 +804,21 @@ html[data-palette="rose"] {
 }
 
 html.light-theme[data-palette="rose"] {
-  --bg-base: #efe6e4;
-  --bg-sidebar: #efe6e4;
-  --bg-header: #efe6e4;
-  --bg-canvas: #faf4f0;
-  --bg-tree: #f3ebe8;
-  --bg-subtle: #f5efec;
+  --bg-base: #f1e9e7;
+  --bg-sidebar: #f1e9e7;
+  --bg-header: #f1e9e7;
+  --bg-canvas: #f8f3f1;
+  --bg-tree: #f4ecea;
+  --bg-subtle: #f4ecea;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #eadfe0;
+  --bg-elevated: #ebe0e1;
   --bg-hover: rgba(40, 22, 34, 0.048);
 
-  --border-subtle: #ded0d0;
-  --border-bright: #bda8ac;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #e2d4d5;
+  --border-bright: #c2adb1;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #231926;
   --text-sub: #544458;
@@ -851,8 +850,8 @@ html.light-theme[data-palette="rose"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(35, 25, 38, 0.09), 0 1px 2px rgba(35, 25, 38, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(35, 25, 38, 0.18), 0 0 0 1px #d4c2c5;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #ebe1e1;
-  --pill-active-border: #d5c3c6;
+  --pill-bg: #ebe0e1;
+  --pill-active-border: #d9c7ca;
 }
 
 /* 9. NORD — 极光冰蓝 (Arctic Nord & Frost · Low-Glare Midnight) */
@@ -908,21 +907,21 @@ html[data-palette="nord"] {
 }
 
 html.light-theme[data-palette="nord"] {
-  --bg-base: #e2ebf4;
-  --bg-sidebar: #e2ebf4;
-  --bg-header: #e2ebf4;
-  --bg-canvas: #f5f9fd;
-  --bg-tree: #eaf1f8;
-  --bg-subtle: #edf4fa;
+  --bg-base: #e6eef7;
+  --bg-sidebar: #e6eef7;
+  --bg-header: #e6eef7;
+  --bg-canvas: #f3f7fc;
+  --bg-tree: #ecf3fa;
+  --bg-subtle: #ecf3fa;
   --bg-surface: #ffffff;
   --bg-surface-solid: #ffffff;
   --surface-hi: #ffffff;
-  --bg-elevated: #dee8f2;
+  --bg-elevated: #e1ebf5;
   --bg-hover: rgba(15, 36, 62, 0.048);
 
-  --border-subtle: #cbd9e8;
-  --border-bright: #9cb5ce;
-  --border-rim: rgba(255, 255, 255, 0.92);
+  --border-subtle: #d0deec;
+  --border-bright: #a1bad2;
+  --border-rim: rgba(255, 255, 255, 0.9);
 
   --text-main: #0f1d2e;
   --text-sub: #354b63;
@@ -954,8 +953,8 @@ html.light-theme[data-palette="nord"] {
   --card-hover-shadow: 0 4px 12px -4px rgba(15, 29, 46, 0.09), 0 1px 2px rgba(15, 29, 46, 0.05);
   --popover-shadow: 0 16px 36px -10px rgba(15, 29, 46, 0.18), 0 0 0 1px #bed0e2;
   --sidebar-active-bg: #ffffff;
-  --pill-bg: #dee8f2;
-  --pill-active-border: #c1d2e4;
+  --pill-bg: #e1ebf5;
+  --pill-active-border: #c6d6e7;
 }
 
 /* ============================================================================
@@ -2013,21 +2012,17 @@ html.light-theme[data-style="glass"] body.aether-canvas {
 }
 
 html[data-style="glass"] .workspace-sheet {
-  background-color: color-mix(in srgb, var(--bg-canvas) 68%, transparent);
+  background-color: color-mix(in srgb, var(--bg-canvas) 62%, transparent);
   backdrop-filter: blur(22px) saturate(1.35);
   -webkit-backdrop-filter: blur(22px) saturate(1.35);
-  border-radius: 18px;
-  border-color: color-mix(in srgb, var(--border-bright) 75%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 36px -16px rgba(0, 0, 0, 0.45);
+  border-top-left-radius: 20px;
+  border-color: color-mix(in srgb, var(--border-bright) 68%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 html.light-theme[data-style="glass"] .workspace-sheet {
-  background-color: color-mix(in srgb, var(--bg-canvas) 74%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 12px 32px -18px rgba(15, 23, 42, 0.14);
+  background-color: color-mix(in srgb, var(--bg-canvas) 70%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 html[data-style="glass"] .glass-card,
@@ -2063,13 +2058,13 @@ html[data-style="glass"] #app-topbar-root {
 
 /* --- THEME 3: CYBER HUD (赛博终端 · Sharp Industrial Geometry & Tactical Grid) --- */
 html[data-style="cyber"] .workspace-sheet {
-  border-radius: 4px;
+  border-top-left-radius: 4px;
   background-image:
     linear-gradient(to right, color-mix(in srgb, var(--accent-primary) 5.5%, transparent) 1px, transparent 1px),
     linear-gradient(to bottom, color-mix(in srgb, var(--accent-primary) 5.5%, transparent) 1px, transparent 1px);
   background-size: 28px 28px;
   border-color: color-mix(in srgb, var(--accent-primary) 28%, var(--border-subtle));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent-primary) 26%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent-primary) 24%, transparent);
 }
 
 html[data-style="cyber"] .glass-card,
@@ -2126,8 +2121,9 @@ html.light-theme[data-style="brutal"] {
 }
 
 html[data-style="brutal"] .workspace-sheet {
-  border-radius: 8px;
-  border-width: 1.5px;
+  border-top-left-radius: 8px;
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
   border-color: var(--brutal-ink);
   box-shadow: none;
 }
@@ -2165,13 +2161,13 @@ html[data-style="brutal"] .workspace-sheet button[class*="bg-[var(--cta-bg)]"]:a
 
 /* --- THEME 5: SOFT AIR (柔光无框 · Borderless Plush Elevation & Calm Studio) --- */
 html[data-style="soft"] .workspace-sheet {
-  border-radius: 22px;
+  border-top-left-radius: 24px;
   border-color: transparent;
-  box-shadow: 0 12px 36px -14px rgba(0, 0, 0, 0.38);
+  box-shadow: -4px -4px 28px -12px rgba(0, 0, 0, 0.32);
 }
 
 html.light-theme[data-style="soft"] .workspace-sheet {
-  box-shadow: 0 10px 34px -14px rgba(15, 23, 42, 0.1);
+  box-shadow: -4px -4px 26px -12px rgba(15, 23, 42, 0.08);
 }
 
 html[data-style="soft"] .glass-card,

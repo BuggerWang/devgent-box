@@ -43,6 +43,7 @@ import {
 } from '../components/Primitives';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { SearchIndexPicker } from '../components/ResourcePickers';
+import { QuickSSHModal } from '../components/QuickSSHModal';
 
 interface EngineForm {
   id: string;
@@ -119,6 +120,7 @@ export function SearchPage() {
   const [testRes, setTestRes] = useState<SearchTestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [quickSSHOpen, setQuickSSHOpen] = useState(false);
 
   const selected = useMemo(() => engines.find((e) => e.id === selectedId) ?? engines[0] ?? null, [engines, selectedId]);
 
@@ -970,7 +972,18 @@ export function SearchPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <FormField label="SSH 跳板隧道">
+              <FormField
+                label="SSH 跳板隧道"
+                hint={
+                  <button
+                    type="button"
+                    onClick={() => setQuickSSHOpen(true)}
+                    className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> 新建跳板机
+                  </button>
+                }
+              >
                 <AetherSelect
                   value={form.tunnel_host_id}
                   onChange={(v) => setForm({ ...form, tunnel_host_id: v })}
@@ -1020,6 +1033,15 @@ export function SearchPage() {
           </CollapsibleSection>
         </div>
       </CenterModal>
+
+      <QuickSSHModal
+        open={quickSSHOpen}
+        onClose={() => setQuickSSHOpen(false)}
+        onCreated={(created) => {
+          setServers((prev) => (prev.some((s) => s.id === created.id) ? prev : [...prev, created]));
+          setForm((prev) => ({ ...prev, tunnel_host_id: created.id }));
+        }}
+      />
     </div>
   );
 }

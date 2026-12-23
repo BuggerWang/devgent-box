@@ -7,6 +7,7 @@ import {
   Clock,
   Copy,
   Database,
+  FolderOpen,
   Layers,
   Loader2,
   Lock,
@@ -18,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   Table2,
+  X,
 } from 'lucide-react';
 import { api, type CodeTableImpactResult, type ColumnInfo, type DatabaseConfig, type DatabaseListResult, type EphemeralStatus, type SchemaListResult, type SSHHost } from '../lib/api';
 import { LRUCache } from '../lib/lru';
@@ -45,7 +47,9 @@ import { DatabaseTargetPicker } from '../components/ResourcePickers';
 import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { RedisBrowser } from '../components/RedisBrowser';
-import { AnimatedNumber, MorphCopyIcon } from '../components/MotionCraft';
+import { AnimatedNumber, MorphCopyIcon, SlidingPill } from '../components/MotionCraft';
+import { FolderPickerModal } from '../components/FolderPickerModal';
+import { QuickSSHModal } from '../components/QuickSSHModal';
 
 
 function inferSqlColumnBadge(
@@ -162,6 +166,7 @@ function draftKey(cache: DBViewCache) {
 
 const dbViewCache = new Map<string, DBViewCache>();
 let lastActiveDbId = '';
+let recentOpenDbIds: string[] = [];
 const DB_METRICS_STALE_MS = 12_000;
 const DB_LIVE_POLL_MS = 12_000;
 
@@ -382,9 +387,46 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
   const [uriOpen, setUriOpen] = useState(false);
   const [uriDraft, setUriDraft] = useState('');
   const [uriErr, setUriErr] = useState('');
+  const [sqlitePickerOpen, setSqlitePickerOpen] = useState(false);
+  const [quickSSHOpen, setQuickSSHOpen] = useState(false);
+  const [openDbIds, setOpenDbIds] = useState<string[]>(() => [...recentOpenDbIds]);
 
   const active = dbs.find((d) => d.id === activeId) ?? dbs[0];
   activeIdRef.current = active?.id ?? '';
+
+  // Keep recently opened databases as quick-switch tabs (max 6, persisted across page switches)
+  useEffect(() => {
+    if (!active) return;
+    setOpenDbIds((prev) => {
+      const validIds = new Set(dbs.map((d) => d.id));
+      let next = prev.filter((id) => validIds.has(id));
+      if (!next.includes(active.id)) {
+        next = [...next, active.id];
+        if (next.length > 6) {
+          const dropIdx = next.findIndex((id) => id !== active.id);
+          if (dropIdx >= 0) next.splice(dropIdx, 1);
+        }
+      }
+      recentOpenDbIds = next;
+      return next;
+    });
+  }, [active?.id, dbs]);
+
+  const openDbTabs = useMemo(
+    () => openDbIds.map((id) => dbs.find((d) => d.id === id)).filter((d): d is DatabaseConfig => Boolean(d)),
+    [openDbIds, dbs]
+  );
+
+  const closeDbTab = (id: string) => {
+    setOpenDbIds((prev) => {
+      const next = prev.filter((x) => x !== id);
+      recentOpenDbIds = next;
+      if (active?.id === id && next.length > 0) {
+        setActiveId(next[next.length - 1]);
+      }
+      return next;
+    });
+  };
 
   const switcherItems = useMemo<AssetSwitcherItem[]>(
     () =>
@@ -1110,6 +1152,54 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
           />
 
           {metricErr && <div className="p-3.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[13px] font-mono-num text-rose-400">{metricErr}</div>}
+
+          {openDbTabs.length > 1 && (
+            <div className="shrink-0 flex items-center gap-1 px-1.5 py-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 overflow-x-auto no-scrollbar">
+              {openDbTabs.map((d) => {
+                const isAct = active?.id === d.id;
+                const dotCls =
+                  d.kind === 'redis'
+                    ? 'bg-rose-400'
+                    : d.kind === 'mongodb'
+                      ? 'bg-emerald-400'
+                      : d.kind === 'clickhouse'
+                        ? 'bg-amber-400'
+                        : 'bg-sky-400';
+                return (
+                  <div
+                    key={d.id}
+                    onClick={() => setActiveId(d.id)}
+                    className={`group relative flex items-center gap-1.5 h-[28px] pl-2.5 pr-1.5 rounded-lg text-[12.5px] cursor-pointer transition-colors shrink-0 ${
+                      isAct ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
+                    }`}
+                  >
+                    {isAct && (
+                      <SlidingPill
+                        layoutId="db-session-tab"
+                        className="rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-bright)] shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
+                      />
+                    )}
+                    <span className={`relative z-10 w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
+                    <span className="relative z-10 truncate max-w-[140px]">{d.alias}</span>
+                    <span className="relative z-10 text-[10px] font-mono-num px-1 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                      {shortBadgeForKind(d.kind)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeDbTab(d.id);
+                      }}
+                      title="关闭标签（不会删除数据源）"
+                      className="relative z-10 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] opacity-60 group-hover:opacity-100 transition cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {active && (
             active.kind === 'redis' ? (
@@ -1949,7 +2039,18 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                   <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} className="field-input font-mono-num" />
                 </FormField>
                 <FormField label="文件路径" required className="sm:col-span-2">
-                  <input value={form.db_name} onChange={(e) => setForm({ ...form, db_name: e.target.value })} placeholder="/path/to/app.db" className="field-input font-mono-num" />
+                  <div className="flex items-center gap-1.5">
+                    <input value={form.db_name} onChange={(e) => setForm({ ...form, db_name: e.target.value })} placeholder="/path/to/app.db" className="field-input font-mono-num flex-1 min-w-0" />
+                    <button
+                      type="button"
+                      onClick={() => setSqlitePickerOpen(true)}
+                      title="浏览选择本机 SQLite 文件"
+                      className="btn-press h-[36px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      选择
+                    </button>
+                  </div>
                 </FormField>
               </div>
             ) : (
@@ -2059,7 +2160,18 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
           >
             {form.kind !== 'sqlite' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <FormField label="SSH 跳板隧道">
+                <FormField
+                  label="SSH 跳板隧道"
+                  hint={
+                    <button
+                      type="button"
+                      onClick={() => setQuickSSHOpen(true)}
+                      className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> 新建跳板机
+                    </button>
+                  }
+                >
                   <AetherSelect
                     value={form.tunnel_host_id}
                     onChange={(val) => setForm({ ...form, tunnel_host_id: val })}
@@ -2172,6 +2284,24 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
           </div>
         </div>
       </CenterModal>
+
+      <FolderPickerModal
+        open={sqlitePickerOpen}
+        mode="file"
+        fileHint="sqlite"
+        initialPath={form.db_name || ''}
+        onClose={() => setSqlitePickerOpen(false)}
+        onSelect={(p) => setForm((prev) => ({ ...prev, db_name: p }))}
+      />
+
+      <QuickSSHModal
+        open={quickSSHOpen}
+        onClose={() => setQuickSSHOpen(false)}
+        onCreated={(created) => {
+          setHosts((prev) => (prev.some((h) => h.id === created.id) ? prev : [...prev, created]));
+          setForm((prev) => ({ ...prev, tunnel_host_id: created.id }));
+        }}
+      />
     </div>
   );
 }

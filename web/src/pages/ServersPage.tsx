@@ -5,6 +5,7 @@ import {
   ArrowUp,
   BookOpen,
   Box,
+  ChevronDown,
   ChevronRight,
   Clock,
   Copy,
@@ -25,6 +26,7 @@ import {
   Server,
   Terminal,
   Terminal as TerminalIcon,
+  X,
 } from 'lucide-react';
 import {
   api,
@@ -52,7 +54,8 @@ import {
   SparkAreaChart,
   useToast,
 } from '../components/Primitives';
-import { WebTerminal } from '../components/WebTerminal';
+import { WebTerminal, type WebTerminalStatus } from '../components/WebTerminal';
+import { FolderPickerModal } from '../components/FolderPickerModal';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { RemoteDirPicker } from '../components/ResourcePickers';
 import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
@@ -125,11 +128,33 @@ function getOrCreateServerCache(hostId: string, defaultRoot: string): ServerView
   return c;
 }
 
-export function ServersPage({ workspaceId }: { workspaceId: string }) {
+interface TermSession {
+  id: string;
+  hostId: string;
+  alias: string;
+  subtitle: string;
+  seq: number;
+  status: WebTerminalStatus;
+}
+
+export function ServersPage({
+  workspaceId,
+  isActive = true,
+  onActiveTerminalsChange,
+}: {
+  workspaceId: string;
+  isActive?: boolean;
+  onActiveTerminalsChange?: (count: number) => void;
+}) {
   const toast = useToast();
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [activeId, setActiveId] = useState(lastActiveServerId);
   const [tab, setTab] = useState<'monitor' | 'docker' | 'pty' | 'sftp' | 'memo'>('monitor');
+  const [termSessions, setTermSessions] = useState<TermSession[]>([]);
+  const [activeTermId, setActiveTermId] = useState('');
+  const [newTermMenuOpen, setNewTermMenuOpen] = useState(false);
+  const newTermMenuRef = useRef<HTMLDivElement>(null);
+  const [keyPickerOpen, setKeyPickerOpen] = useState(false);
   const requests = useRef(new Map<string, symbol>());
   const beginRequest = (kind: string) => {
     const id = Symbol();
@@ -220,6 +245,82 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
     reload();
   }, [workspaceId]);
 
+  // Refresh server list quietly whenever returning to Servers tab (e.g. after QuickSSHModal created a jump host elsewhere)
+  const prevActiveRef = useRef(isActive);
+  useEffect(() => {
+    if (isActive && !prevActiveRef.current) {
+      reload();
+    }
+    prevActiveRef.current = isActive;
+  }, [isActive]);
+
+  // Report live terminal count to parent sidebar badge
+  useEffect(() => {
+    const liveCount = termSessions.filter((s) => s.status !== 'closed').length;
+    onActiveTerminalsChange?.(liveCount);
+  }, [termSessions, onActiveTerminalsChange]);
+
+  // Close "+ 连接其他主机" menu on outside click
+  useEffect(() => {
+    if (!newTermMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (newTermMenuRef.current && !newTermMenuRef.current.contains(e.target as Node)) {
+        setNewTermMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [newTermMenuOpen]);
+
+  const openTerminalForHost = (host: SSHHost, forceNew = false) => {
+    if (!forceNew) {
+      const existing = termSessions.find((s) => s.hostId === host.id);
+      if (existing) {
+        setActiveTermId(existing.id);
+        return;
+      }
+    }
+    const existingNums = termSessions.filter((s) => s.hostId === host.id).map((s) => s.seq);
+    const nextSeq = existingNums.length === 0 ? 1 : Math.max(...existingNums) + 1;
+    const id = `term_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const session: TermSession = {
+      id,
+      hostId: host.id,
+      alias: host.alias,
+      subtitle: `${host.username}@${host.host}:${host.port}`,
+      seq: nextSeq,
+      status: 'connecting',
+    };
+    setTermSessions((prev) => [...prev, session]);
+    setActiveTermId(id);
+  };
+
+  const closeTerminalSession = (id: string) => {
+    const idx = termSessions.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    const next = termSessions.filter((s) => s.id !== id);
+    setTermSessions(next);
+    if (activeTermId === id) {
+      const fallback = next[Math.min(idx, next.length - 1)];
+      setActiveTermId(fallback?.id ?? '');
+      if (fallback && fallback.hostId !== activeIdRef.current) {
+        setActiveId(fallback.hostId);
+      }
+    }
+  };
+
+  const updateTermStatus = (id: string, status: WebTerminalStatus) => {
+    setTermSessions((prev) => prev.map((s) => (s.id === id && s.status !== status ? { ...s, status } : s)));
+  };
+
+  // Auto-open or switch terminal tab when user enters Terminal view or switches server while in Terminal view
+  useEffect(() => {
+    if (tab !== 'pty' || !active) return;
+    const current = termSessions.find((s) => s.id === activeTermId);
+    if (current && current.hostId === active.id) return;
+    openTerminalForHost(active, false);
+  }, [tab, active?.id]);
+
   useLayoutEffect(() => {
     if (!active) return;
     probingRef.current = false;
@@ -275,13 +376,13 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
   // Gentle live trend sampling for the active host while Monitor tab is visible
   useEffect(() => {
-    if (!active || tab !== 'monitor') return;
+    if (!isActive || !active || tab !== 'monitor') return;
     const timer = window.setInterval(() => {
       if (document.hidden || probingRef.current) return;
       fetchMetrics(active, true, true);
     }, SERVER_LIVE_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [active, tab]);
+  }, [isActive, active, tab]);
 
   const fetchMetrics = async (h: SSHHost, refresh = false, silent = false) => {
     const targetId = h.id;
@@ -570,99 +671,106 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
         </div>
       ) : (
         <>
-          <TopbarSlot
-            context={
-              <>
-                <ContextPickerPill
-                  items={switcherItems}
-                  activeId={active?.id ?? ''}
-                  onSelect={setActiveId}
-                  onAdd={openCreate}
-                  addLabel="添加服务器"
-                  searchPlaceholder="搜索主机别名、IP、用户或备注..."
-                />
-                {active && (
-                  <UnderlineTabs
-                    value={tab}
-                    onChange={setTab}
-                    items={[
-                      { id: 'monitor', label: '监控', icon: <Activity className="w-3.5 h-3.5" /> },
-                      { id: 'docker', label: '容器', icon: <Box className="w-3.5 h-3.5" /> },
-                      { id: 'pty', label: '终端', icon: <Terminal className="w-3.5 h-3.5" /> },
-                      { id: 'sftp', label: '文件', icon: <FolderOpen className="w-3.5 h-3.5" /> },
-                      { id: 'memo', label: '运维笔记', icon: <BookOpen className="w-3.5 h-3.5" /> },
-                    ]}
-                  />
-                )}
-              </>
-            }
-            actions={
-              active ? (
+          {isActive && (
+            <TopbarSlot
+              context={
                 <>
-                  <button
-                    type="button"
-                    onClick={() => openEdit(active)}
-                    title={`${active.username}@${active.host}${active.port && active.port !== 22 ? `:\${active.port}` : ''} · 点击调整读写策略`}
-                    className={`h-[30px] px-2.5 rounded-lg border text-[12.5px] font-medium cursor-pointer transition ${
-                      active.read_only === false
-                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
-                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                    }`}
-                  >
-                    {active.read_only === false ? '可写运维' : '只读'}
-                  </button>
-                  {active.web_url && (
-                    <a
-                      href={active.web_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="打开外部 Web 堡垒机"
-                      className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--accent-cyan)] inline-flex items-center gap-1"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span className="hidden 2xl:inline">堡垒机</span>
-                    </a>
-                  )}
-                  <TopbarButton
-                    onClick={() => setEphOpen(true)}
-                    className={ephStatus.active ? 'border-amber-500/45 bg-amber-500/12 text-amber-400' : ''}
-                    title="临时运维授权令牌"
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span className="hidden xl:inline">
-                      {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
-                    </span>
-                  </TopbarButton>
-                  {tab === 'monitor' && (
-                    <TopbarButton onClick={() => fetchMetrics(active, true)} disabled={probing} title="立即刷新探针指标">
-                      <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${probing ? 'animate-spin' : ''}`} />
-                    </TopbarButton>
-                  )}
-                  <TopbarButton onClick={() => openEdit(active)} title="编辑服务器配置">
-                    <Pencil className="w-3.5 h-3.5" />
-                  </TopbarButton>
-                  <ConfirmAction
-                    className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
-                    onConfirm={async () => {
-                      await api.deleteServer(active.id);
-                      serverViewCache.delete(active.id);
-                      reload();
-                      toast(`已删除 ${active.alias}`);
-                    }}
+                  <ContextPickerPill
+                    items={switcherItems}
+                    activeId={active?.id ?? ''}
+                    onSelect={setActiveId}
+                    onAdd={openCreate}
+                    addLabel="添加服务器"
+                    searchPlaceholder="搜索主机别名、IP、用户或备注..."
                   />
+                  {active && (
+                    <UnderlineTabs
+                      value={tab}
+                      onChange={setTab}
+                      items={[
+                        { id: 'monitor', label: '监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                        { id: 'docker', label: '容器', icon: <Box className="w-3.5 h-3.5" /> },
+                        {
+                          id: 'pty',
+                          label: termSessions.length > 0 ? `终端 ${termSessions.length}` : '终端',
+                          icon: <Terminal className="w-3.5 h-3.5" />,
+                        },
+                        { id: 'sftp', label: '文件', icon: <FolderOpen className="w-3.5 h-3.5" /> },
+                        { id: 'memo', label: '运维笔记', icon: <BookOpen className="w-3.5 h-3.5" /> },
+                      ]}
+                    />
+                  )}
+                </>
+              }
+              actions={
+                active ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(active)}
+                      title={`${active.username}@${active.host}${active.port && active.port !== 22 ? `:${active.port}` : ''} · 点击调整读写策略`}
+                      className={`h-[30px] px-2.5 rounded-lg border text-[12.5px] font-medium cursor-pointer transition ${
+                        active.read_only === false
+                          ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
+                          : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+                      }`}
+                    >
+                      {active.read_only === false ? '可写运维' : '只读'}
+                    </button>
+                    {active.web_url && (
+                      <a
+                        href={active.web_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="打开外部 Web 堡垒机"
+                        className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--accent-cyan)] inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span className="hidden 2xl:inline">堡垒机</span>
+                      </a>
+                    )}
+                    <TopbarButton
+                      onClick={() => setEphOpen(true)}
+                      className={ephStatus.active ? 'border-amber-500/45 bg-amber-500/12 text-amber-400' : ''}
+                      title="临时运维授权令牌"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">
+                        {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
+                      </span>
+                    </TopbarButton>
+                    {tab === 'monitor' && (
+                      <TopbarButton onClick={() => fetchMetrics(active, true)} disabled={probing} title="立即刷新探针指标">
+                        <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${probing ? 'animate-spin' : ''}`} />
+                      </TopbarButton>
+                    )}
+                    <TopbarButton onClick={() => openEdit(active)} title="编辑服务器配置">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </TopbarButton>
+                    <ConfirmAction
+                      className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
+                      onConfirm={async () => {
+                        await api.deleteServer(active.id);
+                        serverViewCache.delete(active.id);
+                        setTermSessions((prev) => prev.filter((s) => s.hostId !== active.id));
+                        reload();
+                        toast(`已删除 ${active.alias}`);
+                      }}
+                    />
+                    <TopbarButton primary onClick={openCreate} title="添加服务器">
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>新增</span>
+                    </TopbarButton>
+                  </>
+                ) : (
                   <TopbarButton primary onClick={openCreate} title="添加服务器">
                     <Plus className="w-3.5 h-3.5" />
-                    <span>新增</span>
+                    <span>添加服务器</span>
                   </TopbarButton>
-                </>
-              ) : (
-                <TopbarButton primary onClick={openCreate} title="添加服务器">
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>添加服务器</span>
-                </TopbarButton>
-              )
-            }
-          />
+                )
+              }
+            />
+          )}
 
           {active && updated > 0 && <div className="text-xs text-[var(--text-sub)]">
             {tab === 'docker' ? '容器列表' : tab === 'sftp' ? '目录' : '监控'}更新于 {new Date(updated).toLocaleString()}
@@ -1089,10 +1197,135 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                 </div>
               )}
 
-              {/* TAB 3: FULL-WIDTH & FULL-VIEWPORT WEB TERMINAL */}
-              {tab === 'pty' && (
-                <div className="flex-1 min-h-0 overflow-y-auto">
-                  <WebTerminal hostId={active.id} label={`${active.alias} · ${active.username}@${active.host}:${active.port}`} />
+              {/* TAB 3: PERSISTENT MULTI-SESSION WEB TERMINAL POOL (Never unmounts active SSH PTYs) */}
+              {(termSessions.length > 0 || tab === 'pty') && (
+                <div className={tab === 'pty' ? 'flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden' : 'hidden'}>
+                  {/* Multi-Session Tab Bar */}
+                  <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                    <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+                      {termSessions.map((s) => {
+                        const isSel = s.id === activeTermId;
+                        const statusDot =
+                          s.status === 'connected'
+                            ? 'bg-emerald-400'
+                            : s.status === 'connecting'
+                              ? 'bg-amber-400 animate-pulse'
+                              : 'bg-zinc-400';
+                        return (
+                          <div
+                            key={s.id}
+                            onClick={() => {
+                              setActiveTermId(s.id);
+                              if (s.hostId !== active?.id) setActiveId(s.hostId);
+                            }}
+                            title={s.subtitle}
+                            className={`group relative flex items-center gap-1.5 h-[28px] pl-2.5 pr-1.5 rounded-lg text-[12.5px] cursor-pointer transition-colors shrink-0 ${
+                              isSel ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
+                            }`}
+                          >
+                            {isSel && (
+                              <SlidingPill
+                                layoutId="ssh-term-tab"
+                                className="rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-bright)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                              />
+                            )}
+                            <span className={`relative z-10 w-1.5 h-1.5 rounded-full shrink-0 ${statusDot}`} />
+                            <span className="relative z-10 truncate max-w-[140px]">
+                              {s.alias}
+                              {s.seq > 1 ? ` #${s.seq}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                closeTerminalSession(s.id);
+                              }}
+                              title="关闭此终端会话"
+                              className="relative z-10 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-rose-400 opacity-60 group-hover:opacity-100 transition cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {active && (
+                        <button
+                          type="button"
+                          onClick={() => openTerminalForHost(active, true)}
+                          title={`在「${active.alias}」新建终端标签`}
+                          className="btn-press h-[28px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>新建终端</span>
+                        </button>
+                      )}
+                      {hosts.length > 1 && (
+                        <div className="relative" ref={newTermMenuRef}>
+                          <button
+                            type="button"
+                            onClick={() => setNewTermMenuOpen((v) => !v)}
+                            title="打开其他主机终端"
+                            className="btn-press h-[28px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Server className="w-3.5 h-3.5 text-emerald-400" />
+                            <ChevronDown className="w-3 h-3 text-[var(--text-muted)]" />
+                          </button>
+                          {newTermMenuOpen && (
+                            <div className="absolute right-0 top-[34px] z-40 w-60 rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-xl p-1.5 space-y-0.5">
+                              <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">打开主机终端</div>
+                              {hosts.map((h) => (
+                                <button
+                                  key={h.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setNewTermMenuOpen(false);
+                                    setActiveId(h.id);
+                                    openTerminalForHost(h, true);
+                                  }}
+                                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-left flex items-center justify-between gap-2 transition cursor-pointer"
+                                >
+                                  <span className="text-[12.5px] font-medium text-[var(--text-main)] truncate">{h.alias}</span>
+                                  <span className="text-[11px] font-mono-num text-[var(--text-muted)] shrink-0">{h.host}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Terminal Viewport — all open sessions stay mounted for instant zero-drop switching */}
+                  <div className="flex-1 min-h-0 flex flex-col">
+                    {termSessions.length === 0 ? (
+                      <GlassCard className="flex-1 flex flex-col items-center justify-center gap-3 text-center p-8">
+                        <Terminal className="w-8 h-8 text-[var(--text-muted)] opacity-50" />
+                        <div className="text-[13.5px] text-[var(--text-sub)]">当前没有打开的终端会话</div>
+                        {active && (
+                          <PrimaryButton onClick={() => openTerminalForHost(active, true)}>
+                            <Plus className="w-4 h-4" /> 连接 {active.alias}
+                          </PrimaryButton>
+                        )}
+                      </GlassCard>
+                    ) : (
+                      termSessions.map((s) => (
+                        <div
+                          key={s.id}
+                          className={s.id === activeTermId ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}
+                        >
+                          <WebTerminal
+                            hostId={s.hostId}
+                            label={`${s.alias}${s.seq > 1 ? ` #${s.seq}` : ''} · ${s.subtitle}`}
+                            visible={isActive && tab === 'pty' && s.id === activeTermId}
+                            onStatusChange={(st) => updateTermStatus(s.id, st)}
+                          />
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1382,7 +1615,18 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
                   <FormField label="私钥路径" className="sm:col-span-9">
-                    <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-mono-num" />
+                    <div className="flex items-center gap-1.5">
+                      <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-mono-num flex-1 min-w-0" />
+                      <button
+                        type="button"
+                        onClick={() => setKeyPickerOpen(true)}
+                        title="浏览选择本机私钥文件"
+                        className="btn-press h-[36px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        选择文件
+                      </button>
+                    </div>
                   </FormField>
                   <FormField label="私钥口令" className="sm:col-span-3">
                     <input name="dgb-ssh-passphrase" type="password" autoComplete="new-password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} className="field-input font-mono-num" />
@@ -1506,6 +1750,15 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
           </div>
         </div>
       </CenterModal>
+
+      <FolderPickerModal
+        open={keyPickerOpen}
+        mode="file"
+        fileHint="ssh_key"
+        initialPath={form.key_path || '~/.ssh'}
+        onClose={() => setKeyPickerOpen(false)}
+        onSelect={(p) => setForm((prev) => ({ ...prev, key_path: p }))}
+      />
     </div>
   );
 }

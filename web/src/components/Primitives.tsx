@@ -1727,19 +1727,19 @@ export function FormField({
   className = '',
 }: {
   label: string;
-  hint?: string;
+  hint?: React.ReactNode;
   required?: boolean;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <div className={cn('min-w-0', className)}>
-      <div className="flex items-baseline justify-between gap-2 mb-1.5">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
         <label className="text-[12.5px] font-medium text-[var(--text-sub)] truncate">
           {label}
           {required && <span className="text-rose-400 ml-0.5">*</span>}
         </label>
-        {hint && <span className="text-[11px] text-[var(--text-muted)] truncate shrink-0">{hint}</span>}
+        {hint && <span className="text-[11px] text-[var(--text-muted)] shrink-0">{hint}</span>}
       </div>
       {children}
     </div>

@@ -956,11 +956,18 @@ export interface FSDirEntry {
   vcs_kind?: string;
 }
 
+export interface FSFileEntry {
+  name: string;
+  path: string;
+  size: number;
+}
+
 export interface FSListResponse {
   current: string;
   parent: string;
   quick_roots: { label: string; path: string }[];
   dirs: FSDirEntry[];
+  files?: FSFileEntry[];
 }
 
 export interface SearchEngine {
@@ -1369,13 +1376,20 @@ export const api = {
   },
   getSkill: () => req<{ filename: string; content: string }>('/api/skill'),
 
-  // Local FS Directory Picker
-  fsList: (path = '', hidden = false) =>
-    req<FSListResponse>(`/api/fs/list?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`),
+  // Local FS Directory & File Picker
+  fsList: (path = '', hidden = false, includeFiles = false) =>
+    req<FSListResponse>(
+      `/api/fs/list?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}${includeFiles ? '&include_files=1' : ''}`,
+    ),
   fsPickDir: (start_path = '') =>
     req<{ supported: boolean; cancelled?: boolean; path?: string; reason?: string }>('/api/fs/pick-dir', {
       method: 'POST',
       body: JSON.stringify({ start_path }),
+    }),
+  fsPickFile: (start_path = '', title = '') =>
+    req<{ supported: boolean; cancelled?: boolean; path?: string; reason?: string }>('/api/fs/pick-file', {
+      method: 'POST',
+      body: JSON.stringify({ start_path, title }),
     }),
 
   // Global Shared Search Engines (Elasticsearch / Solr)

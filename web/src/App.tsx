@@ -193,7 +193,13 @@ function Shell() {
   const [health, setHealth] = useState<GatewayHealthInfo | null>(null);
   const [moduleSnapshot, setModuleSnapshot] = useState<ModulesSnapshot | null>(null);
   const [onboardingSaving, setOnboardingSaving] = useState(false);
+  const [serversMounted, setServersMounted] = useState(tab === 'servers');
+  const [liveTerminalCount, setLiveTerminalCount] = useState(0);
   const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+
+  useEffect(() => {
+    if (tab === 'servers') setServersMounted(true);
+  }, [tab]);
 
   const openSettings = (targetTab: SettingsTab = 'appearance') => {
     setSettingsTab(targetTab);
@@ -426,7 +432,8 @@ function Shell() {
             keywords: 'ssh server docker sftp pty terminal 服务器 容器 终端',
             icon: Server,
             toneClass: 'text-emerald-400',
-            badge: '',
+            badge: liveTerminalCount > 0 ? String(liveTerminalCount) : '',
+            liveBadge: liveTerminalCount > 0,
           },
         ],
       },
@@ -486,7 +493,7 @@ function Shell() {
         items: group.items.filter((it) => isTabEnabled(enabledModules, it.id)),
       }))
       .filter((group) => group.items.length > 0),
-    [workspaces.length, enabledModules]
+    [workspaces.length, enabledModules, liveTerminalCount]
   );
 
   const cmdEntries = useMemo(() => {
@@ -663,15 +670,15 @@ function Shell() {
 
   return (
     <div className="app-shell h-[100dvh] w-screen overflow-hidden flex select-none bg-[var(--bg-base)]">
-      {/* Left Navigation Sidebar — Unified Inverted-L Recessed Chrome */}
+      {/* Left Navigation Sidebar — Unified Inverted-L Frame (zero T-junction seams, exact 48px optical baseline) */}
       <aside
         className={`app-sidebar ${
           sidebarCollapsed ? 'w-[58px] px-2' : 'w-[208px] px-3'
-        } shrink-0 bg-[var(--bg-sidebar)] flex flex-col justify-between py-3 z-20 transition-[width] duration-200 ease-out`}
+        } shrink-0 bg-[var(--bg-sidebar)] flex flex-col justify-between pb-3 z-20 transition-[width] duration-200 ease-out`}
       >
-        <div className="space-y-4">
-          {/* Brand Header */}
-          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-2.5 px-1.5'} h-[34px]`}>
+        <div className="space-y-2.5">
+          {/* Brand Header — exact 48px height so logo & wordmark align pixel-for-pixel with topbar baseline */}
+          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-2.5 px-1.5'} h-[48px] shrink-0`}>
             <AppTooltip content="Devgent Box · MCP Gateway" side="right" disabled={!sidebarCollapsed}>
               <button
                 type="button"
@@ -729,7 +736,16 @@ function Shell() {
                           {!sidebarCollapsed && item.label}
                         </span>
                         {!sidebarCollapsed && item.badge && (
-                          <span className="relative z-10 text-[11.5px] font-mono-num px-1.5 py-0.2 rounded bg-[var(--bg-hover)] text-[var(--text-muted)]">
+                          <span
+                            className={`relative z-10 text-[11.5px] font-mono-num px-1.5 py-0.2 rounded inline-flex items-center gap-1 ${
+                              (item as any).liveBadge
+                                ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/25'
+                                : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {(item as any).liveBadge && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                            )}
                             {item.badge}
                           </span>
                         )}
@@ -791,7 +807,7 @@ function Shell() {
         </div>
       </aside>
 
-      {/* Right Column: Top Inverted-L Header + Inset Elevated Workspace Sheet */}
+      {/* Right Column: Unified Inverted-L Header + Single-Arc Flush Workspace Viewport */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <header
           id="app-topbar-root"
@@ -862,18 +878,12 @@ function Shell() {
           </div>
         </header>
 
-        {/* Inset Elevated Workspace Sheet (Linear-grade visual separation from global chrome) */}
-        <main className="workspace-sheet flex-1 min-h-0 flex flex-col overflow-hidden lg:mr-2.5 lg:mb-2.5 rounded-tl-xl lg:rounded-xl border-t lg:border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 sm:px-5 py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+        {/* Single-Arc Flush Workspace Viewport — seamless top-left inner curve, flush right & bottom */}
+        <main className="workspace-sheet flex-1 min-h-0 flex flex-col overflow-hidden rounded-tl-2xl border-t border-l border-[var(--border-subtle)]/85 bg-[var(--bg-canvas)] px-4 sm:px-5 py-3.5 shadow-[inset_0_1px_0_var(--border-rim)]">
           <div className="w-full max-w-[1860px] mx-auto flex-1 min-h-0 flex flex-col overflow-hidden">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={tab}
-                initial={{ opacity: 0, y: 3 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.12, ease: EASE_OUT_EXPO }}
-                className="flex-1 min-h-0 flex flex-col overflow-hidden"
-              >
+            {/* Persistent Keep-Alive Layer for ServersPage so active SSH PTY terminals survive cross-page navigation */}
+            {serversMounted && (
+              <div className={tab === 'servers' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
                 <Suspense
                   fallback={
                     <div className="flex-1 min-h-0 p-3 space-y-3">
@@ -882,65 +892,92 @@ function Shell() {
                     </div>
                   }
                 >
-                  {tab === 'overview' && (
-                    <OverviewPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
-                  )}
-                  {tab === 'memory' && (
-                    <MemoryPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
-                  )}
-                  {tab === 'databases' && <DataPage workspaceId={activeWs?.id ?? 'global'} />}
-                  {tab === 'search' && <SearchPage />}
-                  {tab === 'servers' && <ServersPage workspaceId={activeWs?.id ?? 'global'} />}
-                  {tab === 'tasks' && (
-                    <TasksPage
-                      workspaces={workspaces}
-                      activeWorkspace={activeWs ?? null}
-                      initialFilter={taskFilter}
-                      onSelectWorkspace={setActiveWsId}
-                      onNavigate={handleNavigate}
-                    />
-                  )}
-                  {tab === 'projects' && (
-                    <ProjectsPage
-                      workspaces={workspaces}
-                      activeWorkspace={activeWs ?? null}
-                      initialSubTab={projectSubTab}
-                      initialCodeFile={pendingCodeFile}
-                      aiSettingsVersion={aiSettingsVersion}
-                      onSelectWorkspace={setActiveWsId}
-                      onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
-                      onWorkspacesChanged={loadWorkspaces}
-                      onNavigate={handleNavigate}
-                      onOpenSettings={openSettings}
-                    />
-                  )}
-                  {tab === 'environments' && (
-                    <EnvironmentsPage
-                      workspaces={workspaces}
-                      activeWorkspace={activeWs ?? null}
-                      initialView={envSubView}
-                      onSelectWorkspace={setActiveWsId}
-                      onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
-                      onNavigate={handleNavigate}
-                    />
-                  )}
-                  {tab === 'extensions' && (
-                    <ExtensionsPage
-                      workspaces={workspaces}
-                      activeWorkspace={activeWs ?? null}
-                      initialSubTab={extSubTab}
-                    />
-                  )}
-                  {tab === 'access' && activeWs && (
-                    <AccessPage
-                      workspaceId={activeWs.id}
-                      initialSubTab={accessSubTab}
-                      onNavigate={handleNavigate}
-                    />
-                  )}
+                  <ServersPage
+                    workspaceId={activeWs?.id ?? 'global'}
+                    isActive={tab === 'servers'}
+                    onActiveTerminalsChange={setLiveTerminalCount}
+                  />
                 </Suspense>
-              </motion.div>
-            </AnimatePresence>
+              </div>
+            )}
+
+            {tab !== 'servers' && (
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={tab}
+                  initial={{ opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.12, ease: EASE_OUT_EXPO }}
+                  className="flex-1 min-h-0 flex flex-col overflow-hidden"
+                >
+                  <Suspense
+                    fallback={
+                      <div className="flex-1 min-h-0 p-3 space-y-3">
+                        <div className="h-10 rounded-xl shimmer-skeleton" />
+                        <div className="h-64 rounded-xl shimmer-skeleton" />
+                      </div>
+                    }
+                  >
+                    {tab === 'overview' && (
+                      <OverviewPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
+                    )}
+                    {tab === 'memory' && (
+                      <MemoryPage workspaceId={activeWs?.id ?? ''} onNavigate={handleNavigate} />
+                    )}
+                    {tab === 'databases' && <DataPage workspaceId={activeWs?.id ?? 'global'} />}
+                    {tab === 'search' && <SearchPage />}
+                    {tab === 'tasks' && (
+                      <TasksPage
+                        workspaces={workspaces}
+                        activeWorkspace={activeWs ?? null}
+                        initialFilter={taskFilter}
+                        onSelectWorkspace={setActiveWsId}
+                        onNavigate={handleNavigate}
+                      />
+                    )}
+                    {tab === 'projects' && (
+                      <ProjectsPage
+                        workspaces={workspaces}
+                        activeWorkspace={activeWs ?? null}
+                        initialSubTab={projectSubTab}
+                        initialCodeFile={pendingCodeFile}
+                        aiSettingsVersion={aiSettingsVersion}
+                        onSelectWorkspace={setActiveWsId}
+                        onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
+                        onWorkspacesChanged={loadWorkspaces}
+                        onNavigate={handleNavigate}
+                        onOpenSettings={openSettings}
+                      />
+                    )}
+                    {tab === 'environments' && (
+                      <EnvironmentsPage
+                        workspaces={workspaces}
+                        activeWorkspace={activeWs ?? null}
+                        initialView={envSubView}
+                        onSelectWorkspace={setActiveWsId}
+                        onOpenCreateWorkspace={() => setWsDrawerOpen(true)}
+                        onNavigate={handleNavigate}
+                      />
+                    )}
+                    {tab === 'extensions' && (
+                      <ExtensionsPage
+                        workspaces={workspaces}
+                        activeWorkspace={activeWs ?? null}
+                        initialSubTab={extSubTab}
+                      />
+                    )}
+                    {tab === 'access' && activeWs && (
+                      <AccessPage
+                        workspaceId={activeWs.id}
+                        initialSubTab={accessSubTab}
+                        onNavigate={handleNavigate}
+                      />
+                    )}
+                  </Suspense>
+                </motion.div>
+              </AnimatePresence>
+            )}
           </div>
         </main>
       </div>
