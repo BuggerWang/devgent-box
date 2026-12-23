@@ -686,6 +686,15 @@ func (s *Server) handleTestUnsavedDatabase(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+	if in.ID != "" {
+		if in.Password == "" && !in.ClearPassword {
+			if existing, err := s.store.GetDatabaseWithSecret(in.ID); err == nil && existing != nil {
+				in.Password = existing.Password
+			}
+		}
+		// Always test with a clean ephemeral connection so unsaved edits never reuse or pollute pooled handles
+		in.ID = ""
+	}
 	writeJSON(w, http.StatusOK, s.db.TestConnection(r.Context(), &in))
 }
 

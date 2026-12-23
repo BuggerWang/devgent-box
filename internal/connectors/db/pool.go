@@ -481,6 +481,7 @@ func (h *connPoolHub) getMySQL(cfg *store.DatabaseConfig, dialer TunnelDialer, s
 	mc.User = cfg.Username
 	mc.Passwd = cfg.Password
 	mc.DBName = effSchema
+	mc.TLSConfig = "preferred"
 	mc.Timeout = 8 * time.Second
 	mc.ReadTimeout = 12 * time.Second
 	mc.WriteTimeout = 10 * time.Second

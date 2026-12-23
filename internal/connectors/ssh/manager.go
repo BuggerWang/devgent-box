@@ -450,6 +450,19 @@ func (m *Manager) dialChain(ctx context.Context, host *store.SSHHost, visited ma
 	return &ClientHandle{Client: ssh.NewClient(c, chans, reqs), closers: closers}, capturedFP, nil
 }
 
+// tunnelConn wraps an ssh.Client.Dial net.Conn (*ssh.chanConn) because
+// golang.org/x/crypto/ssh's chanConn.Set{,Read,Write}Deadline always returns
+// "ssh: tcpChan: deadline not supported", which causes database drivers
+// (MySQL go-sql-driver, Redis, pgx, ClickHouse, HTTP/ES, etc.) to immediately
+// fail with driver.ErrBadConn ("invalid connection") before the first packet.
+type tunnelConn struct {
+	net.Conn
+}
+
+func (c *tunnelConn) SetDeadline(_ time.Time) error      { return nil }
+func (c *tunnelConn) SetReadDeadline(_ time.Time) error  { return nil }
+func (c *tunnelConn) SetWriteDeadline(_ time.Time) error { return nil }
+
 // DialContext implements TunnelDialer so SQL DB, Redis & Search connectors reuse
 // pooled SSH jump hosts without repeating full SSH handshakes per query.
 func (m *Manager) DialContext(ctx context.Context, tunnelHostID, network, addr string) (net.Conn, error) {
@@ -474,7 +487,7 @@ func (m *Manager) DialContext(ctx context.Context, tunnelHostID, network, addr s
 			return nil, err
 		}
 	}
-	return conn, nil
+	return &tunnelConn{Conn: conn}, nil
 }
 
 func buildAuthMethods(h *store.SSHHost) ([]ssh.AuthMethod, io.Closer, error) {
