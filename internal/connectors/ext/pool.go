@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BuggerWang/devgent-box/internal/procutil"
 	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
@@ -43,11 +44,8 @@ func (p *pooledStdio) closeLocked() {
 	if p.stdin != nil {
 		_ = p.stdin.Close()
 	}
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-	}
 	if p.cmd != nil {
-		_ = p.cmd.Wait()
+		procutil.KillTree(p.cmd, 600*time.Millisecond)
 	}
 }
 
@@ -202,6 +200,7 @@ func startPooledStdio(cfg *store.UpstreamMCP, fp string) (*pooledStdio, error) {
 		return nil, errors.New("stdio command is required")
 	}
 	cmd := exec.Command(cmdBin, cfg.Args...)
+	procutil.ConfigureGroup(cmd)
 	if strings.TrimSpace(cfg.WorkDir) != "" {
 		cmd.Dir = strings.TrimSpace(cfg.WorkDir)
 	}

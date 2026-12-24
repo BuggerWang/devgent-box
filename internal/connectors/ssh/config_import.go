@@ -8,12 +8,12 @@ import (
 )
 
 type ImportedSSHHost struct {
-	Alias        string `json:"alias"`
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	Username     string `json:"username"`
-	KeyPath      string `json:"key_path"`
-	ProxyJump    string `json:"proxy_jump"`
+	Alias     string `json:"alias"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	Username  string `json:"username"`
+	KeyPath   string `json:"key_path"`
+	ProxyJump string `json:"proxy_jump"`
 }
 
 // ParseLocalSSHConfig reads ~/.ssh/config and extracts concrete host definitions.

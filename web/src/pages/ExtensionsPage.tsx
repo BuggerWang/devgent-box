@@ -1,9 +1,9 @@
+import { TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Blocks,
   CheckCircle2,
   Code2,
-  Copy,
   Globe,
   Loader2,
   Pencil,
@@ -35,11 +35,13 @@ import {
   FormField,
   FormSection,
   GlassCard,
+  NumericInput,
   PrimaryButton,
   SecondaryButton,
   SegmentedTabs,
   useToast,
 } from '../components/Primitives';
+import { AnimatedNumber, MorphCopyIcon, SlidingPill } from '../components/MotionCraft';
 
 export type ExtSubTab = 'mcps' | 'tools' | 'playground';
 type SubTab = ExtSubTab;
@@ -183,6 +185,8 @@ export function ExtensionsPage({
   const [pgJsonText, setPgJsonText] = useState('{}');
   const [pgRunning, setPgRunning] = useState(false);
   const [pgResult, setPgResult] = useState<PlaygroundResult | null>(null);
+  const [pgViewMode, setPgViewMode] = useState<'wire' | 'json'>('wire');
+  const [copiedPgOut, setCopiedPgOut] = useState(false);
 
   useEffect(() => {
     if (activeWorkspace?.id && !pgWsId) {
@@ -518,36 +522,38 @@ export function ExtensionsPage({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
-      {/* Top Bar */}
-      <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap">
-        <SegmentedTabs
-          value={subTab}
-          onChange={setSubTab}
-          items={[
-            { id: 'mcps', label: `外部 MCP (${mcps.length})` },
-            { id: 'tools', label: `自定义工具 (${customTools.length})` },
-            { id: 'playground', label: `演练场 (${pgTools.length})` },
-          ]}
-        />
-
-        <div className="flex items-center gap-2">
-          {subTab === 'mcps' && (
-            <PrimaryButton onClick={openCreateMCP}>
-              <Plus className="w-4 h-4" /> 添加外部 MCP
-            </PrimaryButton>
-          )}
-          {subTab === 'tools' && (
-            <PrimaryButton onClick={() => openCreateTool()}>
-              <Plus className="w-4 h-4" /> 新建工具
-            </PrimaryButton>
-          )}
-          {subTab === 'playground' && (
-            <SecondaryButton onClick={loadAll}>
-              <RefreshCw className="w-3.5 h-3.5" /> 刷新工具
-            </SecondaryButton>
-          )}
-        </div>
-      </div>
+      <TopbarSlot
+        context={
+          <UnderlineTabs
+            value={subTab}
+            onChange={setSubTab}
+            items={[
+              { id: 'mcps', label: '外部 MCP', badge: mcps.length, icon: <Blocks className="w-3.5 h-3.5" /> },
+              { id: 'tools', label: '自定义工具', badge: customTools.length, icon: <Wrench className="w-3.5 h-3.5" /> },
+              { id: 'playground', label: '调试台', badge: pgTools.length, icon: <Play className="w-3.5 h-3.5" /> },
+            ]}
+          />
+        }
+        actions={
+          <>
+            {subTab === 'mcps' && (
+              <TopbarButton primary onClick={openCreateMCP}>
+                <Plus className="w-3.5 h-3.5" /> 添加外部 MCP
+              </TopbarButton>
+            )}
+            {subTab === 'tools' && (
+              <TopbarButton primary onClick={() => openCreateTool()}>
+                <Plus className="w-3.5 h-3.5" /> 新建工具
+              </TopbarButton>
+            )}
+            {subTab === 'playground' && (
+              <TopbarButton onClick={loadAll}>
+                <RefreshCw className="w-3.5 h-3.5" /> 刷新工具
+              </TopbarButton>
+            )}
+          </>
+        }
+      />
 
       {/* TAB 1: UPSTREAM MCP AGGREGATOR */}
       {subTab === 'mcps' && (
@@ -566,7 +572,7 @@ export function ExtensionsPage({
             mcps.map((m) => {
               const activeCount = (m.cached_tools ?? []).filter((t) => !t.disabled).length;
               return (
-                <GlassCard key={m.id} className="p-5 space-y-3.5">
+                <GlassCard spotlight key={m.id} className="p-5 space-y-3.5">
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -584,12 +590,12 @@ export function ExtensionsPage({
                           {m.expose_mode === 'lazy' ? '按需懒加载 · 省 Token' : '直出工具列表'}
                         </span>
                         {m.env_keys?.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-num bg-amber-500/12 text-amber-500">
+                          <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-amber-500/12 text-amber-500">
                             密库 Env ×{m.env_keys.length}
                           </span>
                         )}
                         {m.header_keys?.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-num bg-amber-500/12 text-amber-500">
+                          <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-amber-500/12 text-amber-500">
                             密库 Header ×{m.header_keys.length}
                           </span>
                         )}
@@ -669,7 +675,7 @@ export function ExtensionsPage({
                                     `ext_${m.alias.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '')}__${t.name.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '')}`.slice(0, 64)
                                   )
                                 }
-                                title="在演练场试调"
+                                title="在调试台试调"
                                 className="px-1.5 py-1 border-l border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] cursor-pointer"
                               >
                                 <Play className="w-3 h-3" />
@@ -710,7 +716,7 @@ export function ExtensionsPage({
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {customTools.map((ct) => (
-                <GlassCard key={ct.id} className="p-5 flex flex-col justify-between gap-3">
+                <GlassCard spotlight key={ct.id} className="p-5 flex flex-col justify-between gap-3">
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -728,7 +734,7 @@ export function ExtensionsPage({
                             {ct.kind === 'cli' ? 'CLI' : `HTTP ${ct.http_method}`}
                           </span>
                           {ct.readonly && (
-                            <span className="px-1.5 py-0.5 rounded-md text-[10.5px] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                            <span className="px-1.5 py-0.5 rounded-md text-[11.5px] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
                               只读
                             </span>
                           )}
@@ -809,7 +815,7 @@ export function ExtensionsPage({
                   className="field-input w-full pl-8 text-[13px]"
                 />
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
                 {(
                   [
                     { id: 'all', label: '全部' },
@@ -822,13 +828,16 @@ export function ExtensionsPage({
                     key={f.id}
                     type="button"
                     onClick={() => setPgSourceFilter(f.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[12px] font-medium transition cursor-pointer ${
+                    className={`relative px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
                       pgSourceFilter === f.id
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-main)]'
+                        ? 'text-[var(--accent-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                     }`}
                   >
-                    {f.label}
+                    {pgSourceFilter === f.id && (
+                      <SlidingPill layoutId="pg-source-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                    )}
+                    <span className="relative z-10">{f.label}</span>
                   </button>
                 ))}
               </div>
@@ -902,25 +911,46 @@ export function ExtensionsPage({
                         />
                       </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (pgInputMode === 'form') {
-                          setPgJsonText(JSON.stringify(cleanArgs(pgFormVals, pgProps), null, 2));
-                          setPgInputMode('json');
-                        } else {
-                          try {
-                            const parsed = JSON.parse(pgJsonText || '{}');
-                            setPgFormVals((prev) => ({ ...prev, ...parsed }));
-                          } catch {}
-                          setPgInputMode('form');
-                        }
-                      }}
-                      className="px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Code2 className="w-3.5 h-3.5" />
-                      {pgInputMode === 'form' ? 'JSON' : '表单'}
-                    </button>
+                    <div className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[12px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (pgInputMode !== 'form') {
+                            try {
+                              const parsed = JSON.parse(pgJsonText || '{}');
+                              setPgFormVals((prev) => ({ ...prev, ...parsed }));
+                            } catch {}
+                            setPgInputMode('form');
+                          }
+                        }}
+                        className={`relative px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                          pgInputMode === 'form' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                        }`}
+                      >
+                        {pgInputMode === 'form' && (
+                          <SlidingPill layoutId="pg-input-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                        )}
+                        <span className="relative z-10">表单</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (pgInputMode !== 'json') {
+                            setPgJsonText(JSON.stringify(cleanArgs(pgFormVals, pgProps), null, 2));
+                            setPgInputMode('json');
+                          }
+                        }}
+                        className={`relative px-2.5 py-1.5 rounded-lg font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          pgInputMode === 'json' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                        }`}
+                      >
+                        {pgInputMode === 'json' && (
+                          <SlidingPill layoutId="pg-input-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                        )}
+                        <Code2 className="relative z-10 w-3.5 h-3.5" />
+                        <span className="relative z-10">JSON</span>
+                      </button>
+                    </div>
                     <PrimaryButton onClick={handleRunPlayground} disabled={pgRunning}>
                       {pgRunning ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -1011,14 +1041,26 @@ export function ExtensionsPage({
                           )}
                           {pgResult.ok ? 'ALLOW' : 'ERROR'}
                         </span>
-                        <span className="font-mono-num text-[var(--text-sub)]">{pgResult.latency_ms}ms</span>
+                        <span className="font-mono-num text-[var(--text-sub)]">
+                          <AnimatedNumber value={pgResult.latency_ms} />ms
+                        </span>
                         <span className="font-mono-num text-[var(--text-sub)]">{fmtBytes(pgResult.response_bytes)}</span>
                         <span className="px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)] font-mono-num font-medium">
-                          ≈ {pgResult.est_tokens} tokens
+                          ≈ <AnimatedNumber value={pgResult.est_tokens} /> tokens
                         </span>
                         {(pgResult.saved_tokens ?? 0) > 0 && (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-500 font-mono-num font-medium">
-                            已省 ≈ {pgResult.saved_tokens} tok
+                            已省 ≈ <AnimatedNumber value={pgResult.saved_tokens ?? 0} /> tok
+                          </span>
+                        )}
+                        {pgResult.wire_format === 'toon/v1' && (
+                          <span className="px-2 py-0.5 rounded-md bg-sky-500/12 text-sky-500 font-code text-[11.5px] font-medium">
+                            TOON{pgResult.rev ? ` · ${pgResult.rev}` : ''}
+                          </span>
+                        )}
+                        {pgResult.wire_format === 'unchanged' && (
+                          <span className="px-2 py-0.5 rounded-md bg-violet-500/12 text-violet-400 font-code text-[11.5px] font-medium">
+                            304 短路{pgResult.rev ? ` · ${pgResult.rev}` : ''}
                           </span>
                         )}
                         {pgResult.chunk_id && (
@@ -1038,24 +1080,63 @@ export function ExtensionsPage({
                           </button>
                         )}
                         {pgResult.privacy_summary && (
-                          <span className="text-[var(--text-muted)] truncate max-w-[300px]">
+                          <span className="text-[var(--text-muted)] truncate max-w-[320px]">
                             {pgResult.privacy_summary}
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const txt = pgResult.ok
-                            ? JSON.stringify(pgResult.data, null, 2)
-                            : pgResult.error || '';
-                          navigator.clipboard?.writeText(txt);
-                          toast('已复制响应内容');
-                        }}
-                        className="text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" /> 复制
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {pgResult.ok && pgResult.wire_text && (
+                          <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] p-0.5 text-[11.5px]">
+                            <button
+                              type="button"
+                              onClick={() => setPgViewMode('wire')}
+                              className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                                pgViewMode === 'wire'
+                                  ? 'text-[var(--accent-primary)] font-medium'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                              }`}
+                            >
+                              {pgViewMode === 'wire' && (
+                                <SlidingPill layoutId="pg-view-mode-pill" className="bg-[var(--accent-soft)]" />
+                              )}
+                              <span className="relative z-10">Agent 实收</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPgViewMode('json')}
+                              className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                                pgViewMode === 'json'
+                                  ? 'text-[var(--accent-primary)] font-medium'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                              }`}
+                            >
+                              {pgViewMode === 'json' && (
+                                <SlidingPill layoutId="pg-view-mode-pill" className="bg-[var(--accent-soft)]" />
+                              )}
+                              <span className="relative z-10">原始 JSON</span>
+                            </button>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = pgResult.ok
+                              ? pgViewMode === 'wire' && pgResult.wire_text
+                                ? pgResult.wire_text
+                                : JSON.stringify(pgResult.data, null, 2)
+                              : pgResult.error || '';
+                            navigator.clipboard?.writeText(txt);
+                            setCopiedPgOut(true);
+                            setTimeout(() => setCopiedPgOut(false), 1500);
+                            toast('已复制响应内容');
+                          }}
+                          className="text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
+                        >
+                          <MorphCopyIcon copied={copiedPgOut} className="w-3.5 h-3.5" />
+                          {copiedPgOut ? '已复制' : '复制'}
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1066,7 +1147,9 @@ export function ExtensionsPage({
                     {!pgResult
                       ? '等待执行...'
                       : pgResult.ok
-                      ? JSON.stringify(pgResult.data, null, 2)
+                      ? pgViewMode === 'wire' && pgResult.wire_text
+                        ? pgResult.wire_text
+                        : JSON.stringify(pgResult.data, null, 2)
                       : `Error: ${pgResult.error}${
                           pgResult.data ? `\n\n${JSON.stringify(pgResult.data, null, 2)}` : ''
                         }`}
@@ -1109,7 +1192,6 @@ export function ExtensionsPage({
                 <input
                   value={mcpForm.alias}
                   onChange={(e) => setMcpForm({ ...mcpForm, alias: e.target.value })}
-                  placeholder="github / zentao"
                   className="field-input w-full font-code"
                 />
               </FormField>
@@ -1128,7 +1210,6 @@ export function ExtensionsPage({
                     <input
                       value={mcpForm.command}
                       onChange={(e) => setMcpForm({ ...mcpForm, command: e.target.value })}
-                      placeholder="npx / uvx"
                       className="field-input w-full font-code"
                     />
                   </FormField>
@@ -1136,7 +1217,6 @@ export function ExtensionsPage({
                     <input
                       value={mcpForm.argsText}
                       onChange={(e) => setMcpForm({ ...mcpForm, argsText: e.target.value })}
-                      placeholder="-y @modelcontextprotocol/server-github"
                       className="field-input w-full font-code"
                     />
                   </FormField>
@@ -1190,30 +1270,30 @@ export function ExtensionsPage({
                 />
               </FormField>
               <FormField label="调用超时" hint="毫秒">
-                <input
-                  type="number"
+                <NumericInput
                   value={mcpForm.timeout_ms}
-                  onChange={(e) => setMcpForm({ ...mcpForm, timeout_ms: Number(e.target.value) || 15000 })}
+                  onChange={(timeout_ms) => setMcpForm({ ...mcpForm, timeout_ms })}
+                  fallback={15000}
+                  max={300000}
+                  maxLength={6}
                   className="field-input w-full font-mono-num"
                 />
               </FormField>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {mcpForm.transport === 'stdio' && (
-                <FormField label="工作目录" hint="可选">
+                <FormField label="工作目录">
                   <input
                     value={mcpForm.work_dir}
                     onChange={(e) => setMcpForm({ ...mcpForm, work_dir: e.target.value })}
-                    placeholder="/path/to/dir"
                     className="field-input w-full font-code"
                   />
                 </FormField>
               )}
-              <FormField label="用途备注" hint="可选" className={mcpForm.transport === 'stdio' ? '' : 'sm:col-span-2'}>
+              <FormField label="备注" className={mcpForm.transport === 'stdio' ? '' : 'sm:col-span-2'}>
                 <input
                   value={mcpForm.note}
                   onChange={(e) => setMcpForm({ ...mcpForm, note: e.target.value })}
-                  placeholder="用途说明"
                   className="field-input w-full"
                 />
               </FormField>
@@ -1231,7 +1311,7 @@ export function ExtensionsPage({
         footer={
           <div className="flex items-center justify-between gap-2">
             <div className="text-[12px] text-[var(--text-muted)]">
-              已定义 <span className="font-mono-num text-[var(--text-main)]">{toolForm.params.length}</span> 个参数 · {toolForm.readonly ? '只读护栏' : '允许写入'}
+              已定义 <span className="font-mono-num text-[var(--text-main)]">{toolForm.params.length}</span> 个参数 · {toolForm.readonly ? '只读策略' : '允许写入'}
             </div>
             <div className="flex justify-end gap-2.5">
               <SecondaryButton onClick={() => setToolDrawerOpen(false)}>取消</SecondaryButton>
@@ -1272,24 +1352,21 @@ export function ExtensionsPage({
                     <input
                       value={toolForm.name}
                       onChange={(e) => setToolForm({ ...toolForm, name: e.target.value })}
-                      placeholder="zentao_read_task"
                       className="field-input w-full font-code"
                     />
                   </FormField>
-                  <FormField label="中文名称" hint="可选">
+                  <FormField label="中文名称">
                     <input
                       value={toolForm.title}
                       onChange={(e) => setToolForm({ ...toolForm, title: e.target.value })}
-                      placeholder="查询禅道任务"
                       className="field-input w-full"
                     />
                   </FormField>
                 </div>
-                <FormField label="给 Agent 看的触发描述" required>
+                <FormField label="工具描述（供 Agent 识别触发）" required>
                   <input
                     value={toolForm.description}
                     onChange={(e) => setToolForm({ ...toolForm, description: e.target.value })}
-                    placeholder="按禅道 URL 或任务/需求 ID 查询标题、描述与验收标准"
                     className="field-input w-full"
                   />
                 </FormField>
@@ -1341,11 +1418,10 @@ export function ExtensionsPage({
                         className="field-input w-full font-code"
                       />
                     </FormField>
-                    <FormField label="工作目录" hint="留空则跟随当前项目目录">
+                    <FormField label="工作目录" hint="留空跟随当前代码库">
                       <input
                         value={toolForm.cli_work_dir}
                         onChange={(e) => setToolForm({ ...toolForm, cli_work_dir: e.target.value })}
-                        placeholder="可选"
                         className="field-input w-full font-code"
                       />
                     </FormField>
@@ -1391,7 +1467,7 @@ export function ExtensionsPage({
                               params: f.params.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it)),
                             }))
                           }
-                          placeholder="参数名 (如 target)"
+                          placeholder="参数名"
                           className="field-input col-span-4 py-1.5 text-[12.5px] font-code"
                         />
                         <div className="col-span-4">
@@ -1444,7 +1520,7 @@ export function ExtensionsPage({
                               params: f.params.map((it, i) => (i === idx ? { ...it, description: e.target.value } : it)),
                             }))
                           }
-                          placeholder="参数说明（给 Agent 看）"
+                          placeholder="参数说明"
                           className="field-input col-span-2 py-1.5 text-[12.5px]"
                         />
                         <input
@@ -1455,7 +1531,7 @@ export function ExtensionsPage({
                               params: f.params.map((it, i) => (i === idx ? { ...it, default: e.target.value } : it)),
                             }))
                           }
-                          placeholder="默认值（可选）"
+                          placeholder="默认值"
                           className="field-input py-1.5 text-[12.5px] font-code"
                         />
                       </div>
@@ -1501,17 +1577,19 @@ export function ExtensionsPage({
               <FormSection title="运行边界与权限">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-center">
                   <FormField label="执行超时" hint="毫秒">
-                    <input
-                      type="number"
+                    <NumericInput
                       value={toolForm.timeout_ms}
-                      onChange={(e) => setToolForm({ ...toolForm, timeout_ms: Number(e.target.value) || 15000 })}
+                      onChange={(timeout_ms) => setToolForm({ ...toolForm, timeout_ms })}
+                      fallback={15000}
+                      max={300000}
+                      maxLength={6}
                       className="field-input w-full font-mono-num"
                     />
                   </FormField>
                   <div className="px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/60 flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-[12.5px] font-medium">只读护栏</div>
-                      <div className="text-[11px] text-[var(--text-muted)]">影响 MCP 确认提示与 HTTP 写方法拦截</div>
+                      <div className="text-[12.5px] font-medium">只读策略</div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">开启后拦截 HTTP 写方法</div>
                     </div>
                     <AetherSwitch checked={toolForm.readonly} onChange={(v) => setToolForm({ ...toolForm, readonly: v })} />
                   </div>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -7,6 +8,7 @@ import {
   GitCommitHorizontal,
   GitCompare,
   History,
+  Network,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -26,7 +28,8 @@ import {
   type StructuredDiff,
   type Workspace,
 } from '../lib/api';
-import { AetherSelect, ConfirmAction, GlassCard, SegmentedTabs, useToast } from '../components/Primitives';
+import { AetherSelect, ConfirmAction, EASE_OUT_EXPO, GlassCard, SegmentedTabs, useToast } from '../components/Primitives';
+import { AnimatedNumber, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
 import { GitBranchSwitcher } from '../components/GitBranchSwitcher';
 import { CodeDiffViewer } from '../components/CodeDiffViewer';
 import { CodeGraphTab } from '../components/CodeGraphTab';
@@ -41,6 +44,7 @@ export function CodePage({
   onBranchSwitched,
   initialTab,
   initialHistoryMode,
+  initialFile,
   hideBranchSwitcher = false,
 }: {
   workspace: Workspace;
@@ -50,27 +54,18 @@ export function CodePage({
   onWorkspaceUpdated?: () => void;
   initialTab?: CodeTab;
   initialHistoryMode?: HistoryMode;
+  initialFile?: { path: string; nonce: number } | null;
   hideBranchSwitcher?: boolean;
 }) {
   const toast = useToast();
-  const [tab, setTab] = useState<CodeTab>(initialTab ?? 'graph');
+  const reduced = useReducedMotion();
+  const [tab, setTab] = useState<CodeTab>(initialTab === 'rules' ? 'graph' : (initialTab ?? 'graph'));
   const [historyMode, setHistoryMode] = useState<HistoryMode>(initialHistoryMode ?? 'commits');
 
   // Shared Git & Rules state
   const [dash, setDash] = useState<SCMDashboard | null>(null);
   const [localBranches, setLocalBranches] = useState<BranchListResult | null>(branchData ?? null);
   const [loadingDash, setLoadingDash] = useState(false);
-  const [rules, setRules] = useState<CodeRule[]>([]);
-  const [newGlob, setNewGlob] = useState('');
-  const [newRuleContent, setNewRuleContent] = useState('');
-  const [rulesSync, setRulesSync] = useState<{
-    workspace_path: string;
-    targets: { id: string; label: string; rel_path: string; exists: boolean; managed_by_devgent: boolean }[];
-    preview_markdown: string;
-  } | null>(null);
-  const [selectedRuleTargets, setSelectedRuleTargets] = useState<string[]>(['agents_md', 'claude_md', 'cursor_mdc']);
-  const [syncingRules, setSyncingRules] = useState(false);
-  const [showRulePreview, setShowRulePreview] = useState(false);
 
   // CodeGraph & Local fast-context search state
   const [cgOverview, setCgOverview] = useState<CodeGraphOverview | null>(null);
@@ -115,6 +110,12 @@ export function CodePage({
   useEffect(() => {
     if (initialHistoryMode) setHistoryMode(initialHistoryMode);
   }, [initialHistoryMode]);
+
+  useEffect(() => {
+    if (initialFile?.path) {
+      setTab('graph');
+    }
+  }, [initialFile?.nonce]);
 
   useEffect(() => {
     if (branchData !== undefined) setLocalBranches(branchData);
@@ -249,15 +250,11 @@ export function CodePage({
   const loadAll = async () => {
     setLoadingDash(true);
     try {
-      const [d, r, br, rs] = await Promise.all([
+      const [d, br] = await Promise.all([
         api.scmDashboard(workspace.id),
-        api.listRules(workspace.id),
         api.scmBranches(workspace.id).catch(() => null),
-        api.getRulesSyncStatus(workspace.id).catch(() => null),
       ]);
       setDash(d);
-      setRules(r);
-      if (rs) setRulesSync(rs);
       if (br) {
         setLocalBranches(br);
         const branchNames = br.branches.map((b) => b.name);
@@ -344,14 +341,6 @@ export function CodePage({
     };
   }, [workspace.id, searchQuery, searchLang, activeModule, cgOverview?.checked_at]);
 
-  const addRule = async () => {
-    if (!newGlob.trim() || !newRuleContent.trim()) return;
-    await api.createRule(workspace.id, { scope_glob: newGlob.trim(), content: newRuleContent.trim() });
-    setNewGlob('');
-    setNewRuleContent('');
-    setRules(await api.listRules(workspace.id));
-    toast('编码规范已添加');
-  };
 
   const languageEntries = useMemo(() => {
     if (!cgOverview?.languages) return [];
@@ -398,69 +387,71 @@ export function CodePage({
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [dash]);
 
-  return (
-    <div className="h-full min-h-0 flex flex-col gap-3.5 overflow-hidden">
-      {/* Compact Top Control Bar */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
-        <SegmentedTabs
-          value={tab}
-          onChange={setTab}
-          items={[
-            {
-              id: 'graph',
-              label: `图谱与检索${cgOverview?.indexed_files ? ` (${cgOverview.indexed_files})` : ''}`,
-            },
-            {
-              id: 'history',
-              label: `变更与对比${(dash?.dirty_files ?? 0) > 0 ? ` · ${dash?.dirty_files} 改动` : ''}`,
-            },
-            { id: 'insights', label: '演进脉络' },
-            { id: 'rules', label: `编码规范 (${rules.length})` },
-          ]}
-        />
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {!hideBranchSwitcher &&
-            ((localBranches?.vcs_kind ?? dash?.vcs_kind ?? workspace.vcs_kind) === 'git' && localBranches ? (
-              <GitBranchSwitcher
-                workspaceId={workspace.id}
-                data={localBranches}
-                onSwitched={(res) => {
-                  setLocalBranches(res);
-                  onBranchSwitched?.(res);
-                  loadAll();
-                  reindexCodeGraph(false);
-                }}
-                onReload={async () => {
-                  const br = await api.scmBranches(workspace.id);
-                  setLocalBranches(br);
-                }}
-              />
-            ) : (
-              <span className="text-[12px] font-mono-num px-2.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-sub)]">
-                {(dash?.vcs_kind ?? workspace.vcs_kind).toUpperCase()} · {dash?.branch || 'HEAD'}
-              </span>
-            ))}
-
+  const studioModeSwitch = (
+    <div className="inline-flex items-center h-[30px] p-0.5 rounded-lg bg-[var(--bg-subtle)]/90 border border-[var(--border-subtle)] text-[13px] shrink-0">
+      {([
+        { id: 'graph' as CodeTab, label: '图谱', icon: <Network className="w-3.5 h-3.5" /> },
+        {
+          id: 'history' as CodeTab,
+          label: '变更',
+          icon: <GitCompare className="w-3.5 h-3.5" />,
+          badge: (dash?.dirty_files ?? 0) > 0 ? dash!.dirty_files : undefined,
+        },
+        { id: 'insights' as CodeTab, label: '历史', icon: <History className="w-3.5 h-3.5" /> },
+      ]).map((m) => {
+        const act = tab === m.id;
+        return (
           <button
+            key={m.id}
             type="button"
-            onClick={() => {
-              loadAll();
-              if (tab === 'graph') reindexCodeGraph(false);
-            }}
-            className="btn-press px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface)] text-[12.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
+            onClick={() => setTab(m.id)}
+            className={`relative px-2.5 h-full rounded-[6px] inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              act
+                ? 'text-[var(--text-main)] font-semibold'
+                : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
+            }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingDash || cgIndexing ? 'animate-spin' : ''}`} />
-            刷新
+            {act && (
+              <SlidingPill
+                layoutId="code-studio-mode-pill"
+                className="bg-[var(--bg-surface-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.06)] !rounded-[6px]"
+              />
+            )}
+            <span className={`relative z-10 ${act ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'}`}>{m.icon}</span>
+            <span className="relative z-10">{m.label}</span>
+            {m.badge !== undefined && (
+              <span className="relative z-10 px-1 py-0.2 rounded text-[10px] font-mono-num bg-amber-500/20 text-amber-500">
+                {m.badge}
+              </span>
+            )}
           </button>
-        </div>
-      </div>
+        );
+      })}
+    </div>
+  );
 
+  const refreshButton = (
+    <button
+      type="button"
+      onClick={() => {
+        loadAll();
+        if (tab === 'graph') reindexCodeGraph(false);
+      }}
+      className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+    >
+      <RefreshCw className={`w-3.5 h-3.5 ${loadingDash || cgIndexing ? 'animate-spin' : ''}`} />
+      <span>刷新</span>
+    </button>
+  );
+
+  return (
+    <div className="h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
       {/* ================================================================= */}
       {/* TAB 1: CODE GRAPH & LOCAL FAST-CONTEXT SEARCH                      */}
       {/* ================================================================= */}
       {tab === 'graph' && (
         <CodeGraphTab
+          leadingSlot={studioModeSwitch}
           workspaceId={workspace.id}
           cgOverview={cgOverview}
           cgLoading={cgLoading}
@@ -481,6 +472,7 @@ export function CodePage({
           loadingFileDetail={loadingFileDetail}
           onSelectFile={inspectFileInGraph}
           onOpenFileHistory={openSingleFileHistory}
+          initialFile={initialFile}
         />
       )}
 
@@ -489,22 +481,28 @@ export function CodePage({
       {/* ================================================================= */}
       {tab === 'history' && (
         <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
-          {/* Sub-mode bar */}
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="inline-flex items-center p-1 rounded-xl bg-[var(--pill-bg)] border border-[var(--border-subtle)] gap-0.5">
+          {/* Unified L1 Studio Command Bar for Git Diff & History */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)]">
+            <div className="flex items-center gap-2 flex-wrap">
+              {studioModeSwitch}
+              <span className="h-4 w-[1px] bg-[var(--border-subtle)] mx-0.5" />
+              <div className="inline-flex items-center h-[30px] p-0.5 rounded-lg bg-[var(--bg-subtle)]/85 border border-[var(--border-subtle)] gap-0.5">
               <button
                 type="button"
                 onClick={() => setHistoryMode('working')}
-                className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                className={`relative px-3 py-1 rounded-md text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   historyMode === 'working'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                    ? 'text-[var(--text-main)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <FileCode2 className="w-3.5 h-3.5" />
-                工作区改动
+                {historyMode === 'working' && (
+                  <SlidingPill layoutId="code-history-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                )}
+                <FileCode2 className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">工作区改动</span>
                 {(dash?.dirty_files ?? 0) > 0 && (
-                  <span className="font-mono-num text-[10.5px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-500">
+                  <span className="relative z-10 font-mono-num text-[10.5px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-500">
                     {dash?.dirty_files}
                   </span>
                 )}
@@ -512,26 +510,32 @@ export function CodePage({
               <button
                 type="button"
                 onClick={() => setHistoryMode('commits')}
-                className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                className={`relative px-3 py-1 rounded-md text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   historyMode === 'commits'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                    ? 'text-[var(--text-main)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <GitCommitHorizontal className="w-3.5 h-3.5" />
-                提交历史
+                {historyMode === 'commits' && (
+                  <SlidingPill layoutId="code-history-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                )}
+                <GitCommitHorizontal className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">提交历史</span>
               </button>
               <button
                 type="button"
                 onClick={() => setHistoryMode('compare')}
-                className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                className={`relative px-3 py-1 rounded-md text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   historyMode === 'compare'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                    ? 'text-[var(--text-main)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <GitCompare className="w-3.5 h-3.5" />
-                分支对比
+                {historyMode === 'compare' && (
+                  <SlidingPill layoutId="code-history-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs" />
+                )}
+                <GitCompare className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">分支对比</span>
               </button>
             </div>
 
@@ -599,6 +603,8 @@ export function CodePage({
                 </button>
               </div>
             )}
+            </div>
+            <div className="flex items-center gap-2 ml-auto">{refreshButton}</div>
           </div>
 
           {/* Mode A: Working Tree Diff */}
@@ -618,7 +624,7 @@ export function CodePage({
           {historyMode === 'commits' && (
             <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden">
               {/* Commit Timeline */}
-              <GlassCard className="lg:col-span-4 flex flex-col min-h-0 overflow-hidden">
+              <GlassCard className="lg:col-span-4 flex flex-col min-h-0 overflow-hidden !bg-[var(--bg-tree)]">
                 <div className="shrink-0 p-3 border-b border-[var(--border-subtle)] flex items-center gap-2">
                   <div className="relative flex-1">
                     <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -722,32 +728,56 @@ export function CodePage({
       {/* TAB 3: EVOLUTION INSIGHTS (Natural wording, zero "回滚/震荡")       */}
       {/* ================================================================= */}
       {tab === 'insights' && (
-        <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
+        <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+          <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)]">
+            <div className="flex items-center gap-2.5">
+              {studioModeSwitch}
+              <span className="text-[12px] text-[var(--text-muted)]">提交历史、贡献分布与高频变更文件分析</span>
+            </div>
+            {refreshButton}
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* 12-week cadence */}
-            <GlassCard className="lg:col-span-8 p-5 space-y-3">
+            <GlassCard spotlight className="lg:col-span-8 p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[14.5px] font-semibold">近 12 周提交节奏</span>
                 <span className="text-[12.5px] font-mono-num text-[var(--accent-primary)]">
-                  {dash?.total_known && <>当前分支 {dash.total_commits} 次提交 · </>}统计样本 {dash?.commits_sampled ?? 0} 条
+                  {dash?.total_known && (
+                    <>
+                      当前分支 <AnimatedNumber value={dash.total_commits} /> 次提交 ·{' '}
+                    </>
+                  )}
+                  统计样本 <AnimatedNumber value={dash?.commits_sampled ?? 0} /> 条
                 </span>
               </div>
               <div className="grid grid-cols-12 gap-2 h-32 items-end pt-3">
-                {(dash?.weekly ?? []).map((w) => {
+                {(dash?.weekly ?? []).map((w, idx) => {
                   const pct = Math.max(8, Math.round((w.count / maxWeek) * 100));
+                  const isPeak = w.count > maxWeek * 0.7;
                   return (
                     <div key={w.label} className="h-full flex flex-col items-center justify-end gap-1 group">
-                      <span className="text-[10px] font-mono-num text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition">
+                      <span className="text-[10px] font-mono-num text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity">
                         {w.count}
                       </span>
-                      <div
+                      <motion.div
+                        initial={reduced ? false : { scaleY: 0, opacity: 0.4 }}
+                        animate={{ scaleY: 1, opacity: w.count === 0 ? 0.14 : 0.88 }}
+                        transition={{
+                          duration: 0.42,
+                          delay: Math.min(idx * 0.025, 0.28),
+                          ease: EASE_OUT_EXPO,
+                        }}
                         title={`${w.label}: ${w.count} 次提交`}
-                        className="w-full rounded-t-md transition-[height,opacity,filter] duration-200 group-hover:brightness-115"
+                        className="w-full rounded-t-md transition-[filter,transform] duration-150 group-hover:brightness-115 group-hover:scale-y-[1.03]"
                         style={{
                           height: `${w.count === 0 ? 6 : pct}%`,
-                          background:
-                            w.count > maxWeek * 0.7 ? 'var(--accent-indigo)' : 'var(--accent-primary)',
-                          opacity: w.count === 0 ? 0.14 : 0.82,
+                          transformOrigin: 'bottom',
+                          background: isPeak ? 'var(--accent-indigo)' : 'var(--accent-primary)',
+                          boxShadow:
+                            w.count > 0
+                              ? 'inset 0 1px 0 rgba(255,255,255,0.28)'
+                              : undefined,
                         }}
                       />
                     </div>
@@ -763,13 +793,13 @@ export function CodePage({
             </GlassCard>
 
             {/* Contributors */}
-            <GlassCard className="lg:col-span-4 p-5 space-y-3">
+            <GlassCard spotlight className="lg:col-span-4 p-5 space-y-3">
               <div className="text-[14.5px] font-semibold">贡献者分布</div>
               {(dash?.contributors ?? []).length === 0 ? (
                 <div className="text-[13px] text-[var(--text-muted)]">暂无记录</div>
               ) : (
                 <div className="space-y-2">
-                  {dash!.contributors.slice(0, 6).map((c) => (
+                  {dash!.contributors.slice(0, 6).map((c, idx) => (
                     <button
                       key={c.author}
                       type="button"
@@ -786,8 +816,15 @@ export function CodePage({
                         <span className="font-mono-num text-[var(--text-muted)] shrink-0">{c.count}</span>
                       </div>
                       <div className="h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
+                        <motion.div
+                          initial={reduced ? false : { scaleX: 0 }}
+                          animate={{ scaleX: 1 }}
+                          transition={{
+                            duration: 0.46,
+                            delay: Math.min(idx * 0.04, 0.24),
+                            ease: EASE_OUT_EXPO,
+                          }}
+                          className="h-full rounded-full origin-left"
                           style={{
                             width: `${Math.round((c.count / maxContrib) * 100)}%`,
                             background: 'var(--accent-primary)',
@@ -813,22 +850,23 @@ export function CodePage({
               ) : (
                 <div className="space-y-2">
                   {hotFiles.slice(0, 10).map((item) => (
-                    <button
-                      key={item.path}
-                      type="button"
-                      onClick={() => openSingleFileHistory(item.path)}
-                      className="w-full text-left p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition cursor-pointer space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-code text-[12.5px] font-semibold text-[var(--text-main)] truncate">
-                          {item.path}
-                        </span>
-                        <span className="font-mono-num text-[11px] px-2 py-0.5 rounded-md bg-amber-500/12 text-amber-500 shrink-0">
-                          近期修改 {item.count} 次
-                        </span>
-                      </div>
-                      <div className="text-[12px] text-[var(--text-muted)] truncate">{item.last_message}</div>
-                    </button>
+                    <SpotlightSurface key={item.path} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] transition">
+                      <button
+                        type="button"
+                        onClick={() => openSingleFileHistory(item.path)}
+                        className="w-full text-left p-3 cursor-pointer space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-code text-[12.5px] font-semibold text-[var(--text-main)] truncate">
+                            {item.path}
+                          </span>
+                          <span className="font-mono-num text-[11.5px] px-2 py-0.5 rounded-md bg-amber-500/12 text-amber-500 shrink-0">
+                            近期修改 {item.count} 次
+                          </span>
+                        </div>
+                        <div className="text-[12px] text-[var(--text-muted)] truncate">{item.last_message}</div>
+                      </button>
+                    </SpotlightSurface>
                   ))}
                 </div>
               )}
@@ -845,7 +883,7 @@ export function CodePage({
               ) : (
                 <div className="space-y-2">
                   {dash!.cochanges.slice(0, 10).map((c) => (
-                    <div
+                    <SpotlightSurface
                       key={c.file_a + c.file_b}
                       className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-1.5"
                     >
@@ -872,180 +910,13 @@ export function CodePage({
                           {c.file_b}
                         </button>
                       </div>
-                    </div>
+                    </SpotlightSurface>
                   ))}
                 </div>
               )}
             </GlassCard>
           </div>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 4: PATH-SCOPED CODING RULES                                    */}
-      {/* ================================================================= */}
-      {tab === 'rules' && (
-        <div className="flex-1 min-h-0 overflow-y-auto pr-1">
-          <GlassCard className="p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[var(--accent-primary)]" />
-                <span className="text-[14.5px] font-semibold">路径级编码规范 (scope_globs)</span>
-              </div>
-              <span className="text-[12px] text-[var(--text-muted)]">
-                AI 调用 project_context 时会自动加载这些约束
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-              <input
-                value={newGlob}
-                onChange={(e) => setNewGlob(e.target.value)}
-                placeholder="路径匹配，如 internal/api/**"
-                className="field-input md:col-span-4 font-code text-[12.5px]"
-              />
-              <input
-                value={newRuleContent}
-                onChange={(e) => setNewRuleContent(e.target.value)}
-                placeholder="规范内容，如：所有接口必须校验工作区归属并返回统一错误结构"
-                className="field-input md:col-span-6 text-[13px]"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') addRule();
-                }}
-              />
-              <button
-                type="button"
-                onClick={addRule}
-                className="btn-press cta-primary md:col-span-2 py-2 rounded-xl text-[13px] cursor-pointer"
-              >
-                添加规范
-              </button>
-            </div>
-
-            {rules.length === 0 ? (
-              <div className="py-8 text-center text-[13px] text-[var(--text-muted)]">
-                暂无路径编码规范，可按模块目录添加约束供 AI 自动遵守
-              </div>
-            ) : (
-              <div className="space-y-2 pt-1">
-                {rules.map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-start justify-between gap-4"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-code text-[12px] text-[var(--accent-primary)] font-medium">
-                        {r.scope_glob}
-                      </div>
-                      <div className="text-[13.5px] text-[var(--text-main)] mt-1">{r.content}</div>
-                    </div>
-                    <ConfirmAction
-                      onConfirm={async () => {
-                        await api.deleteRule(r.id);
-                        setRules(await api.listRules(workspace.id));
-                        api.getRulesSyncStatus(workspace.id).then(setRulesSync).catch(() => {});
-                        toast('规范已删除');
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-          </GlassCard>
-
-          {/* Unified Cross-IDE Project Rules Sync (AGENTS.md / CLAUDE.md / Cursor / Windsurf) */}
-          <GlassCard className="p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-[14.5px] font-semibold">跨 IDE 规则单一事实源同步</div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const st = await api.getRulesSyncStatus(workspace.id);
-                      setRulesSync(st);
-                      setShowRulePreview((v) => !v);
-                    } catch (e: any) {
-                      toast(e?.message || '读取预览失败', 'err');
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] cursor-pointer"
-                >
-                  {showRulePreview ? '收起预览' : '预览生成内容'}
-                </button>
-                <button
-                  type="button"
-                  disabled={syncingRules || selectedRuleTargets.length === 0}
-                  onClick={async () => {
-                    setSyncingRules(true);
-                    try {
-                      const res = await api.syncWorkspaceRules(workspace.id, selectedRuleTargets);
-                      const st = await api.getRulesSyncStatus(workspace.id);
-                      setRulesSync(st);
-                      toast(`已同步到 ${res.synced.join('、')}`, 'ok');
-                    } catch (e: any) {
-                      toast(e?.message || '规则同步失败', 'err');
-                    } finally {
-                      setSyncingRules(false);
-                    }
-                  }}
-                  className="btn-press cta-primary px-3.5 py-1.5 rounded-xl text-[12.5px] disabled:opacity-45 cursor-pointer"
-                >
-                  {syncingRules ? '同步中...' : `一键同步到所选 (${selectedRuleTargets.length})`}
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {(rulesSync?.targets ?? [
-                { id: 'agents_md', label: 'AGENTS.md (Codex / Antigravity / 通用)', rel_path: 'AGENTS.md', exists: false, managed_by_devgent: false },
-                { id: 'claude_md', label: 'CLAUDE.md (Claude Code)', rel_path: 'CLAUDE.md', exists: false, managed_by_devgent: false },
-                { id: 'cursor_mdc', label: 'Cursor Rules (.cursor/rules/devgent-box.mdc)', rel_path: '.cursor/rules/devgent-box.mdc', exists: false, managed_by_devgent: false },
-                { id: 'windsurf', label: 'Windsurf (.windsurfrules)', rel_path: '.windsurfrules', exists: false, managed_by_devgent: false },
-              ]).map((t) => {
-                const checked = selectedRuleTargets.includes(t.id);
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() =>
-                      setSelectedRuleTargets((prev) =>
-                        prev.includes(t.id) ? prev.filter((x) => x !== t.id) : [...prev, t.id]
-                      )
-                    }
-                    className={`p-3 rounded-xl border text-left flex items-center justify-between gap-3 transition cursor-pointer ${
-                      checked
-                        ? 'border-[var(--accent-cyan)] bg-sky-500/8'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-[var(--text-main)] truncate">{t.label}</div>
-                      <div className="font-code text-[11px] text-[var(--text-muted)] mt-0.5 truncate">{t.rel_path}</div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {t.managed_by_devgent ? (
-                        <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-mono-num">已托管</span>
-                      ) : t.exists ? (
-                        <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 font-mono-num">已存在</span>
-                      ) : (
-                        <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] font-mono-num">未创建</span>
-                      )}
-                      <span className={`w-4 h-4 rounded-md border flex items-center justify-center text-[11px] ${checked ? 'border-[var(--accent-cyan)] bg-[var(--accent-cyan)] text-white' : 'border-[var(--border-bright)]'}`}>
-                        {checked ? '✓' : ''}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {showRulePreview && rulesSync?.preview_markdown && (
-              <pre className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 font-code text-[11.5px] text-[var(--text-sub)] whitespace-pre-wrap overflow-x-auto max-h-60 leading-relaxed">
-                {rulesSync.preview_markdown}
-              </pre>
-            )}
-          </GlassCard>
+          </div>
         </div>
       )}
     </div>

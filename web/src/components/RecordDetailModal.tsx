@@ -161,7 +161,7 @@ export function RecordDetailModal({
               className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--text-muted)]"
             />
             {filter && (
-              <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
+              <span className="text-[11.5px] font-mono-num text-[var(--text-muted)]">
                 {entries.length} 项
               </span>
             )}
@@ -227,7 +227,7 @@ export function RecordDetailModal({
                           {isJSONString ? 'json' : getValueType(rawVal)}
                         </span>
                         {isMasked && (
-                          <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-400 inline-flex items-center gap-0.5">
+                          <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-400 inline-flex items-center gap-0.5">
                             <Lock className="w-2.5 h-2.5" /> 脱敏
                           </span>
                         )}

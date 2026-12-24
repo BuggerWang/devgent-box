@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/procutil"
 	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
@@ -355,7 +356,8 @@ func callUpstreamStdio(ctx context.Context, cfg *store.UpstreamMCP, method strin
 	if cmdBin == "" {
 		return nil, errors.New("stdio command is required")
 	}
-	cmd := exec.CommandContext(ctx, cmdBin, cfg.Args...)
+	cmd := exec.Command(cmdBin, cfg.Args...)
+	procutil.ConfigureGroup(cmd)
 	if strings.TrimSpace(cfg.WorkDir) != "" {
 		cmd.Dir = strings.TrimSpace(cfg.WorkDir)
 	}
@@ -381,12 +383,19 @@ func callUpstreamStdio(ctx context.Context, cfg *store.UpstreamMCP, method strin
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start stdio MCP %q: %w", cmdBin, err)
 	}
-	defer func() {
-		_ = stdin.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+	doneOneShot := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = stdin.Close()
+			procutil.KillTree(cmd, 300*time.Millisecond)
+		case <-doneOneShot:
 		}
-		_ = cmd.Wait()
+	}()
+	defer func() {
+		close(doneOneShot)
+		_ = stdin.Close()
+		procutil.KillTree(cmd, 400*time.Millisecond)
 	}()
 
 	scanner := bufio.NewScanner(stdout)

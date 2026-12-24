@@ -147,7 +147,7 @@ func (s *Store) ListAuditsFiltered(workspaceID, toolName, clientName, dateYYYYMM
 		FROM audit_logs WHERE ` + strings.Join(conds, " AND ") + ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
 
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.rDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +320,7 @@ func (s *Store) GetToolObservability(workspaceID, rangeKey string) (ToolObservab
 		fetchStart = rangeStartLocal
 	}
 
-	rows, err := s.db.Query(`
+	rows, err := s.rDB().Query(`
 		SELECT ts, token_name, client_name, tool_name, status, latency_ms, response_bytes, est_tokens, saved_tokens
 		FROM audit_logs
 		WHERE (? = '' OR workspace_id = ?) AND ts >= ?
@@ -742,7 +742,7 @@ func (s *Store) GetAuditStorageStats() (AuditStorageStats, error) {
 	var oldest sql.NullString
 	var payloadBytes sql.NullInt64
 	var rowsWithPayload sql.NullInt64
-	err := s.db.QueryRow(`
+	err := s.rDB().QueryRow(`
 		SELECT
 			COUNT(*),
 			COALESCE(SUM(CASE WHEN args_preview != '' OR response_preview != '' THEN 1 ELSE 0 END), 0),

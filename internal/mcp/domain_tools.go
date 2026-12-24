@@ -27,16 +27,17 @@ func (s *Server) registerDomainAggregatorTools() {
 
 	s.register(ToolSpec{
 		Name:        "db",
-		Description: "Unified database & Redis tool (PG/MySQL/ClickHouse/MSSQL/Oracle/MongoDB/SQLite/Redis; 5s timeout, auto row cap). action: schema | switch | describe | query | explain | execute (write, requires DB write toggle) | redis_scan.",
+		Description: "Pre-authenticated database & Redis tool (5s timeout, auto row cap). Pass alias directly (no project_context needed). action: schema | switch | describe | query | explain | execute (writable DBs) | redis_scan.",
 		InputSchema: objSchemaReq(map[string]any{
 			"action":     prop("string", "schema | switch | describe | query | explain | execute | redis_scan"),
 			"cwd":        prop("string", "Optional project directory for default bound DB"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":      prop("string", "Optional database/Redis alias"),
 			"database":   prop("string", "Optional target database name"),
 			"schema":     prop("string", "Optional schema name"),
 			"table":      prop("string", "Table or MongoDB collection name (for describe)"),
-			"sql":        prop("string", "SQL statement or MongoDB query/write JSON (for query / explain / execute)"),
-			"statements": strArrayProp("Atomic tx SQL list (PG/MySQL/MSSQL/Oracle/SQLite; MySQL requires transactional DML only)."),
+			"sql":        prop("string", "SQL query/write script (single or tx batch for execute) or MongoDB JSON"),
+			"statements": strArrayProp("Atomic tx SQL list (PG/MySQL/MSSQL/Oracle/SQLite; auto-wrapped in transaction)."),
 			"search":     prop("string", "Keyword filter (for schema; auto-searches bound default DB tables when cwd is set)"),
 			"pattern":    prop("string", "Key glob pattern (for redis_scan)"),
 		}, "action"),
@@ -66,10 +67,11 @@ func (s *Server) registerDomainAggregatorTools() {
 
 	s.register(ToolSpec{
 		Name:        "search",
-		Description: "Unified Elasticsearch / Solr read-only tool. action: indices | mapping | query.",
+		Description: "Pre-authenticated Elasticsearch / Solr read-only tool. Pass alias directly (no project_context needed). action: indices | mapping | query.",
 		InputSchema: objSchemaReq(map[string]any{
 			"action": prop("string", "indices | mapping | query"),
 			"cwd":    prop("string", "Optional project directory"),
+			"env":    prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":  prop("string", "Optional search cluster alias"),
 			"index":  prop("string", "Index or Solr core name"),
 			"query":  prop("string", "Search query string or JSON DSL"),
@@ -93,10 +95,11 @@ func (s *Server) registerDomainAggregatorTools() {
 
 	s.register(ToolSpec{
 		Name:        "ops",
-		Description: "Unified server, Docker & SFTP tool. action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | upload (writable host) | write_file (writable host) | exec | job_status | service_logs.",
+		Description: "Pre-authenticated SSH, Docker & SFTP tool. Pass host directly (no project_context needed). action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | upload | write_file | exec | job_status | service_logs.",
 		InputSchema: objSchemaReq(map[string]any{
 			"action":     prop("string", "hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | upload | write_file | exec | job_status | service_logs"),
 			"cwd":        prop("string", "Optional project directory"),
+			"env":        prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"host":       prop("string", "Optional SSH host alias"),
 			"container":  prop("string", "Docker container name (for docker_logs)"),
 			"path":       prop("string", "Remote file or directory path inside allowedRoots"),
@@ -231,7 +234,12 @@ func (s *Server) handlePromptsGet(req rpcRequest) (map[string]any, *rpcError) {
 		}, nil
 	case "db-troubleshoot":
 		q := strings.TrimSpace(params.Arguments["question"])
-		txt := fmt.Sprintf("Investigate via Devgent Box: %s\n1. Call project_context(cwd=%q) to identify bound databases and writable flags.\n2. Use db_schema(search=...) / db_describe_table before querying.\n3. Confirm with the user before any write via db_execute.", q, cwd)
+		var txt string
+		if cwd != "" {
+			txt = fmt.Sprintf("Investigate via Devgent Box: %s\n1. If target alias is known, call db directly (skip project_context); otherwise call project_context(cwd=%q) to inspect bound DB defaults.\n2. Use db(action=\"schema\"|\"describe\") before querying.\n3. Confirm with the user before any write via db(action=\"execute\").", q, cwd)
+		} else {
+			txt = fmt.Sprintf("Investigate via Devgent Box: %s\n1. Call db(action=\"schema\"|\"describe\"|\"query\") directly with the target alias.\n2. Confirm with the user before any write via db(action=\"execute\").", q)
+		}
 		return map[string]any{
 			"description": "Database investigation via Devgent Box",
 			"messages":    []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": txt}}},

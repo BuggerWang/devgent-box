@@ -23,6 +23,9 @@ func (d mysqlDriver) Ping(ctx context.Context, cfg *store.DatabaseConfig, dialer
 	defer release()
 	var ver string
 	if err := db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&ver); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "invalid connection") {
+			return "", fmt.Errorf("MySQL 握手阶段连接被远端断开 (invalid connection)：请确认 %s:%d 为 MySQL 端口且允许当前跳板机/出口 IP 访问", cfg.Host, cfg.Port)
+		}
 		return "", err
 	}
 	return "MySQL " + ver, nil

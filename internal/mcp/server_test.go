@@ -2,12 +2,14 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	dbconn "github.com/BuggerWang/devgent-box/internal/connectors/db"
 	sshconn "github.com/BuggerWang/devgent-box/internal/connectors/ssh"
@@ -127,7 +129,47 @@ func TestStreamableHTTPHandshakeCompliance(t *testing.T) {
 		}
 	}
 
-	// 4. DELETE /mcp terminates session with 204
+	// 4. Session-isolated activeDB: two concurrent sessions sharing one token must not clobber each other
+	ctxA := ToolCallContext{Token: &store.TokenRecord{ID: "tok_shared"}, SessionID: sid}
+	ctxB := ToolCallContext{Token: &store.TokenRecord{ID: "tok_shared"}, SessionID: "sess_second"}
+	srv.setActiveDBSelection(ctxA, "db_1", "analytics_a", "public")
+	srv.setActiveDBSelection(ctxB, "db_1", "billing_b", "tenant_b")
+	if selA, ok := srv.getActiveDBSelection(ctxA, "db_1"); !ok || selA.Database != "analytics_a" {
+		t.Fatalf("expected isolated session A selection analytics_a, got %+v", selA)
+	}
+	if selB, ok := srv.getActiveDBSelection(ctxB, "db_1"); !ok || selB.Database != "billing_b" {
+		t.Fatalf("expected isolated session B selection billing_b, got %+v", selB)
+	}
+
+	// 5. GET /mcp SSE notification stream delivers notifications/tools/list_changed
+	sseCtx, sseCancel := context.WithCancel(context.Background())
+	sseReq := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(sseCtx)
+	sseReq.Header.Set("Authorization", "Bearer "+rawTok)
+	sseReq.Header.Set("Mcp-Session-Id", sid)
+	sseRR := httptest.NewRecorder()
+	doneSSE := make(chan struct{})
+	go func() {
+		srv.ServeHTTP(sseRR, sseReq)
+		close(doneSSE)
+	}()
+	// Wait briefly for subscription registration, broadcast notification, then close stream
+	for i := 0; i < 50; i++ {
+		srv.notifMu.RLock()
+		n := len(srv.notifSubs)
+		srv.notifMu.RUnlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	srv.NotifyToolsChanged()
+	sseCancel()
+	<-doneSSE
+	if !strings.Contains(sseRR.Body.String(), "notifications/tools/list_changed") {
+		t.Fatalf("expected notifications/tools/list_changed over GET /mcp SSE, got %q", sseRR.Body.String())
+	}
+
+	// 6. DELETE /mcp terminates session with 204 and purges session-scoped activeDB
 	delReq := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
 	delReq.Header.Set("Authorization", "Bearer "+rawTok)
 	delReq.Header.Set("Mcp-Session-Id", sid)
@@ -135,5 +177,11 @@ func TestStreamableHTTPHandshakeCompliance(t *testing.T) {
 	srv.ServeHTTP(delRR, delReq)
 	if delRR.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /mcp expected 204, got %d", delRR.Code)
+	}
+	if _, ok := srv.getActiveDBSelection(ctxA, "db_1"); ok {
+		t.Fatal("expected session A activeDB selection evicted after DELETE /mcp")
+	}
+	if selB, ok := srv.getActiveDBSelection(ctxB, "db_1"); !ok || selB.Database != "billing_b" {
+		t.Fatalf("expected session B activeDB untouched after session A teardown, got %+v", selB)
 	}
 }

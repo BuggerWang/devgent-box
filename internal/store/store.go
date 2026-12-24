@@ -8,17 +8,37 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/vault"
+	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
+const tokenTouchFlushInterval = 60 * time.Second
+
+type cachedTokenEntry struct {
+	record      TokenRecord
+	lastUsedISO string
+	lastFlushed time.Time
+	dirty       bool
+}
+
 type Store struct {
-	db    *sql.DB
-	vault *vault.Vault
+	db         *sql.DB // Dedicated single-connection writer handle
+	readDB     *sql.DB // Concurrent WAL query_only reader pool (4 conns)
+	vault      *vault.Vault
+	tokenMu    sync.RWMutex
+	tokenCache map[string]*cachedTokenEntry // keyed by token_hash
+}
+
+func (s *Store) rDB() *sql.DB {
+	if s.readDB != nil {
+		return s.readDB
+	}
+	return s.db
 }
 
 type Workspace struct {
@@ -152,22 +172,86 @@ type WorkspaceBinding struct {
 	Port  int    `json:"port,omitempty"`
 }
 
+func isInMemorySQLitePath(p string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(p))
+	return trimmed == ":memory:" || strings.Contains(trimmed, "mode=memory")
+}
+
 func Open(dbPath string, v *vault.Vault) (*Store, error) {
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
+	writeDSN := dbPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	db, err := sql.Open("sqlite", writeDSN)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite: %w", err)
+		return nil, fmt.Errorf("open sqlite writer: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, vault: v}
+
+	s := &Store{
+		db:         db,
+		readDB:     db,
+		vault:      v,
+		tokenCache: make(map[string]*cachedTokenEntry),
+	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+
+	if !isInMemorySQLitePath(dbPath) {
+		readDSN := dbPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=query_only(ON)"
+		if rdb, rErr := sql.Open("sqlite", readDSN); rErr == nil {
+			rdb.SetMaxOpenConns(4)
+			rdb.SetMaxIdleConns(4)
+			s.readDB = rdb
+		}
+	}
+
 	_, _ = s.DeduplicateAutoTokens()
 	return s, nil
 }
 
+func (s *Store) flushDirtyTokenTouches() {
+	s.tokenMu.Lock()
+	type pending struct {
+		id string
+		ts string
+	}
+	var batch []pending
+	for _, entry := range s.tokenCache {
+		if entry.dirty && entry.lastUsedISO != "" {
+			batch = append(batch, pending{id: entry.record.ID, ts: entry.lastUsedISO})
+			entry.dirty = false
+			entry.lastFlushed = time.Now()
+		}
+	}
+	s.tokenMu.Unlock()
+
+	for _, item := range batch {
+		_, _ = s.db.Exec(`UPDATE tokens SET last_used_at = ? WHERE id = ?`, item.ts, item.id)
+	}
+}
+
+func (s *Store) invalidateTokenCache() {
+	s.tokenMu.Lock()
+	clear(s.tokenCache)
+	s.tokenMu.Unlock()
+}
+
+func (s *Store) latestCachedTokenUse(tokenID string) string {
+	s.tokenMu.RLock()
+	defer s.tokenMu.RUnlock()
+	for _, entry := range s.tokenCache {
+		if entry.record.ID == tokenID && entry.lastUsedISO != "" {
+			return entry.lastUsedISO
+		}
+	}
+	return ""
+}
+
 func (s *Store) Close() error {
+	s.flushDirtyTokenTouches()
+	if s.readDB != nil && s.readDB != s.db {
+		_ = s.readDB.Close()
+	}
 	return s.db.Close()
 }
 
@@ -464,6 +548,9 @@ CREATE INDEX IF NOT EXISTS idx_plans_ws ON project_plans(workspace_id, status, u
 		`ALTER TABLE audit_logs ADD COLUMN decision_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE audit_logs ADD COLUMN args_preview TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE audit_logs ADD COLUMN response_preview TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE project_services ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE project_services ADD COLUMN ready_probe TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE project_services ADD COLUMN auto_restart INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, m := range migrations {
 		_, _ = s.db.Exec(m) // ignore duplicate column errors
@@ -483,6 +570,9 @@ CREATE INDEX IF NOT EXISTS idx_plans_ws ON project_plans(workspace_id, status, u
 		FROM ssh_hosts
 		WHERE workspace_id != '' AND workspace_id != 'global'
 	`)
+	if err := s.migrateEnvironments(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -552,6 +642,8 @@ func (s *Store) UpdateWorkspaceCodeGraph(id, mode, runtime string) error {
 }
 
 func (s *Store) DeleteWorkspace(id string) error {
+	_, _ = s.db.Exec(`DELETE FROM environment_mounts WHERE env_id IN (SELECT id FROM environments WHERE workspace_id = ?)`, id)
+	_, _ = s.db.Exec(`DELETE FROM environments WHERE workspace_id = ?`, id)
 	_, _ = s.db.Exec(`DELETE FROM workspace_bindings WHERE workspace_id = ?`, id)
 	_, err := s.db.Exec(`DELETE FROM workspaces WHERE id = ?`, id)
 	return err
@@ -707,6 +799,9 @@ func (s *Store) UpsertWorkspaceBinding(b WorkspaceBinding) (WorkspaceBinding, er
 			containers_json = excluded.containers_json,
 			note = excluded.note
 	`, b.ID, b.WorkspaceID, b.ResourceType, b.ResourceID, isDef, strings.TrimSpace(b.DefaultSchema), strings.TrimSpace(b.KeyPrefix), string(logsBytes), string(contBytes), strings.TrimSpace(b.Note), b.CreatedAt)
+	if err == nil {
+		s.syncBindingToLocalEnvironment(b)
+	}
 	return b, err
 }
 
@@ -1210,8 +1305,14 @@ func (s *Store) CreateToken(name, workspaceID string, scopes policy.Scopes) (Tok
 		CreatedAt:   nowISO(),
 	}
 	sb, _ := json.Marshal(scopes)
+	hash := vault.HashToken(raw)
 	_, err = s.db.Exec(`INSERT INTO tokens(id, name, token_hash, token_prefix, workspace_id, scopes_json, revoked, last_used_at, created_at) VALUES(?,?,?,?,?,?,0,'',?)`,
-		rec.ID, rec.Name, vault.HashToken(raw), rec.TokenPrefix, rec.WorkspaceID, string(sb), rec.CreatedAt)
+		rec.ID, rec.Name, hash, rec.TokenPrefix, rec.WorkspaceID, string(sb), rec.CreatedAt)
+	if err == nil {
+		s.tokenMu.Lock()
+		delete(s.tokenCache, hash)
+		s.tokenMu.Unlock()
+	}
 	return rec, raw, err
 }
 
@@ -1223,7 +1324,7 @@ func (s *Store) ListTokens(workspaceID string) ([]TokenRecord, error) {
 		args = append(args, workspaceID)
 	}
 	query += ` ORDER BY created_at DESC`
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.rDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1238,6 +1339,9 @@ func (s *Store) ListTokens(workspaceID string) ([]TokenRecord, error) {
 		}
 		t.Revoked = rev != 0
 		_ = json.Unmarshal([]byte(sj), &t.Scopes)
+		if memTS := s.latestCachedTokenUse(t.ID); memTS > t.LastUsedAt {
+			t.LastUsedAt = memTS
+		}
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -1247,10 +1351,34 @@ func (s *Store) AuthenticateToken(rawToken string) (*TokenRecord, error) {
 	if rawToken == "" {
 		return nil, nil
 	}
+	hash := vault.HashToken(rawToken)
+	now := time.Now()
+	nowStr := nowISO()
+
+	s.tokenMu.Lock()
+	if entry, ok := s.tokenCache[hash]; ok {
+		entry.lastUsedISO = nowStr
+		entry.record.LastUsedAt = nowStr
+		needFlush := now.Sub(entry.lastFlushed) >= tokenTouchFlushInterval
+		if needFlush {
+			entry.lastFlushed = now
+			entry.dirty = false
+		} else {
+			entry.dirty = true
+		}
+		copied := entry.record
+		s.tokenMu.Unlock()
+		if needFlush {
+			_, _ = s.db.Exec(`UPDATE tokens SET last_used_at = ? WHERE id = ?`, nowStr, copied.ID)
+		}
+		return &copied, nil
+	}
+	s.tokenMu.Unlock()
+
 	var t TokenRecord
 	var sj string
 	var rev int
-	err := s.db.QueryRow(`SELECT id, name, token_prefix, workspace_id, scopes_json, revoked, last_used_at, created_at FROM tokens WHERE token_hash = ?`, vault.HashToken(rawToken)).
+	err := s.rDB().QueryRow(`SELECT id, name, token_prefix, workspace_id, scopes_json, revoked, last_used_at, created_at FROM tokens WHERE token_hash = ?`, hash).
 		Scan(&t.ID, &t.Name, &t.TokenPrefix, &t.WorkspaceID, &sj, &rev, &t.LastUsedAt, &t.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -1263,17 +1391,33 @@ func (s *Store) AuthenticateToken(rawToken string) (*TokenRecord, error) {
 		return nil, nil
 	}
 	_ = json.Unmarshal([]byte(sj), &t.Scopes)
-	_, _ = s.db.Exec(`UPDATE tokens SET last_used_at = ? WHERE id = ?`, nowISO(), t.ID)
+
+	firstEverUse := t.LastUsedAt == ""
+	t.LastUsedAt = nowStr
+	s.tokenMu.Lock()
+	s.tokenCache[hash] = &cachedTokenEntry{
+		record:      t,
+		lastUsedISO: nowStr,
+		lastFlushed: now,
+		dirty:       !firstEverUse,
+	}
+	s.tokenMu.Unlock()
+
+	if firstEverUse {
+		_, _ = s.db.Exec(`UPDATE tokens SET last_used_at = ? WHERE id = ?`, nowStr, t.ID)
+	}
 	return &t, nil
 }
 
 func (s *Store) RevokeToken(id string) error {
 	_, err := s.db.Exec(`UPDATE tokens SET revoked = 1 WHERE id = ?`, id)
+	s.invalidateTokenCache()
 	return err
 }
 
 func (s *Store) DeleteToken(id string) error {
 	_, err := s.db.Exec(`DELETE FROM tokens WHERE id = ?`, id)
+	s.invalidateTokenCache()
 	return err
 }
 
@@ -1284,11 +1428,13 @@ func (s *Store) DeleteTokensByNameExcept(name, keepID string) error {
 	if name == "" {
 		return nil
 	}
+	var err error
 	if keepID == "" {
-		_, err := s.db.Exec(`DELETE FROM tokens WHERE name = ?`, name)
-		return err
+		_, err = s.db.Exec(`DELETE FROM tokens WHERE name = ?`, name)
+	} else {
+		_, err = s.db.Exec(`DELETE FROM tokens WHERE name = ? AND id <> ?`, name, keepID)
 	}
-	_, err := s.db.Exec(`DELETE FROM tokens WHERE name = ? AND id <> ?`, name, keepID)
+	s.invalidateTokenCache()
 	return err
 }
 
@@ -1308,6 +1454,7 @@ func (s *Store) DeduplicateAutoTokens() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	s.invalidateTokenCache()
 	return res.RowsAffected()
 }
 
@@ -1349,7 +1496,7 @@ func (s *Store) ListAudits(workspaceID string, limit int) ([]AuditLog, error) {
 	}
 	query += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.rDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1446,22 +1593,22 @@ type AgentRuntimeSummary struct {
 }
 
 type AuditAnalytics struct {
-	Range          string              `json:"range"`
-	TotalCalls     int                 `json:"total_calls"`
-	AllowCalls     int                 `json:"allow_calls"`
-	DenyCalls      int                 `json:"deny_calls"`
-	ErrorCalls     int                 `json:"error_calls"`
-	AvgLatencyMs   int                 `json:"avg_latency_ms"`
-	P95LatencyMs   int                 `json:"p95_latency_ms"`
+	Range            string              `json:"range"`
+	TotalCalls       int                 `json:"total_calls"`
+	AllowCalls       int                 `json:"allow_calls"`
+	DenyCalls        int                 `json:"deny_calls"`
+	ErrorCalls       int                 `json:"error_calls"`
+	AvgLatencyMs     int                 `json:"avg_latency_ms"`
+	P95LatencyMs     int                 `json:"p95_latency_ms"`
 	MaskedHits       int                 `json:"masked_hits"`
 	TotalBytes       int64               `json:"total_bytes"`
 	TotalEstTokens   int                 `json:"total_est_tokens"`
 	TotalSavedTokens int                 `json:"total_saved_tokens"`
 	Buckets          []AnalyticsBucket   `json:"buckets"`
-	TopTools       []ToolUsageStat     `json:"top_tools"`
-	TopTargets     []TargetUsageStat   `json:"top_targets"`
-	ByToken        []TokenUsageStat    `json:"by_token"`
-	ToolFootprint  []ToolFootprintStat `json:"tool_footprint"`
+	TopTools         []ToolUsageStat     `json:"top_tools"`
+	TopTargets       []TargetUsageStat   `json:"top_targets"`
+	ByToken          []TokenUsageStat    `json:"by_token"`
+	ToolFootprint    []ToolFootprintStat `json:"tool_footprint"`
 }
 
 func toolCategory(tool string) string {

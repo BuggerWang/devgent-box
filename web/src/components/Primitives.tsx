@@ -1,10 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { Toaster, toast as sonnerToast } from 'sonner';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { AnimatedNumber, MorphCopyIcon } from './MotionCraft';
 
 export const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 520, damping: 38, mass: 0.72 };
 export const SPRING_GENTLE = { type: 'spring' as const, stiffness: 360, damping: 34, mass: 0.9 };
@@ -179,7 +180,7 @@ export function PrimaryButton({
       whileTap={{ scale: 0.98 }}
       onClick={onClick}
       className={cn(
-        'cta-primary inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-[14.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+        'cta-primary inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
         className
       )}
     >
@@ -206,7 +207,7 @@ export function SecondaryButton({
       whileTap={{ scale: 0.98 }}
       onClick={onClick}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-elevated)] text-[14.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] shadow-[0_1px_1px_rgba(0,0,0,0.04)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+        'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-subtle)] text-[13.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
         className
       )}
     >
@@ -238,9 +239,8 @@ export function ConfirmAction({
 
   return (
     <motion.button
-      layout
       type="button"
-      whileTap={{ scale: 0.95 }}
+      whileTap={{ scale: 0.96 }}
       onClick={(e) => {
         e.stopPropagation();
         if (!armed) {
@@ -252,13 +252,111 @@ export function ConfirmAction({
       }}
       className={`cursor-pointer transition rounded-lg ${
         armed
-          ? 'px-2 py-0.5 bg-rose-500/15 border border-rose-500/40 text-rose-500 text-[12px] font-mono-num'
+          ? 'h-[30px] px-2.5 inline-flex items-center bg-rose-500/15 border border-rose-500/40 text-rose-500 text-[12px] font-mono-num'
           : `p-1.5 text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10 ${className}`
       }`}
       title={armed ? '再次点击确认' : '删除'}
     >
       {armed ? label : iconOnly ? <Trash2 className="w-3.5 h-3.5" /> : label}
     </motion.button>
+  );
+}
+
+
+// --- Asymmetric Hold-to-Confirm Button (Emil Kowalski GPU clip-path pattern) ---
+
+export function HoldConfirmButton({
+  onConfirm,
+  label,
+  holdLabel,
+  holdMs = 1100,
+  tone = 'amber',
+  icon,
+  title,
+  disabled = false,
+  className = '',
+}: {
+  onConfirm: () => void | Promise<void>;
+  label: React.ReactNode;
+  holdLabel?: React.ReactNode;
+  holdMs?: number;
+  tone?: 'amber' | 'rose';
+  icon?: React.ReactNode;
+  title?: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const [holding, setHolding] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confirmRef = useRef(onConfirm);
+  confirmRef.current = onConfirm;
+
+  const cancelHold = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setHolding(false);
+  }, []);
+
+  const startHold = useCallback(
+    (e: React.SyntheticEvent) => {
+      if (disabled) return;
+      e.stopPropagation();
+      cancelHold();
+      setHolding(true);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        setHolding(false);
+        confirmRef.current();
+      }, holdMs);
+    },
+    [disabled, holdMs, cancelHold],
+  );
+
+  useEffect(() => cancelHold, [cancelHold]);
+
+  const toneCls =
+    tone === 'rose'
+      ? 'border-rose-500/30 bg-rose-500/10 text-rose-500 hover:border-rose-500/50'
+      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] text-[var(--text-sub)] hover:border-amber-500/50 hover:text-amber-500';
+  const fillBg =
+    tone === 'rose' ? 'rgba(244, 63, 94, 0.26)' : 'rgba(245, 158, 11, 0.24)';
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        startHold(e);
+      }}
+      onPointerUp={cancelHold}
+      onPointerLeave={cancelHold}
+      onPointerCancel={cancelHold}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+          e.preventDefault();
+          startHold(e);
+        }
+      }}
+      onKeyUp={cancelHold}
+      onBlur={cancelHold}
+      style={{ ['--hold-ms' as string]: `${holdMs}ms` }}
+      className={cn(
+        'hold-confirm-btn inline-flex items-center justify-center gap-1.5 h-[30px] px-2.5 rounded-lg border text-[12.5px] font-medium cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed',
+        toneCls,
+        holding && 'is-holding',
+        className,
+      )}
+    >
+      <span className="hold-confirm-fill" style={{ background: fillBg }} />
+      <span className="relative z-10 inline-flex items-center gap-1">
+        {icon}
+        <span>{holding && holdLabel ? holdLabel : label}</span>
+      </span>
+    </button>
   );
 }
 
@@ -356,11 +454,11 @@ export function AetherSelect({
         whileTap={{ scale: 0.985 }}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          'w-full rounded-xl border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
-          isSm ? 'px-2.5 py-1.5 gap-2 text-[13px]' : 'px-3.5 py-2.5 gap-2.5 text-[14px]',
+          'w-full border text-left flex items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 cursor-pointer',
+          isSm ? 'h-[30px] rounded-lg px-2.5 py-0 gap-2 text-[12.5px]' : 'h-[36px] rounded-[8px] px-3 py-0 gap-2 text-[13px]',
           open
             ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-soft)] bg-[var(--bg-surface-solid)]'
-            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--input-bg)]',
+            : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-[0_1px_1.5px_rgba(15,23,42,0.03)]',
         )}
       >
         <span className="flex items-center gap-2 min-w-0">
@@ -369,7 +467,7 @@ export function AetherSelect({
           <span
             className={cn(
               'truncate',
-              selected ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-muted)]',
+              selected ? 'text-[var(--text-main)] font-normal' : 'text-[var(--text-muted)]',
             )}
           >
             {selected ? selected.label : placeholder}
@@ -431,7 +529,7 @@ export function AetherSelect({
                       }}
                       className={cn(
                         'w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors duration-100 cursor-pointer',
-                        active || focused ? 'bg-[var(--pill-bg)] text-[var(--text-main)]' : 'text-[var(--text-sub)]',
+                        active || focused ? 'bg-[var(--bg-elevated)]/85 text-[var(--text-main)]' : 'text-[var(--text-sub)]',
                       )}
                     >
                       <div className="min-w-0">
@@ -478,10 +576,12 @@ export function AetherSwitch({
   checked,
   onChange,
   size = 'md',
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   size?: 'sm' | 'md';
+  disabled?: boolean;
 }) {
   const isSm = size === 'sm';
   return (
@@ -489,15 +589,18 @@ export function AetherSwitch({
       type="button"
       role="switch"
       aria-checked={checked}
-      onClick={() => onChange(!checked)}
+      disabled={disabled}
+      onClick={() => !disabled && onChange(!checked)}
       className={cn(
-        'relative inline-flex shrink-0 items-center rounded-full p-0.5 border transition-colors duration-150 cursor-pointer',
+        'relative inline-flex shrink-0 items-center rounded-full p-0.5 border transition-colors duration-150',
+        disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
         isSm ? 'h-5 w-9' : 'h-6 w-11',
         checked ? 'bg-[var(--accent-primary)] border-transparent justify-end' : 'bg-[var(--bg-elevated)] border-[var(--border-bright)] justify-start',
       )}
     >
       <motion.span
         layout
+        whileTap={{ scale: 0.9 }}
         transition={SPRING_SNAPPY}
         className={cn('block rounded-full shadow-sm', isSm ? 'h-3.5 w-3.5' : 'h-4.5 w-4.5', checked ? 'bg-white' : 'bg-[var(--text-sub)]')}
       />
@@ -564,7 +667,7 @@ export function RingGauge({
   const offset = circumference * (1 - clamped / 100);
 
   return (
-    <GlassCard className="p-5 flex items-center gap-5">
+    <GlassCard spotlight className="p-5 flex items-center gap-5 hover:border-[var(--border-bright)] transition-colors">
       <svg className="w-[76px] h-[76px] -rotate-90 shrink-0" viewBox="0 0 80 80">
         <circle cx="40" cy="40" r="32" fill="none" stroke="var(--ring-track)" strokeWidth="6.5" />
         <motion.circle
@@ -578,18 +681,21 @@ export function RingGauge({
           strokeDasharray={circumference}
           animate={{ strokeDashoffset: offset }}
           transition={SPRING_GENTLE}
+          style={{ filter: `drop-shadow(0 0 5px color-mix(in srgb, ${color} 46%, transparent))` }}
         />
       </svg>
       <div className="min-w-0">
         <div className="text-[12.5px] text-[var(--text-muted)]">{label}</div>
-        <div className="text-[26px] font-semibold font-mono-num leading-tight mt-0.5">{clamped.toFixed(1)}%</div>
+        <div className="text-[26px] font-semibold font-mono-num leading-tight mt-0.5">
+          <AnimatedNumber value={clamped} format={(n) => `${n.toFixed(1)}%`} />
+        </div>
         <div className="text-[12.5px] font-mono-num text-[var(--text-sub)] truncate">{sub}</div>
       </div>
     </GlassCard>
   );
 }
 
-// --- SparkAreaChart ---
+// --- EvilCharts-style Interactive Dual-Spline SparkAreaChart ---
 
 export function SparkAreaChart({
   values,
@@ -598,6 +704,8 @@ export function SparkAreaChart({
   secondaryColor = '#a1a1aa',
   maxVal = 100,
   idSuffix = 'spark',
+  primaryLabel = 'CPU',
+  secondaryLabel = 'MEM',
 }: {
   values: number[];
   secondary?: number[];
@@ -605,38 +713,165 @@ export function SparkAreaChart({
   secondaryColor?: string;
   maxVal?: number;
   idSuffix?: string;
+  primaryLabel?: string;
+  secondaryLabel?: string;
 }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const pts = values.length > 1 ? values : [0, values[0] ?? 0];
-  const peak = Math.max(maxVal, ...pts, ...(secondary ?? [0]), 1);
+  const secPts = secondary && secondary.length > 1 ? secondary : undefined;
+  const peak = Math.max(maxVal, ...pts, ...(secPts ?? [0]), 1);
   const w = 720;
   const h = 132;
-  const toPath = (arr: number[]) =>
-    arr
-      .map((v, i) => {
-        const x = (i / Math.max(arr.length - 1, 1)) * w;
-        const y = h - 10 - (Math.max(0, v) / peak) * (h - 24);
-        return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
-      })
-      .join(' ');
 
-  const mainLine = toPath(pts);
+  const toCoords = (arr: number[]) =>
+    arr.map((v, i) => ({
+      x: (i / Math.max(arr.length - 1, 1)) * w,
+      y: h - 10 - (Math.max(0, v) / peak) * (h - 24),
+      v: Math.max(0, v),
+    }));
+
+  const toSmoothPath = (coords: { x: number; y: number }[]) => {
+    if (coords.length === 0) return '';
+    if (coords.length === 1) return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const p0 = coords[i];
+      const p1 = coords[i + 1];
+      const cx = (p0.x + p1.x) / 2;
+      d += ` C ${cx.toFixed(1)} ${p0.y.toFixed(1)}, ${cx.toFixed(1)} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    return d;
+  };
+
+  const mainCoords = toCoords(pts);
+  const secCoords = secPts ? toCoords(secPts) : null;
+  const mainLine = toSmoothPath(mainCoords);
   const areaPath = `${mainLine} L ${w} ${h} L 0 ${h} Z`;
-  const secLine = secondary && secondary.length > 1 ? toPath(secondary) : '';
+  const secLine = secCoords ? toSmoothPath(secCoords) : '';
+  const hoveredMain = hoverIdx !== null ? mainCoords[hoverIdx] : null;
+  const hoveredSec = hoverIdx !== null && secCoords ? secCoords[Math.min(hoverIdx, secCoords.length - 1)] : null;
+  const hoveredLeftPct = hoveredMain ? (hoveredMain.x / w) * 100 : 0;
+  const alignTransform =
+    hoveredLeftPct < 18 ? 'translateX(0%)' : hoveredLeftPct > 82 ? 'translateX(-100%)' : 'translateX(-50%)';
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[132px]">
-      <defs>
-        <linearGradient id={`grad-${idSuffix}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.22" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <line x1="0" y1={h * 0.3} x2={w} y2={h * 0.3} stroke="var(--border-subtle)" strokeDasharray="4 4" />
-      <line x1="0" y1={h * 0.65} x2={w} y2={h * 0.65} stroke="var(--border-subtle)" strokeDasharray="4 4" />
-      {secLine && <path d={secLine} fill="none" stroke={secondaryColor} strokeWidth="2" />}
-      <path d={areaPath} fill={`url(#grad-${idSuffix})`} />
-      <path d={mainLine} fill="none" stroke={color} strokeWidth="2.2" />
-    </svg>
+    <div className="relative w-full h-[132px]" onMouseLeave={() => setHoverIdx(null)}>
+      <AnimatePresence>
+        {hoveredMain && (
+          <motion.div
+            key="spark-tip"
+            initial={{ opacity: 0, y: 3, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 2, scale: 0.97 }}
+            transition={{ duration: 0.13, ease: EASE_OUT_EXPO }}
+            style={{
+              left: `${Math.min(98, Math.max(2, hoveredLeftPct))}%`,
+              transform: alignTransform,
+            }}
+            className="pointer-events-none absolute top-0 z-20 inline-flex items-center gap-2.5 px-2.5 py-1 rounded-lg border border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/95 backdrop-blur-md shadow-md font-mono-num text-[11px] whitespace-nowrap transition-[left] duration-100"
+          >
+            <span className="inline-flex items-center gap-1 font-medium" style={{ color }}>
+              <span>●</span> {primaryLabel} {hoveredMain.v.toFixed(1)}%
+            </span>
+            {hoveredSec && (
+              <span className="inline-flex items-center gap-1 font-medium" style={{ color: secondaryColor }}>
+                <span>●</span> {secondaryLabel} {hoveredSec.v.toFixed(1)}%
+              </span>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full h-full overflow-hidden">
+        <defs>
+          <linearGradient id={`grad-${idSuffix}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.24" />
+            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          </linearGradient>
+          <pattern
+            id={`hatch-${idSuffix}`}
+            width="7"
+            height="7"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(42)"
+          >
+            <line x1="0" y1="0" x2="0" y2="7" stroke={color} strokeWidth="1" strokeOpacity="0.14" />
+          </pattern>
+        </defs>
+        <line x1="0" y1={h * 0.3} x2={w} y2={h * 0.3} stroke="var(--border-subtle)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+        <line x1="0" y1={h * 0.65} x2={w} y2={h * 0.65} stroke="var(--border-subtle)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+        {secLine && (
+          <path
+            d={secLine}
+            fill="none"
+            stroke={secondaryColor}
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            style={{ filter: `drop-shadow(0 0 4px color-mix(in srgb, ${secondaryColor} 40%, transparent))` }}
+          />
+        )}
+        <path d={areaPath} fill={`url(#grad-${idSuffix})`} />
+        <path d={areaPath} fill={`url(#hatch-${idSuffix})`} />
+        <path
+          d={mainLine}
+          fill="none"
+          stroke={color}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+          style={{ filter: `drop-shadow(0 0 5px color-mix(in srgb, ${color} 48%, transparent))` }}
+        />
+        {hoveredMain && (
+          <line
+            x1={hoveredMain.x}
+            y1={8}
+            x2={hoveredMain.x}
+            y2={h - 6}
+            stroke="var(--border-bright)"
+            strokeWidth="1"
+            strokeDasharray="2 3"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {mainCoords.map((p, idx) => (
+          <rect
+            key={idx}
+            x={p.x - w / Math.max(mainCoords.length * 2, 1)}
+            y={0}
+            width={w / Math.max(mainCoords.length, 1)}
+            height={h}
+            fill="transparent"
+            className="cursor-pointer"
+            onMouseEnter={() => setHoverIdx(idx)}
+          />
+        ))}
+      </svg>
+
+      {hoveredMain && (
+        <span
+          aria-hidden="true"
+          style={{
+            left: `${(hoveredMain.x / w) * 100}%`,
+            top: `${(hoveredMain.y / h) * 100}%`,
+            borderColor: color,
+            boxShadow: `0 0 0 3px color-mix(in srgb, ${color} 24%, transparent)`,
+          }}
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border-2 bg-[var(--bg-surface-solid)]"
+        />
+      )}
+      {hoveredSec && (
+        <span
+          aria-hidden="true"
+          style={{
+            left: `${(hoveredSec.x / w) * 100}%`,
+            top: `${(hoveredSec.y / h) * 100}%`,
+            borderColor: secondaryColor,
+          }}
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full border-2 bg-[var(--bg-surface-solid)]"
+        />
+      )}
+    </div>
   );
 }
 
@@ -853,7 +1088,7 @@ export function SegmentedTabs<T extends string>({
   const groupId = useId();
   const labelsSig = items.map((i) => i.label).join('|');
   return (
-    <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-tree)]">
       {items.map((it) => {
         const active = value === it.id;
         return (
@@ -861,7 +1096,7 @@ export function SegmentedTabs<T extends string>({
             key={it.id}
             type="button"
             onClick={() => onChange(it.id)}
-            className={`relative px-4 py-1.5 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`relative px-3 py-1 rounded-md text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               active ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-sub)]'
             }`}
           >
@@ -871,7 +1106,7 @@ export function SegmentedTabs<T extends string>({
                 layoutId={`seg-pill-${groupId}`}
                 layoutDependency={`${value}:${labelsSig}`}
                 transition={SPRING_SNAPPY}
-                className="absolute inset-0 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                className="absolute inset-0 rounded-md bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
               />
             )}
             <span className="relative z-10">{it.label}</span>
@@ -982,7 +1217,7 @@ export function SearchableCombobox({
           </span>
           <span className="flex items-center gap-2 shrink-0">
             {totalCount > 0 && (
-              <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded bg-sky-500/12 text-[var(--accent-cyan)]">
+              <span className="text-[11.5px] font-mono-num px-1.5 py-0.5 rounded bg-sky-500/12 text-[var(--accent-cyan)]">
                 {totalCount.toLocaleString()} {fromCache ? '缓存' : '实时'}
               </span>
             )}
@@ -1100,6 +1335,7 @@ export function StackedActivityChart({
   height?: number;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const reduced = useReducedMotion();
   const maxVal = Math.max(1, ...buckets.map((b) => b.total));
   const hovered = hoverIdx !== null ? buckets[hoverIdx] : null;
 
@@ -1154,10 +1390,15 @@ export function StackedActivityChart({
               onMouseEnter={() => setHoverIdx(i)}
               className="relative z-10 flex-1 h-full flex flex-col justify-end items-center group cursor-pointer"
             >
-              <div
-                className={`w-full max-w-[20px] h-full flex flex-col justify-end rounded-t-md overflow-hidden transition-[opacity,transform] duration-150 ${
-                  hoverIdx !== null && !isHover ? 'opacity-40' : 'opacity-100'
-                } ${isHover && b.total > 0 ? 'scale-y-[1.03] origin-bottom' : ''}`}
+              <motion.div
+                initial={reduced || b.total === 0 ? false : { scaleY: 0, opacity: 0.45 }}
+                animate={{ scaleY: isHover && b.total > 0 ? 1.03 : 1, opacity: hoverIdx !== null && !isHover ? 0.4 : 1 }}
+                transition={{
+                  scaleY: { duration: 0.42, delay: Math.min(i * 0.014, 0.26), ease: EASE_OUT_EXPO },
+                  opacity: { duration: 0.16 },
+                }}
+                style={{ transformOrigin: 'bottom' }}
+                className="w-full max-w-[20px] h-full flex flex-col justify-end rounded-t-md overflow-hidden"
               >
                 {b.total === 0 ? (
                   <div className="w-full h-[3px] rounded-full bg-[var(--border-subtle)]/80" />
@@ -1183,7 +1424,7 @@ export function StackedActivityChart({
                     )}
                   </>
                 )}
-              </div>
+              </motion.div>
             </div>
           );
         })}
@@ -1375,7 +1616,7 @@ export function PaginationBar({
           显示 <strong className="text-[var(--text-main)]">{startItem}–{endItem}</strong> / 共 <strong className="text-[var(--text-main)]">{total.toLocaleString()}</strong> 条
         </span>
         {maxWindow && total > maxWindow && (
-          <span className="text-[11px] text-amber-400">（安全窗口上限 {maxWindow.toLocaleString()} 条）</span>
+          <span className="text-[11.5px] text-amber-400">（安全窗口上限 {maxWindow.toLocaleString()} 条）</span>
         )}
       </div>
 
@@ -1463,11 +1704,11 @@ export function FormSection({
   className?: string;
 }) {
   return (
-    <div className={cn('rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-4 space-y-3.5', className)}>
+    <div className={cn('space-y-3.5', className)}>
       {(title || action) && (
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            {title && <span className="text-[12.5px] font-semibold text-[var(--text-main)] tracking-tight">{title}</span>}
+            {title && <span className="text-[12px] font-medium text-[var(--text-muted)] tracking-wide">{title}</span>}
             {hint && <span className="text-[11.5px] text-[var(--text-muted)] truncate">{hint}</span>}
           </div>
           {action && <div className="shrink-0">{action}</div>}
@@ -1486,22 +1727,87 @@ export function FormField({
   className = '',
 }: {
   label: string;
-  hint?: string;
+  hint?: React.ReactNode;
   required?: boolean;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <div className={cn('min-w-0', className)}>
-      <div className="flex items-baseline justify-between gap-2 mb-1.5">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
         <label className="text-[12.5px] font-medium text-[var(--text-sub)] truncate">
           {label}
           {required && <span className="text-rose-400 ml-0.5">*</span>}
         </label>
-        {hint && <span className="text-[11px] text-[var(--text-muted)] truncate shrink-0">{hint}</span>}
+        {hint && <span className="text-[11px] text-[var(--text-muted)] shrink-0">{hint}</span>}
       </div>
       {children}
     </div>
+  );
+}
+
+/**
+ * Clean numeric text input (ports, timeouts, etc.) without browser spinner arrows
+ * or jumping to 0 when cleared. Allows free backspace/paste and optional blur fallback.
+ */
+export function NumericInput({
+  value,
+  onChange,
+  fallback,
+  max,
+  maxLength = 6,
+  placeholder,
+  className = 'field-input font-mono-num',
+}: {
+  value: number | undefined;
+  onChange: (val: number) => void;
+  fallback?: number;
+  max?: number;
+  maxLength?: number;
+  placeholder?: string;
+  className?: string;
+}) {
+  const formatVal = (v: number | undefined) => (v && v > 0 ? String(v) : '');
+  const [draft, setDraft] = useState(() => formatVal(value));
+  const lastEmittedRef = useRef<number | undefined>(value);
+
+  useEffect(() => {
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value;
+      setDraft(formatVal(value));
+    }
+  }, [value]);
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      autoComplete="off"
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => {
+        const digits = e.target.value.replace(/\D/g, '').slice(0, maxLength);
+        if (digits === '') {
+          setDraft('');
+          lastEmittedRef.current = 0;
+          onChange(0);
+          return;
+        }
+        const rawNum = Number(digits);
+        const clamped = max !== undefined ? Math.min(rawNum, max) : rawNum;
+        setDraft(String(clamped));
+        lastEmittedRef.current = clamped;
+        onChange(clamped);
+      }}
+      onBlur={() => {
+        if (draft === '' && fallback !== undefined) {
+          setDraft(String(fallback));
+          lastEmittedRef.current = fallback;
+          onChange(fallback);
+        }
+      }}
+      className={className}
+    />
   );
 }
 
@@ -1520,15 +1826,15 @@ export function CollapsibleSection({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/30 overflow-hidden">
+    <div className="border-t border-[var(--border-subtle)]/80 pt-3">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-elevated)]/55 transition cursor-pointer"
+        className="w-full py-1 flex items-center justify-between gap-3 text-left text-[var(--text-sub)] hover:text-[var(--text-main)] transition cursor-pointer"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <ChevronRight className={cn('w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 shrink-0', open && 'rotate-90 text-[var(--text-main)]')} />
-          <span className="text-[12.5px] font-semibold text-[var(--text-sub)]">{title}</span>
+          <span className="text-[12.5px] font-medium">{title}</span>
           {hasValue && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />}
         </div>
         {summary && (
@@ -1543,10 +1849,10 @@ export function CollapsibleSection({
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
             className="overflow-hidden"
           >
-            <div className="px-4 pb-4 pt-1 border-t border-[var(--border-subtle)]/70 space-y-3.5">
+            <div className="pt-3.5 space-y-3.5">
               {children}
             </div>
           </motion.div>
@@ -1572,7 +1878,11 @@ export function ChoicePills<T extends string>({
   const autoMultiRow = !cols && options.length > 4;
   return (
     <div
-      className={cn('grid gap-2', autoMultiRow && 'grid-cols-2 sm:grid-cols-4', className)}
+      className={cn(
+        'p-0.5 rounded-[9px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] grid gap-0.5',
+        autoMultiRow && 'grid-cols-2 sm:grid-cols-4',
+        className,
+      )}
       style={autoMultiRow ? undefined : { gridTemplateColumns: `repeat(${cols ?? options.length}, minmax(0, 1fr))` }}
     >
       {options.map((opt) => {
@@ -1583,18 +1893,15 @@ export function ChoicePills<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              'px-2.5 py-2 rounded-xl border text-[13px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer',
+              'h-[30px] px-2.5 rounded-[7px] text-[12.5px] flex items-center justify-center gap-1.5 transition cursor-pointer',
               active
-                ? 'border-[var(--accent-cyan)] bg-sky-500/12 text-[var(--text-main)] shadow-[0_0_0_1px_rgba(14,165,233,0.18)]'
-                : 'border-[var(--border-subtle)] bg-[var(--input-bg)] text-[var(--text-sub)] hover:border-[var(--border-bright)] hover:text-[var(--text-main)]',
+                ? 'bg-[var(--bg-surface-solid)] text-[var(--text-main)] font-medium border border-[var(--border-subtle)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                : 'border border-transparent text-[var(--text-sub)] hover:text-[var(--text-main)]',
             )}
           >
             <span className="truncate">{opt.label}</span>
             {opt.badge && (
-              <span className={cn(
-                'text-[10px] font-mono-num uppercase px-1.5 py-0.5 rounded shrink-0',
-                active ? 'bg-sky-500/20 text-[var(--accent-cyan)]' : 'bg-[var(--pill-bg)] text-[var(--text-muted)]',
-              )}>
+              <span className="text-[10px] font-mono-num uppercase text-[var(--text-muted)] shrink-0">
                 {opt.badge}
               </span>
             )}
@@ -1640,7 +1947,7 @@ export function PayloadPreviewBlock({
           }}
           className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] transition cursor-pointer"
         >
-          {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+          <MorphCopyIcon copied={copied} className="w-3 h-3" checkClassName="text-emerald-400" />
           {copied ? '已复制' : '复制'}
         </button>
       </div>

@@ -81,6 +81,7 @@ func (s *Server) registerExtensionTools() {
 		Description: "List Elasticsearch/Solr clusters or indices/cores (defaults to bound cluster).",
 		InputSchema: objSchema(map[string]any{
 			"cwd":    prop("string", "Optional current working directory path for automatic project routing"),
+			"env":    prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":  prop("string", "Optional search engine alias (omit to use project default or list all clusters)"),
 			"search": prop("string", "Optional substring filter for index/core names"),
 		}),
@@ -92,7 +93,8 @@ func (s *Server) registerExtensionTools() {
 			alias := argStr(c.Args, "alias")
 			if alias == "" {
 				// If project has a bound default search engine, list its indices; otherwise return all permitted clusters
-				se, _, err := s.resolveSearchTarget(c)
+				sRoute, err := s.resolveEnvSearchRoute(c)
+				se := sRoute.Engine
 				if err == nil && se != nil && c.Token.Scopes.AllowsSearch(se.Alias) {
 					indices, iErr := s.search.ListIndices(ctx, se, argStr(c.Args, "search"))
 					if iErr != nil {
@@ -123,7 +125,8 @@ func (s *Server) registerExtensionTools() {
 					PrivacySummary: fmt.Sprintf("%d search clusters", len(visible)),
 				}, nil
 			}
-			se, _, err := s.resolveSearchTarget(c)
+			sRoute, err := s.resolveEnvSearchRoute(c)
+			se := sRoute.Engine
 			if err != nil {
 				return ToolResult{}, err
 			}
@@ -148,6 +151,7 @@ func (s *Server) registerExtensionTools() {
 		Description: "Get field mappings/schema of an Elasticsearch index or Solr core.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":   prop("string", "Optional current working directory path for automatic project routing"),
+			"env":   prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias": prop("string", "Optional search engine alias (omit to use project default)"),
 			"index": prop("string", "Optional index or Solr core name (omit to use project bound default)"),
 		}),
@@ -156,7 +160,8 @@ func (s *Server) registerExtensionTools() {
 			if s.search == nil {
 				return ToolResult{}, errors.New("search connector unavailable")
 			}
-			se, idx, err := s.resolveSearchTarget(c)
+			sRoute, err := s.resolveEnvSearchRoute(c)
+			se, idx := sRoute.Engine, sRoute.Index
 			if err != nil {
 				return ToolResult{}, err
 			}
@@ -181,6 +186,7 @@ func (s *Server) registerExtensionTools() {
 		Description: "Run read-only search on Elasticsearch (DSL/query_string) or Solr with field masking.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":    prop("string", "Optional current working directory path for automatic project routing"),
+			"env":    prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":  prop("string", "Optional search engine alias (omit to use project bound default)"),
 			"index":  prop("string", "Optional index or Solr core name (omit to use project bound default)"),
 			"query":  prop("string", "Elasticsearch JSON DSL / query_string, or Solr q parameter (default *:*)"),
@@ -195,7 +201,8 @@ func (s *Server) registerExtensionTools() {
 			if s.search == nil {
 				return ToolResult{}, errors.New("search connector unavailable")
 			}
-			se, idx, err := s.resolveSearchTarget(c)
+			sRoute, err := s.resolveEnvSearchRoute(c)
+			se, idx := sRoute.Engine, sRoute.Index
 			if err != nil {
 				return ToolResult{}, err
 			}
@@ -268,6 +275,7 @@ func (s *Server) registerExtensionTools() {
 		Description: "Inspect Devgent Box managed local services and recent secret-scrubbed logs.",
 		InputSchema: objSchema(map[string]any{
 			"cwd":     prop("string", "Optional current working directory path to match project"),
+			"env":     prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"service": prop("string", "Optional service name (omit to list all local services and their status)"),
 			"lines":   prop("integer", "Number of recent log lines to return (default 120, max 300)"),
 		}),
@@ -285,6 +293,9 @@ func (s *Server) registerExtensionTools() {
 			tail := argInt(c.Args, "lines", 120)
 			if tail > 300 {
 				tail = 300
+			}
+			if _, resEnv, eErr := s.resolveCallEnvironment(c); eErr == nil && resEnv != nil && resEnv.EffectivePolicy.LogMaxLines > 0 && tail > resEnv.EffectivePolicy.LogMaxLines {
+				tail = resEnv.EffectivePolicy.LogMaxLines
 			}
 
 			if svcName == "" {

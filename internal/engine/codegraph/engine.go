@@ -190,6 +190,7 @@ func (e *Engine) migrate() error {
 			imports_json TEXT NOT NULL DEFAULT '[]',
 			calls_json TEXT NOT NULL DEFAULT '[]',
 			rank REAL NOT NULL DEFAULT 0,
+			content_hash TEXT NOT NULL DEFAULT '',
 			indexed_at TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (workspace_id, path)
 		)`,
@@ -229,20 +230,23 @@ func (e *Engine) migrate() error {
 			return fmt.Errorf("codegraph migrate: %w", err)
 		}
 	}
+	// Forward-compatible incremental column migration for existing codegraph.db files
+	_, _ = e.db.Exec(`ALTER TABLE cg_files ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''`)
 	return nil
 }
 
 type parsedFileData struct {
-	Path      string
-	Module    string
-	Language  string
-	SizeBytes int64
-	MTimeNS   int64
-	Lines     int
-	Symbols   []SymbolInfo
-	Imports   []string
-	Calls     []string
-	Content   string
+	Path        string
+	Module      string
+	Language    string
+	SizeBytes   int64
+	MTimeNS     int64
+	ContentHash string
+	Lines       int
+	Symbols     []SymbolInfo
+	Imports     []string
+	Calls       []string
+	Content     string
 }
 
 func moduleForRelPath(rel string) string {

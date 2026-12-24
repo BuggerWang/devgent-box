@@ -111,7 +111,7 @@ export function GitBranchSwitcher({
           whileTap={{ scale: 0.98 }}
           onClick={() => setOpen((v) => !v)}
           disabled={Boolean(switching)}
-          className={`px-2.5 py-1.5 rounded-xl border text-[13px] flex items-center gap-1.5 transition-[border-color,background-color] duration-150 cursor-pointer ${
+          className={`h-[30px] px-2.5 rounded-lg border text-[13px] inline-flex items-center gap-1.5 transition-[border-color,background-color] duration-150 cursor-pointer shrink-0 ${
             open
               ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-main)]'
               : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[var(--text-main)]'
@@ -182,7 +182,7 @@ export function GitBranchSwitcher({
                 <div className="overflow-y-auto p-1.5 space-y-2" style={{ maxHeight: Math.max(140, pos.maxHeight - 96) }}>
                   {localBranches.length > 0 && (
                     <div>
-                      <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                      <div className="px-2 py-1 text-[11.5px] font-medium text-[var(--text-muted)]">
                         本地分支 ({localBranches.length})
                       </div>
                       <div className="space-y-0.5">
@@ -214,7 +214,7 @@ export function GitBranchSwitcher({
 
                   {remoteBranches.length > 0 && (
                     <div>
-                      <div className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                      <div className="px-2 py-1 text-[11.5px] font-medium text-[var(--text-muted)]">
                         远程分支 ({remoteBranches.length})
                       </div>
                       <div className="space-y-0.5">

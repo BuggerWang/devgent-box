@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -38,6 +37,9 @@ type PlaygroundResult struct {
 	SavedTokens    int    `json:"saved_tokens,omitempty"`
 	ChunkID        string `json:"chunk_id,omitempty"`
 	PrivacySummary string `json:"privacy_summary"`
+	WireText       string `json:"wire_text,omitempty"`
+	WireFormat     string `json:"wire_format,omitempty"`
+	Rev            string `json:"rev,omitempty"`
 	Data           any    `json:"data,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
@@ -366,8 +368,9 @@ func (s *Server) InvokePlayground(ctx context.Context, workspaceID, toolName str
 	})
 	elapsed := time.Since(start).Milliseconds()
 
+	auditTool := effectiveAuditToolName(toolName, args)
 	if err != nil {
-		errTxt := err.Error()
+		errTxt := EnrichSelfHealingError(auditTool, args, err, true)
 		respBytes := len(errTxt)
 		estTok := estimateTokens(respBytes)
 		return PlaygroundResult{
@@ -378,35 +381,28 @@ func (s *Server) InvokePlayground(ctx context.Context, workspaceID, toolName str
 			ResponseBytes:  respBytes,
 			EstTokens:      estTok,
 			PrivacySummary: res.PrivacySummary,
+			WireText:       errTxt,
+			WireFormat:     "error",
 			Data:           res.Data,
 			Error:          errTxt,
 		}
 	}
 
-	pretty, _ := json.MarshalIndent(res.Data, "", "  ")
-	finalText, foldedObj, chunkID, savedTok := s.maybeFoldPayload(adminTok, toolName, res.Target, pretty)
-	outData := res.Data
-	summary := res.PrivacySummary
-	if foldedObj != nil {
-		outData = foldedObj
-		if summary != "" {
-			summary += " · "
-		}
-		summary += fmt.Sprintf("folded %s (saved ~%d tok)", chunkID, savedTok)
-	}
-	respBytes := len(finalText)
-	estTok := estimateTokens(respBytes)
+	wire := s.finalizeToolPayload("playground-local", adminTok, auditTool, res.Target, res.PrivacySummary, args, res.Data)
 	return PlaygroundResult{
 		OK:             true,
 		Tool:           toolName,
 		Target:         res.Target,
 		LatencyMs:      elapsed,
-		ResponseBytes:  respBytes,
-		EstTokens:      estTok,
-		SavedTokens:    savedTok,
-		ChunkID:        chunkID,
-		PrivacySummary: summary,
-		Data:           outData,
+		ResponseBytes:  wire.ResponseBytes,
+		EstTokens:      wire.EstTokens,
+		SavedTokens:    wire.SavedTokens,
+		ChunkID:        wire.ChunkID,
+		PrivacySummary: wire.PrivacySummary,
+		WireText:       wire.Text,
+		WireFormat:     string(wire.Format),
+		Rev:            wire.Rev,
+		Data:           wire.StructuredData,
 	}
 }
 

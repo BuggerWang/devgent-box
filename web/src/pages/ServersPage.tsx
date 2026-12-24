@@ -1,7 +1,11 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   ArrowUp,
+  BookOpen,
+  Box,
+  ChevronDown,
   ChevronRight,
   Clock,
   Copy,
@@ -10,6 +14,7 @@ import {
   ExternalLink,
   FileText,
   Folder,
+  FolderOpen,
   HardDrive,
   Maximize2,
   Minimize2,
@@ -19,7 +24,9 @@ import {
   RefreshCw,
   Search,
   Server,
+  Terminal,
   Terminal as TerminalIcon,
+  X,
 } from 'lucide-react';
 import {
   api,
@@ -30,6 +37,7 @@ import {
   type RemoteFileEntry,
   type SSHHost,
 } from '../lib/api';
+import { readStorage, readStorageString, writeStorage, writeStorageString } from '../lib/persist';
 import {
   AetherSelect,
   AetherSwitch,
@@ -37,19 +45,24 @@ import {
   ChoicePills,
   CollapsibleSection,
   ConfirmAction,
+  EASE_OUT_EXPO,
   FormField,
   FormSection,
   GlassCard,
+  NumericInput,
   PrimaryButton,
   RingGauge,
   SegmentedTabs,
   SparkAreaChart,
   useToast,
 } from '../components/Primitives';
-import { WebTerminal } from '../components/WebTerminal';
+import { WebTerminal, type WebTerminalStatus } from '../components/WebTerminal';
+import { FolderPickerModal } from '../components/FolderPickerModal';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { RemoteDirPicker } from '../components/ResourcePickers';
-import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { AnimatedNumber, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
 
 const EMPTY_SSH_FORM = {
   id: '',
@@ -91,8 +104,10 @@ interface ServerViewCache {
   filePreview: { path: string; content: string; truncated?: boolean } | null;
 }
 
+const STORAGE_SSH_ACTIVE = 'dgb:ssh:activeId';
+const STORAGE_SSH_PINNED = 'dgb:ssh:pinnedIds';
 const serverViewCache = new Map<string, ServerViewCache>();
-let lastActiveServerId = '';
+let lastActiveServerId = readStorageString(STORAGE_SSH_ACTIVE, '');
 const SERVER_METRICS_STALE_MS = 12_000;
 const SERVER_DOCKER_STALE_MS = 20_000;
 const SERVER_LIVE_POLL_MS = 10_000;
@@ -117,11 +132,42 @@ function getOrCreateServerCache(hostId: string, defaultRoot: string): ServerView
   return c;
 }
 
-export function ServersPage({ workspaceId }: { workspaceId: string }) {
+interface TermSession {
+  id: string;
+  hostId: string;
+  alias: string;
+  subtitle: string;
+  seq: number;
+  status: WebTerminalStatus;
+}
+
+export function ServersPage({
+  workspaceId,
+  isActive = true,
+  onActiveTerminalsChange,
+}: {
+  workspaceId: string;
+  isActive?: boolean;
+  onActiveTerminalsChange?: (count: number) => void;
+}) {
   const toast = useToast();
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [activeId, setActiveId] = useState(lastActiveServerId);
   const [tab, setTab] = useState<'monitor' | 'docker' | 'pty' | 'sftp' | 'memo'>('monitor');
+  const [termSessions, setTermSessions] = useState<TermSession[]>([]);
+  const [activeTermId, setActiveTermId] = useState('');
+  const [newTermMenuOpen, setNewTermMenuOpen] = useState(false);
+  const newTermMenuRef = useRef<HTMLDivElement>(null);
+  const [keyPickerOpen, setKeyPickerOpen] = useState(false);
+  const [pinnedServerIds, setPinnedServerIds] = useState<string[]>(() => readStorage<string[]>(STORAGE_SSH_PINNED, []));
+
+  const togglePinServer = (id: string) => {
+    setPinnedServerIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
+      writeStorage(STORAGE_SSH_PINNED, next);
+      return next;
+    });
+  };
   const requests = useRef(new Map<string, symbol>());
   const beginRequest = (kind: string) => {
     const id = Symbol();
@@ -212,11 +258,88 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
     reload();
   }, [workspaceId]);
 
+  // Refresh server list quietly whenever returning to Servers tab (e.g. after QuickSSHModal created a jump host elsewhere)
+  const prevActiveRef = useRef(isActive);
+  useEffect(() => {
+    if (isActive && !prevActiveRef.current) {
+      reload();
+    }
+    prevActiveRef.current = isActive;
+  }, [isActive]);
+
+  // Report live terminal count to parent sidebar badge
+  useEffect(() => {
+    const liveCount = termSessions.filter((s) => s.status !== 'closed').length;
+    onActiveTerminalsChange?.(liveCount);
+  }, [termSessions, onActiveTerminalsChange]);
+
+  // Close "+ 连接其他主机" menu on outside click
+  useEffect(() => {
+    if (!newTermMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (newTermMenuRef.current && !newTermMenuRef.current.contains(e.target as Node)) {
+        setNewTermMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [newTermMenuOpen]);
+
+  const openTerminalForHost = (host: SSHHost, forceNew = false) => {
+    if (!forceNew) {
+      const existing = termSessions.find((s) => s.hostId === host.id);
+      if (existing) {
+        setActiveTermId(existing.id);
+        return;
+      }
+    }
+    const existingNums = termSessions.filter((s) => s.hostId === host.id).map((s) => s.seq);
+    const nextSeq = existingNums.length === 0 ? 1 : Math.max(...existingNums) + 1;
+    const id = `term_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const session: TermSession = {
+      id,
+      hostId: host.id,
+      alias: host.alias,
+      subtitle: `${host.username}@${host.host}:${host.port}`,
+      seq: nextSeq,
+      status: 'connecting',
+    };
+    setTermSessions((prev) => [...prev, session]);
+    setActiveTermId(id);
+  };
+
+  const closeTerminalSession = (id: string) => {
+    const idx = termSessions.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    const next = termSessions.filter((s) => s.id !== id);
+    setTermSessions(next);
+    if (activeTermId === id) {
+      const fallback = next[Math.min(idx, next.length - 1)];
+      setActiveTermId(fallback?.id ?? '');
+      if (fallback && fallback.hostId !== activeIdRef.current) {
+        setActiveId(fallback.hostId);
+      }
+    }
+  };
+
+  const updateTermStatus = (id: string, status: WebTerminalStatus) => {
+    setTermSessions((prev) => prev.map((s) => (s.id === id && s.status !== status ? { ...s, status } : s)));
+  };
+
+  // Auto-open or switch terminal tab when user enters Terminal view or switches server while in Terminal view
+  useEffect(() => {
+    if (tab !== 'pty' || !active) return;
+    const current = termSessions.find((s) => s.id === activeTermId);
+    if (current && current.hostId === active.id) return;
+    openTerminalForHost(active, false);
+  }, [tab, active?.id]);
+
   useLayoutEffect(() => {
     if (!active) return;
     probingRef.current = false;
     setProbing(false);
     lastActiveServerId = active.id;
+    writeStorageString(STORAGE_SSH_ACTIVE, active.id);
     const defaultRoot = active.allowed_roots?.[0] || '/';
     const config = JSON.stringify([active.host, active.port, active.username, active.auth_type, active.jump_host_id, active.allowed_roots, active.fingerprint, active.proxy_url, active.key_path]);
     if (serverViewCache.get(active.id)?.config !== config) serverViewCache.delete(active.id);
@@ -267,13 +390,13 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
   // Gentle live trend sampling for the active host while Monitor tab is visible
   useEffect(() => {
-    if (!active || tab !== 'monitor') return;
+    if (!isActive || !active || tab !== 'monitor') return;
     const timer = window.setInterval(() => {
       if (document.hidden || probingRef.current) return;
       fetchMetrics(active, true, true);
     }, SERVER_LIVE_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [active, tab]);
+  }, [isActive, active, tab]);
 
   const fetchMetrics = async (h: SSHHost, refresh = false, silent = false) => {
     const targetId = h.id;
@@ -562,94 +685,109 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
         </div>
       ) : (
         <>
-          {/* Compact Full-Width Top Resource Strip */}
-          <div className="shrink-0 glass-card rounded-2xl p-3 space-y-2.5">
-            <AssetSwitcherBar
-              items={switcherItems}
-              activeId={active?.id ?? ''}
-              onSelect={setActiveId}
-              onAdd={openCreate}
-              addLabel="添加"
-              searchPlaceholder="搜索主机别名、IP、用户或备注..."
-            />
-
-            {active && (
-              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between flex-wrap gap-3">
-                <SegmentedTabs
-                  value={tab}
-                  onChange={setTab}
-                  items={[
-                    { id: 'monitor', label: '探针监控' },
-                    { id: 'docker', label: 'Docker' },
-                    { id: 'pty', label: '终端' },
-                    { id: 'sftp', label: 'SFTP' },
-                    { id: 'memo', label: '记忆' },
-                  ]}
-                />
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="hidden md:inline text-[12px] font-mono-num text-[var(--text-muted)] mr-1">
-                    {active.username}@{active.host}{active.port && active.port !== 22 ? `:${active.port}` : ''}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => openEdit(active)}
-                    className={`px-2.5 py-1.5 rounded-xl border text-[12px] font-medium cursor-pointer transition ${
-                      active.read_only === false
-                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
-                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                    }`}
-                  >
-                    {active.read_only === false ? '可写运维' : '只读'}
-                  </button>
-                  {active.web_url && (
-                    <a
-                      href={active.web_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-[var(--accent-cyan)] flex items-center gap-1.5"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> Web 堡垒机
-                    </a>
-                  )}
-                  <button
-                    onClick={() => setEphOpen(true)}
-                    className={`btn-press px-2.5 py-1.5 rounded-xl border text-[12.5px] font-mono-num flex items-center gap-1.5 cursor-pointer ${
-                      ephStatus.active
-                        ? 'border-amber-500/45 bg-amber-500/12 text-amber-400'
-                        : 'border-[var(--border-subtle)] text-[var(--text-sub)] hover:border-[var(--border-bright)]'
-                    }`}
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    {ephStatus.active ? `临时令牌 ${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
-                  </button>
-                  {tab === 'monitor' && (
-                    <button
-                      onClick={() => fetchMetrics(active, true)}
-                      disabled={probing}
-                      className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] font-mono-num text-emerald-400 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} /> 刷新
-                    </button>
-                  )}
-                  <button
-                    onClick={() => openEdit(active)}
-                    className="btn-press px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" /> 编辑
-                  </button>
-                  <ConfirmAction
-                    onConfirm={async () => {
-                      await api.deleteServer(active.id);
-                      serverViewCache.delete(active.id);
-                      reload();
-                      toast(`已删除 ${active.alias}`);
-                    }}
+          {isActive && (
+            <TopbarSlot
+              context={
+                <>
+                  <ContextPickerPill
+                    items={switcherItems}
+                    activeId={active?.id ?? ''}
+                    onSelect={setActiveId}
+                    onAdd={openCreate}
+                    addLabel="添加服务器"
+                    searchPlaceholder="搜索主机别名、IP、用户或备注..."
+                    pinnedIds={pinnedServerIds}
+                    onTogglePin={togglePinServer}
                   />
-                </div>
-              </div>
-            )}
-          </div>
+                  {active && (
+                    <UnderlineTabs
+                      value={tab}
+                      onChange={setTab}
+                      items={[
+                        { id: 'monitor', label: '监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                        { id: 'docker', label: '容器', icon: <Box className="w-3.5 h-3.5" /> },
+                        {
+                          id: 'pty',
+                          label: '终端',
+                          badge: termSessions.length > 0 ? termSessions.length : undefined,
+                          icon: <Terminal className="w-3.5 h-3.5" />,
+                        },
+                        { id: 'sftp', label: '文件', icon: <FolderOpen className="w-3.5 h-3.5" /> },
+                        { id: 'memo', label: '运维笔记', icon: <BookOpen className="w-3.5 h-3.5" /> },
+                      ]}
+                    />
+                  )}
+                </>
+              }
+              actions={
+                active ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(active)}
+                      title={`${active.username}@${active.host}${active.port && active.port !== 22 ? `:${active.port}` : ''} · 点击调整读写策略`}
+                      className={`h-[30px] w-[68px] justify-center inline-flex items-center rounded-lg border text-[12px] font-medium cursor-pointer transition ${
+                        active.read_only === false
+                          ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
+                          : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+                      }`}
+                    >
+                      {active.read_only === false ? '可写' : '只读'}
+                    </button>
+                    {active.web_url && (
+                      <a
+                        href={active.web_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="打开外部 Web 堡垒机"
+                        className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--accent-cyan)] inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span className="hidden 2xl:inline">堡垒机</span>
+                      </a>
+                    )}
+                    <TopbarButton
+                      onClick={() => setEphOpen(true)}
+                      className={ephStatus.active ? 'border-amber-500/45 bg-amber-500/12 text-amber-400' : ''}
+                      title="临时运维授权令牌"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">
+                        {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
+                      </span>
+                    </TopbarButton>
+                    {tab === 'monitor' && (
+                      <TopbarButton onClick={() => fetchMetrics(active, true)} disabled={probing} title="立即刷新探针指标">
+                        <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${probing ? 'animate-spin' : ''}`} />
+                      </TopbarButton>
+                    )}
+                    <TopbarButton onClick={() => openEdit(active)} title="编辑服务器配置">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </TopbarButton>
+                    <ConfirmAction
+                      className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
+                      onConfirm={async () => {
+                        await api.deleteServer(active.id);
+                        serverViewCache.delete(active.id);
+                        setTermSessions((prev) => prev.filter((s) => s.hostId !== active.id));
+                        reload();
+                        toast(`已删除 ${active.alias}`);
+                      }}
+                    />
+                    <TopbarButton primary onClick={openCreate} title="添加服务器">
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>新增</span>
+                    </TopbarButton>
+                  </>
+                ) : (
+                  <TopbarButton primary onClick={openCreate} title="添加服务器">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>添加服务器</span>
+                  </TopbarButton>
+                )
+              }
+            />
+          )}
 
           {active && updated > 0 && <div className="text-xs text-[var(--text-sub)]">
             {tab === 'docker' ? '容器列表' : tab === 'sftp' ? '目录' : '监控'}更新于 {new Date(updated).toLocaleString()}
@@ -738,31 +876,38 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                     </div>
 
                     <GlassCard
+                      spotlight
                       onClick={() => setProbeDetailTab('ports')}
-                      className="p-5 flex flex-col justify-between cursor-pointer group"
+                      className="p-5 flex flex-col justify-between cursor-pointer group hover:border-[var(--border-bright)] transition-colors"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-medium text-[var(--text-sub)] flex items-center gap-1.5">
                           <Network className="w-4 h-4 text-amber-400" /> 网络与连接
                         </span>
                         <span className="text-[11.5px] font-mono-num text-[var(--text-muted)] group-hover:text-[var(--accent-cyan)] transition">
-                          {cur?.ports?.length ?? 0} 监听端口 →
+                          <AnimatedNumber value={cur?.ports?.length ?? 0} /> 监听端口 →
                         </span>
                       </div>
                       <div className="mt-3 grid grid-cols-2 gap-3 font-mono-num">
                         <div>
-                          <div className="text-[11px] text-[var(--text-muted)]">入站 RX</div>
-                          <div className="text-[18px] font-semibold text-emerald-400">{cur?.net_rx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
+                          <div className="text-[11.5px] text-[var(--text-muted)]">入站 RX</div>
+                          <div className="text-[18px] font-semibold text-emerald-400">
+                            <AnimatedNumber value={cur?.net_rx_kbps ?? 0} />{' '}
+                            <span className="text-[11px] text-[var(--text-muted)]">KB/s</span>
+                          </div>
                         </div>
                         <div>
-                          <div className="text-[11px] text-[var(--text-muted)]">出站 TX</div>
-                          <div className="text-[18px] font-semibold text-sky-400">{cur?.net_tx_kbps ?? 0} <span className="text-[11px] text-[var(--text-muted)]">KB/s</span></div>
+                          <div className="text-[11.5px] text-[var(--text-muted)]">出站 TX</div>
+                          <div className="text-[18px] font-semibold text-sky-400">
+                            <AnimatedNumber value={cur?.net_tx_kbps ?? 0} />{' '}
+                            <span className="text-[11px] text-[var(--text-muted)]">KB/s</span>
+                          </div>
                         </div>
                       </div>
                       <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-[12px] font-mono-num text-[var(--text-muted)]">
-                        <span>TCP ESTAB {cur?.tcp_established ?? 0}</span>
-                        <span>TIME_WAIT {cur?.tcp_time_wait ?? 0}</span>
-                        <span>进程 {cur?.proc_total ?? 0}</span>
+                        <span>TCP ESTAB <AnimatedNumber value={cur?.tcp_established ?? 0} /></span>
+                        <span>TIME_WAIT <AnimatedNumber value={cur?.tcp_time_wait ?? 0} /></span>
+                        <span>进程 <AnimatedNumber value={cur?.proc_total ?? 0} /></span>
                       </div>
                     </GlassCard>
                   </div>
@@ -806,22 +951,30 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                           ]}
                         />
                         {probeDetailTab === 'procs' && (
-                          <div className="flex items-center gap-1.5 text-[12px] font-mono-num">
+                          <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[12px] font-mono-num">
                             <button
+                              type="button"
                               onClick={() => setProcSort('cpu')}
-                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
-                                procSort === 'cpu' ? 'border-sky-500/40 bg-sky-500/12 text-sky-400' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                              className={`relative px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                                procSort === 'cpu' ? 'text-sky-400 font-medium' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                               }`}
                             >
-                              按 CPU
+                              {procSort === 'cpu' && (
+                                <SlidingPill layoutId="server-proc-sort-pill" className="bg-sky-500/14 border border-sky-500/30" />
+                              )}
+                              <span className="relative z-10">按 CPU</span>
                             </button>
                             <button
+                              type="button"
                               onClick={() => setProcSort('mem')}
-                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
-                                procSort === 'mem' ? 'border-indigo-500/40 bg-indigo-500/12 text-indigo-400' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                              className={`relative px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                                procSort === 'mem' ? 'text-indigo-400 font-medium' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                               }`}
                             >
-                              按内存
+                              {procSort === 'mem' && (
+                                <SlidingPill layoutId="server-proc-sort-pill" className="bg-indigo-500/14 border border-indigo-500/30" />
+                              )}
+                              <span className="relative z-10">按内存</span>
                             </button>
                           </div>
                         )}
@@ -829,7 +982,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
 
                       {probeDetailTab === 'procs' && (
                         <div className="overflow-x-auto max-h-[260px]">
-                          <table className="w-full text-left border-collapse font-mono-num text-[12.5px]">
+                          <table className="data-grid-lite w-full text-left border-collapse font-mono-num text-[12.5px]">
                             <thead className="text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
                               <tr>
                                 <th className="py-2 pr-3">PID</th>
@@ -899,8 +1052,11 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                                   </span>
                                 </div>
                                 <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                                  <div
-                                    className={`h-full rounded-full ${d.percent >= 85 ? 'bg-rose-500' : d.percent >= 70 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                  <motion.div
+                                    initial={{ scaleX: 0 }}
+                                    animate={{ scaleX: 1 }}
+                                    transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
+                                    className={`h-full rounded-full origin-left ${d.percent >= 85 ? 'bg-rose-500' : d.percent >= 70 ? 'bg-amber-500' : 'bg-emerald-500'}`}
                                     style={{ width: `${Math.min(100, d.percent)}%` }}
                                   />
                                 </div>
@@ -973,27 +1129,40 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                       {containers.length === 0 ? (
                         <div className="py-12 text-center text-[13.5px] text-[var(--text-muted)]">无运行容器</div>
                       ) : (
-                        containers.map((c) => (
-                          <div
-                            key={c.id}
-                            onClick={() => loadDockerLog(c.names)}
-                            className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition ${
-                              logContainer === c.names
-                                ? 'border-emerald-500/45 bg-emerald-500/8'
-                                : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/40'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-mono-num text-[13.5px] font-semibold flex items-center gap-2 truncate">
-                                <span className={`w-2 h-2 rounded-full shrink-0 ${c.state === 'running' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                                <span className="truncate">{c.names}</span>
+                        containers.map((c) => {
+                          const isSelected = logContainer === c.names;
+                          const isRunning = c.state === 'running';
+                          return (
+                            <SpotlightSurface
+                              key={c.id}
+                              className={`rounded-xl border transition ${
+                                isSelected
+                                  ? 'border-emerald-500/45 bg-emerald-500/8'
+                                  : 'border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-elevated)]/40'
+                              }`}
+                            >
+                              <div
+                                onClick={() => loadDockerLog(c.names)}
+                                className="p-3.5 flex items-center justify-between gap-3 cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-mono-num text-[13.5px] font-semibold flex items-center gap-2 truncate">
+                                    <span className="relative flex h-2 w-2 shrink-0">
+                                      {isRunning && isSelected && (
+                                        <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+                                      )}
+                                      <span className={`relative inline-flex rounded-full h-2 w-2 ${isRunning ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                                    </span>
+                                    <span className="truncate">{c.names}</span>
+                                  </div>
+                                  <div className="text-[12px] font-mono-num text-[var(--text-muted)] truncate mt-0.5">{c.image}</div>
+                                  <div className="text-[12px] font-mono-num text-[var(--text-sub)] mt-0.5 truncate">{c.status}</div>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-sky-500/12 text-sky-400 shrink-0">日志</span>
                               </div>
-                              <div className="text-[12px] font-mono-num text-[var(--text-muted)] truncate mt-0.5">{c.image}</div>
-                              <div className="text-[12px] font-mono-num text-[var(--text-sub)] mt-0.5 truncate">{c.status}</div>
-                            </div>
-                            <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono-num bg-sky-500/12 text-sky-400 shrink-0">日志</span>
-                          </div>
-                        ))
+                            </SpotlightSurface>
+                          );
+                        })
                       )}
                     </div>
                   </GlassCard>
@@ -1002,7 +1171,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                     <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 flex items-center justify-between gap-3 flex-wrap">
                       <div className="flex items-center gap-2 font-mono-num text-[13px] min-w-0">
                         <span className="font-semibold truncate">{logContainer || '选择左侧容器查看日志'}</span>
-                        {logContainer && <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[11px]">已脱敏</span>}
+                        {logContainer && <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[11.5px]">已脱敏</span>}
                       </div>
                       {logContainer && (
                         <div className="flex items-center gap-2">
@@ -1045,10 +1214,135 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                 </div>
               )}
 
-              {/* TAB 3: FULL-WIDTH & FULL-VIEWPORT WEB TERMINAL */}
-              {tab === 'pty' && (
-                <div className="flex-1 min-h-0 overflow-y-auto">
-                  <WebTerminal hostId={active.id} label={`${active.alias} · ${active.username}@${active.host}:${active.port}`} />
+              {/* TAB 3: PERSISTENT MULTI-SESSION WEB TERMINAL POOL (Never unmounts active SSH PTYs) */}
+              {(termSessions.length > 0 || tab === 'pty') && (
+                <div className={tab === 'pty' ? 'flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden' : 'hidden'}>
+                  {/* Multi-Session Tab Bar — frameless Warp-style strip matching DataPage */}
+                  <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/75 pb-2">
+                    <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+                      {termSessions.map((s) => {
+                        const isSel = s.id === activeTermId;
+                        const statusDot =
+                          s.status === 'connected'
+                            ? 'bg-emerald-400'
+                            : s.status === 'connecting'
+                              ? 'bg-amber-400 animate-pulse'
+                              : 'bg-zinc-400';
+                        return (
+                          <div
+                            key={s.id}
+                            onClick={() => {
+                              setActiveTermId(s.id);
+                              if (s.hostId !== active?.id) setActiveId(s.hostId);
+                            }}
+                            title={s.subtitle}
+                            className={`group relative flex items-center gap-1.5 h-[28px] pl-2.5 pr-1.5 rounded-lg text-[12.5px] cursor-pointer transition-colors shrink-0 ${
+                              isSel ? 'text-[var(--text-main)] font-medium' : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'
+                            }`}
+                          >
+                            {isSel && (
+                              <SlidingPill
+                                layoutId="ssh-term-tab"
+                                className="rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-bright)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                              />
+                            )}
+                            <span className={`relative z-10 w-1.5 h-1.5 rounded-full shrink-0 ${statusDot}`} />
+                            <span className="relative z-10 truncate max-w-[140px]">
+                              {s.alias}
+                              {s.seq > 1 ? ` #${s.seq}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                closeTerminalSession(s.id);
+                              }}
+                              title="关闭此终端会话"
+                              className="relative z-10 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-rose-400 opacity-60 group-hover:opacity-100 transition cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {active && (
+                        <button
+                          type="button"
+                          onClick={() => openTerminalForHost(active, true)}
+                          title={`在「${active.alias}」新建终端标签`}
+                          className="btn-press h-[28px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>新建终端</span>
+                        </button>
+                      )}
+                      {hosts.length > 1 && (
+                        <div className="relative" ref={newTermMenuRef}>
+                          <button
+                            type="button"
+                            onClick={() => setNewTermMenuOpen((v) => !v)}
+                            title="打开其他主机终端"
+                            className="btn-press h-[28px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12px] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Server className="w-3.5 h-3.5 text-emerald-400" />
+                            <ChevronDown className="w-3 h-3 text-[var(--text-muted)]" />
+                          </button>
+                          {newTermMenuOpen && (
+                            <div className="absolute right-0 top-[34px] z-40 w-60 rounded-xl border border-[var(--border-bright)] bg-[var(--bg-surface-solid)] shadow-xl p-1.5 space-y-0.5">
+                              <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">打开主机终端</div>
+                              {hosts.map((h) => (
+                                <button
+                                  key={h.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setNewTermMenuOpen(false);
+                                    setActiveId(h.id);
+                                    openTerminalForHost(h, true);
+                                  }}
+                                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-left flex items-center justify-between gap-2 transition cursor-pointer"
+                                >
+                                  <span className="text-[12.5px] font-medium text-[var(--text-main)] truncate">{h.alias}</span>
+                                  <span className="text-[11px] font-mono-num text-[var(--text-muted)] shrink-0">{h.host}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Terminal Viewport — all open sessions stay mounted for instant zero-drop switching */}
+                  <div className="flex-1 min-h-0 flex flex-col">
+                    {termSessions.length === 0 ? (
+                      <GlassCard className="flex-1 flex flex-col items-center justify-center gap-3 text-center p-8">
+                        <Terminal className="w-8 h-8 text-[var(--text-muted)] opacity-50" />
+                        <div className="text-[13.5px] text-[var(--text-sub)]">当前没有打开的终端会话</div>
+                        {active && (
+                          <PrimaryButton onClick={() => openTerminalForHost(active, true)}>
+                            <Plus className="w-4 h-4" /> 连接 {active.alias}
+                          </PrimaryButton>
+                        )}
+                      </GlassCard>
+                    ) : (
+                      termSessions.map((s) => (
+                        <div
+                          key={s.id}
+                          className={s.id === activeTermId ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}
+                        >
+                          <WebTerminal
+                            hostId={s.hostId}
+                            label={`${s.alias}${s.seq > 1 ? ` #${s.seq}` : ''} · ${s.subtitle}`}
+                            visible={isActive && tab === 'pty' && s.id === activeTermId}
+                            onStatusChange={(st) => updateTermStatus(s.id, st)}
+                          />
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1164,7 +1458,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                         {filePreview && (
                           <div className="flex items-center gap-2 shrink-0">
                             {filePreview.truncated && (
-                              <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400">已截断</span>
+                              <span className="text-[11.5px] font-mono-num px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400">已截断</span>
                             )}
                             <button
                               onClick={async () => {
@@ -1214,9 +1508,9 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
                     value={rootsDraft}
                     onChange={setRootsDraft}
                     allowedRoots={active.allowed_roots}
-                    placeholder="allowedRoots: /var/log, /srv"
+                    placeholder="/var/log, /srv"
                   />
-                  <textarea rows={5} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="服务目录、日志路径、运维说明" className="field-input font-mono-num text-[13.5px]" />
+                  <textarea rows={5} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="运维说明" className="field-input font-mono-num text-[13.5px]" />
                     {active.fingerprint && <div className="text-[12.5px] font-mono-num text-emerald-400">指纹: {active.fingerprint}</div>}
                   </GlassCard>
                 </div>
@@ -1299,59 +1593,80 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-              <FormField label="别名" required className="sm:col-span-4">
-                <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} placeholder="api-staging-01" className="field-input font-mono-num" />
+            {/* Row 1 (50 / 50): Alias & Username */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="别名" required>
+                <input value={form.alias} onChange={(e) => setForm({ ...form, alias: e.target.value })} className="field-input font-mono-num" />
               </FormField>
-              <FormField label="主机地址" required className="sm:col-span-6">
-                <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="10.20.8.11" className="field-input font-mono-num" />
-              </FormField>
-              <FormField label="端口" required className="sm:col-span-2">
-                <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} className="field-input font-mono-num" />
+              <FormField label="用户名" required>
+                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="field-input font-mono-num" />
               </FormField>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end">
-              <FormField label="用户名" required className="sm:col-span-4">
-                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="root" className="field-input font-mono-num" />
+            {/* Row 2 (75 / 25): Host & Port */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+              <FormField label="主机地址" required className="sm:col-span-9">
+                <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="10.20.8.11" className="field-input font-mono-num" />
               </FormField>
-              <FormField label="认证方式" className="sm:col-span-8">
-                <ChoicePills
-                  value={form.auth_type}
-                  onChange={(val) => setForm({ ...form, auth_type: val as 'key' | 'password' | 'agent' })}
-                  options={[
-                    { value: 'key', label: 'SSH 私钥' },
-                    { value: 'password', label: '密码 / 令牌' },
-                    { value: 'agent', label: 'ssh-agent' },
-                  ]}
+              <FormField label="端口" required className="sm:col-span-3">
+                <NumericInput
+                  value={form.port}
+                  onChange={(port) => setForm({ ...form, port })}
+                  fallback={22}
+                  max={65535}
+                  maxLength={5}
                 />
               </FormField>
             </div>
 
+            {/* Row 3 (Full width): Auth Mode */}
+            <FormField label="认证方式">
+              <ChoicePills
+                value={form.auth_type}
+                onChange={(val) => setForm({ ...form, auth_type: val as 'key' | 'password' | 'agent' })}
+                options={[
+                  { value: 'key', label: 'SSH 私钥' },
+                  { value: 'password', label: '密码 / 令牌' },
+                  { value: 'agent', label: 'ssh-agent' },
+                ]}
+              />
+            </FormField>
+
             {form.auth_type === 'password' && (
               <FormField label="登录密码" hint={form.id ? '留空不变' : undefined}>
-                <input name="dgb-ssh-secret" type="password" autoComplete="new-password" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="••••••••" className="field-input font-mono-num" />
+                <input name="dgb-ssh-secret" type="password" autoComplete="new-password" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} className="field-input font-mono-num" />
               </FormField>
             )}
 
             {form.auth_type === 'key' && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <FormField label="私钥路径">
-                    <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-mono-num" />
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                  <FormField label="私钥路径" className="sm:col-span-8">
+                    <div className="relative flex items-center">
+                      <input value={form.key_path} onChange={(e) => setForm({ ...form, key_path: e.target.value })} placeholder="~/.ssh/id_ed25519" className="field-input font-code pr-[72px]" />
+                      <button
+                        type="button"
+                        onClick={() => setKeyPickerOpen(true)}
+                        title="浏览选择本机私钥文件"
+                        className="absolute right-1.5 h-[26px] px-2 rounded-md text-[11.5px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <FolderOpen className="w-3 h-3" />
+                        浏览
+                      </button>
+                    </div>
                   </FormField>
-                  <FormField label="私钥口令" hint="可选">
-                    <input name="dgb-ssh-passphrase" type="password" autoComplete="new-password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} placeholder="Passphrase" className="field-input font-mono-num" />
+                  <FormField label="私钥口令" className="sm:col-span-4">
+                    <input name="dgb-ssh-passphrase" type="password" autoComplete="new-password" value={form.passphrase} onChange={(e) => setForm({ ...form, passphrase: e.target.value })} className="field-input font-mono-num" />
                   </FormField>
                 </div>
                 <FormField label="内联私钥内容" hint="可选 · 优先于路径">
-                  <textarea rows={2} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="field-input font-mono-num text-[12px]" />
+                  <textarea rows={2} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="field-input font-code text-[12px]" />
                 </FormField>
               </div>
             )}
           </FormSection>
 
-          <div className="px-4 py-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 flex items-center justify-between gap-4">
+          <div className="border-t border-[var(--border-subtle)]/80 pt-3.5 flex items-center justify-between gap-4">
             <div className="text-[13px] font-medium text-[var(--text-main)]">允许 Agent 写入与运维</div>
             <AetherSwitch
               checked={!form.read_only}
@@ -1446,7 +1761,7 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
         <div className="space-y-4">
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">短期 Token / 一次性密码</label>
-            <input type="password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} placeholder="粘贴 JumpServer / 堡垒机短期令牌" className="field-input font-mono-num" />
+            <input type="password" value={ephSecret} onChange={(e) => setEphSecret(e.target.value)} className="field-input font-mono-num" />
           </div>
           <div>
             <label className="block text-[13px] text-[var(--text-sub)] mb-1.5">有效期</label>
@@ -1462,6 +1777,15 @@ export function ServersPage({ workspaceId }: { workspaceId: string }) {
           </div>
         </div>
       </CenterModal>
+
+      <FolderPickerModal
+        open={keyPickerOpen}
+        mode="file"
+        fileHint="ssh_key"
+        initialPath={form.key_path || '~/.ssh'}
+        onClose={() => setKeyPickerOpen(false)}
+        onSelect={(p) => setForm((prev) => ({ ...prev, key_path: p }))}
+      />
     </div>
   );
 }

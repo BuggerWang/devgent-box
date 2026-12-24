@@ -2,60 +2,157 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/BuggerWang/devgent-box/internal/engine/toolchain"
+	"github.com/BuggerWang/devgent-box/internal/kit"
 	"github.com/BuggerWang/devgent-box/internal/policy"
+	"github.com/BuggerWang/devgent-box/internal/procutil"
 	"github.com/BuggerWang/devgent-box/internal/store"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
-const maxLogLinesPerService = 2000
+const (
+	maxLogLinesPerService = 3000
+	maxLogBytesPerService = 2 * 1024 * 1024 // 2 MiB bounded per service
+	maxSingleLogLineBytes = 32 * 1024
+)
 
 type ServiceRuntime struct {
-	ServiceID   string `json:"service_id"`
-	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
-	Status      string `json:"status"` // stopped | running | exited
-	PID         int    `json:"pid"`
-	ExitCode    int    `json:"exit_code"`
-	StartedAt   string `json:"started_at,omitempty"`
-	StoppedAt   string `json:"stopped_at,omitempty"`
-	EnvInjected int    `json:"env_injected"`
-	LogLines    int    `json:"log_lines"`
+	ServiceID   string   `json:"service_id"`
+	WorkspaceID string   `json:"workspace_id"`
+	Name        string   `json:"name"`
+	Status      string   `json:"status"` // stopped | running | exited
+	PID         int      `json:"pid"`
+	ExitCode    int      `json:"exit_code"`
+	StartedAt   string   `json:"started_at,omitempty"`
+	StoppedAt   string   `json:"stopped_at,omitempty"`
+	EnvSlug     string   `json:"env_slug,omitempty"`
+	Toolchains  []string `json:"toolchains,omitempty"`
+	EnvInjected int      `json:"env_injected"`
+	LogLines    int      `json:"log_lines"`
+	ErrorCount  int      `json:"error_count"`
+	Ready       bool     `json:"ready"`
+	ReadyDetail string   `json:"ready_detail,omitempty"`
 }
 
 type LogLine struct {
-	TS     string `json:"ts"`
-	Stream string `json:"stream"` // stdout | stderr | system
-	Text   string `json:"text"`
+	TS      string `json:"ts"`
+	Stream  string `json:"stream"` // stdout | stderr | system
+	Level   string `json:"level"`  // debug | info | warn | error
+	TraceID string `json:"trace_id,omitempty"`
+	Text    string `json:"text"`
+}
+
+type ErrorCluster struct {
+	Signature string   `json:"signature"`
+	Count     int      `json:"count"`
+	LastTS    string   `json:"last_ts"`
+	TraceID   string   `json:"trace_id,omitempty"`
+	Context   []string `json:"context"`
+}
+
+type ErrorSliceReport struct {
+	ServiceID     string         `json:"service_id"`
+	TotalLogLines int            `json:"total_log_lines"`
+	ErrorLines    int            `json:"error_lines"`
+	Clusters      []ErrorCluster `json:"clusters"`
+}
+
+var (
+	traceIDPattern  = regexp.MustCompile(`(?i)(?:trace[_-]?id|req(?:uest)?[_-]?id)[=:\s"]+([a-z0-9_-]{6,64})`)
+	ansiEscapeRegex = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+	normDigitsRegex = regexp.MustCompile(`\b(?:0x[0-9a-fA-F]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\d{2,})\b`)
+)
+
+func decodeConsoleBytes(raw []byte) string {
+	if utf8.Valid(raw) {
+		return string(raw)
+	}
+	if decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw); err == nil && utf8.Valid(decoded) {
+		return string(decoded)
+	}
+	return string(bytes.ToValidUTF8(raw, []byte("?")))
+}
+
+func classifyLogLine(stream, text string) (level string, traceID string) {
+	stripped := ansiEscapeRegex.ReplaceAllString(text, "")
+	if m := traceIDPattern.FindStringSubmatch(stripped); len(m) == 2 {
+		traceID = m[1]
+	}
+	low := strings.ToLower(stripped)
+	switch {
+	case strings.Contains(low, "panic:") || strings.Contains(low, "traceback (most recent") ||
+		strings.Contains(low, "fatal") || strings.Contains(low, "exception") ||
+		strings.Contains(low, "level=error") || strings.Contains(low, "[error]") ||
+		strings.Contains(low, " error:") || strings.HasPrefix(low, "error:") ||
+		strings.Contains(low, " err ") || strings.Contains(low, "failed to "):
+		return "error", traceID
+	case strings.Contains(low, "level=warn") || strings.Contains(low, "[warn]") ||
+		strings.Contains(low, "warning:") || strings.HasPrefix(low, "warn"):
+		return "warn", traceID
+	case strings.Contains(low, "level=info") || strings.Contains(low, "[info]") ||
+		strings.HasPrefix(low, "info:") || strings.HasPrefix(low, "info "):
+		// Fixes Uvicorn / Go slog / Python logging writing INFO lines to stderr.
+		return "info", traceID
+	case strings.Contains(low, "level=debug") || strings.Contains(low, "[debug]") ||
+		strings.HasPrefix(low, "debug:"):
+		return "debug", traceID
+	case stream == "stderr":
+		return "warn", traceID
+	default:
+		return "info", traceID
+	}
+}
+
+func normalizeErrorSignature(text string) string {
+	clean := ansiEscapeRegex.ReplaceAllString(strings.TrimSpace(text), "")
+	clean = traceIDPattern.ReplaceAllString(clean, "trace_id=#")
+	clean = normDigitsRegex.ReplaceAllString(clean, "#")
+	if len(clean) > 120 {
+		clean = clean[:120]
+	}
+	return clean
 }
 
 type procInstance struct {
-	mu            sync.Mutex
-	service       store.ProjectService
-	cmd           *exec.Cmd
-	status        string
-	pid           int
-	exitCode      int
-	startedAt     string
-	stoppedAt     string
-	envInjected   int
-	secretValues  []string // exact secret values scrubbed from logs in real time
-	logs          []LogLine
+	mu           sync.Mutex
+	service      store.ProjectService
+	cmd          *exec.Cmd
+	status       string
+	pid          int
+	exitCode     int
+	startedAt    string
+	stoppedAt    string
+	envSlug      string
+	toolchains   []string
+	envInjected  int
+	errorCount   int
+	ready        bool
+	readyDetail  string
+	secretValues []string // exact secret values scrubbed from logs in real time
+	logs         *kit.RingBuffer[LogLine]
 }
 
 func (p *procInstance) appendLog(stream, text string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	clean := text
+	if len(clean) > maxSingleLogLineBytes {
+		clean = clean[:maxSingleLogLineBytes] + " ...[truncated]"
+	}
 	// Scrub exact injected secret values first so accidental console.log(process.env.SECRET) never leaks
 	for _, sv := range p.secretValues {
 		if len(sv) >= 6 && strings.Contains(clean, sv) {
@@ -63,19 +160,26 @@ func (p *procInstance) appendLog(stream, text string) {
 		}
 	}
 	clean, _ = policy.RedactSecrets(clean)
-	p.logs = append(p.logs, LogLine{
-		TS:     time.Now().Format("15:04:05"),
-		Stream: stream,
-		Text:   clean,
-	})
-	if len(p.logs) > maxLogLinesPerService {
-		p.logs = p.logs[len(p.logs)-maxLogLinesPerService:]
+	lvl, tid := classifyLogLine(stream, clean)
+	if lvl == "error" {
+		p.errorCount++
 	}
+	p.logs.Push(LogLine{
+		TS:      time.Now().Format("15:04:05"),
+		Stream:  stream,
+		Level:   lvl,
+		TraceID: tid,
+		Text:    clean,
+	})
 }
 
 func (p *procInstance) snapshot() ServiceRuntime {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	var tcs []string
+	if len(p.toolchains) > 0 {
+		tcs = append([]string(nil), p.toolchains...)
+	}
 	return ServiceRuntime{
 		ServiceID:   p.service.ID,
 		WorkspaceID: p.service.WorkspaceID,
@@ -85,8 +189,13 @@ func (p *procInstance) snapshot() ServiceRuntime {
 		ExitCode:    p.exitCode,
 		StartedAt:   p.startedAt,
 		StoppedAt:   p.stoppedAt,
+		EnvSlug:     p.envSlug,
+		Toolchains:  tcs,
 		EnvInjected: p.envInjected,
-		LogLines:    len(p.logs),
+		LogLines:    p.logs.Len(),
+		ErrorCount:  p.errorCount,
+		Ready:       p.ready,
+		ReadyDetail: p.readyDetail,
 	}
 }
 
@@ -96,14 +205,7 @@ func (p *procInstance) tailLogs(n int) []LogLine {
 	if n <= 0 || n > 500 {
 		n = 200
 	}
-	if len(p.logs) <= n {
-		cp := make([]LogLine, len(p.logs))
-		copy(cp, p.logs)
-		return cp
-	}
-	cp := make([]LogLine, n)
-	copy(cp, p.logs[len(p.logs)-n:])
-	return cp
+	return p.logs.Tail(n)
 }
 
 type Manager struct {
@@ -119,8 +221,13 @@ func NewManager(st *store.Store) *Manager {
 	}
 }
 
-// Start launches a configured project service with vault .env secrets injected strictly into process memory.
+// Start launches a configured project service from the human Web Console (humanApproved=true).
 func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
+	return m.StartInEnv(svc, "", true)
+}
+
+// StartInEnv launches a project service bound to the resolved environment's guardrails, toolchains, and .env secrets.
+func (m *Manager) StartInEnv(svc store.ProjectService, envOverride string, humanApproved bool) (ServiceRuntime, error) {
 	if strings.TrimSpace(svc.Command) == "" {
 		return ServiceRuntime{}, errors.New("service command is empty")
 	}
@@ -129,13 +236,61 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 		return ServiceRuntime{}, errors.New("workspace not found")
 	}
 
+	// Resolve target environment (explicit override > active workspace environment > service.EnvName)
+	targetEnvKey := strings.TrimSpace(envOverride)
+	resolvedEnv, _ := m.store.ResolveWorkspaceEnvironment(svc.WorkspaceID, targetEnvKey)
+	if resolvedEnv == nil && strings.TrimSpace(svc.EnvName) != "" {
+		resolvedEnv, _ = m.store.ResolveWorkspaceEnvironment(svc.WorkspaceID, svc.EnvName)
+	}
+
+	effectiveSubDir := strings.TrimSpace(svc.WorkDir)
+	envSlug := strings.TrimSpace(svc.EnvName)
+	var tcSpecs []toolchain.Spec
+	var tcAliases []string
+	var envGroups []string
+
+	if resolvedEnv != nil {
+		envSlug = resolvedEnv.Slug
+		gate := resolvedEnv.EffectivePolicy.ProcessLifecycle
+		// Check service-specific workload mount override if mounted
+		for _, mnt := range resolvedEnv.Mounts {
+			if !mnt.Enabled {
+				continue
+			}
+			if mnt.SlotKind == "workload" && mnt.TargetType == "local_service" && mnt.TargetID == svc.ID {
+				gate = mnt.EffectiveGuardrail.ProcessLifecycle
+				if mnt.Config.WorkDir != "" {
+					effectiveSubDir = strings.TrimSpace(mnt.Config.WorkDir)
+				}
+			}
+			if mnt.SlotKind == "toolchain" && mnt.TargetType == "toolchain" {
+				if tcRec, gErr := m.store.GetToolchain(mnt.TargetID); gErr == nil && tcRec != nil {
+					tcSpecs = append(tcSpecs, tcRec.ToSpec())
+					tcAliases = append(tcAliases, tcRec.Alias)
+				}
+			}
+			if mnt.SlotKind == "env_group" && mnt.TargetType == "env_vault" && mnt.TargetID != "" {
+				envGroups = append(envGroups, mnt.TargetID)
+			}
+		}
+
+		if gate.Normalize() == policy.GateDeny {
+			return ServiceRuntime{}, fmt.Errorf("当前环境 %q 护栏策略禁止启停本地进程 (process_lifecycle=deny)，请切换至开发/联调环境后再启动", resolvedEnv.Name)
+		}
+		if !humanApproved {
+			if gErr := policy.CheckGate(gate, "process_lifecycle", resolvedEnv.Slug); gErr != nil {
+				return ServiceRuntime{}, gErr
+			}
+		}
+	}
+
 	workDir := ws.Path
-	if sub := strings.TrimSpace(svc.WorkDir); sub != "" {
-		candidate := filepath.Clean(filepath.Join(ws.Path, sub))
+	if effectiveSubDir != "" {
+		candidate := filepath.Clean(filepath.Join(ws.Path, effectiveSubDir))
 		// Prevent directory escape outside workspace root
 		rel, rErr := filepath.Rel(ws.Path, candidate)
 		if rErr != nil || strings.HasPrefix(rel, "..") {
-			return ServiceRuntime{}, fmt.Errorf("work_dir %q escapes workspace root", sub)
+			return ServiceRuntime{}, fmt.Errorf("work_dir %q escapes workspace root", effectiveSubDir)
 		}
 		workDir = candidate
 	}
@@ -155,14 +310,39 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 	}
 	m.mu.Unlock()
 
-	// Load .env secrets strictly into child process memory (zero plaintext files on disk)
-	envVars, _ := m.store.ListEnvVars(svc.WorkspaceID, svc.EnvName, true)
-	childEnv := os.Environ()
+	// 1. Inject mounted multi-language toolchains (PATH, CONDA_PREFIX, VIRTUAL_ENV, JAVA_HOME, GOROOT)
+	childEnv := toolchain.ApplyToolchainsToEnv(os.Environ(), tcSpecs)
+
+	// 2. Load .env secrets strictly into child process memory (zero plaintext files on disk)
+	if len(envGroups) == 0 && strings.TrimSpace(svc.EnvName) != "" {
+		envGroups = []string{strings.TrimSpace(svc.EnvName)}
+	}
 	secretVals := make([]string, 0)
-	for _, ev := range envVars {
-		childEnv = append(childEnv, fmt.Sprintf("%s=%s", ev.VarKey, ev.Value))
-		if ev.IsSecret && len(ev.Value) >= 6 {
-			secretVals = append(secretVals, ev.Value)
+	injectedCount := 0
+	seenGroups := map[string]bool{}
+	for _, grp := range envGroups {
+		if seenGroups[grp] {
+			continue
+		}
+		seenGroups[grp] = true
+		envVars, _ := m.store.ListEnvVars(svc.WorkspaceID, grp, true)
+		if len(envVars) == 0 && resolvedEnv != nil && resolvedEnv.WorkspaceID != "" && resolvedEnv.WorkspaceID != svc.WorkspaceID {
+			envVars, _ = m.store.ListEnvVars(resolvedEnv.WorkspaceID, grp, true)
+		}
+		rawMap := make(map[string]string, len(envVars))
+		for _, ev := range envVars {
+			rawMap[ev.VarKey] = ev.Value
+		}
+		if resolvedEnv != nil && len(rawMap) > 0 {
+			rawMap = m.store.ExpandEnvironmentVariableMap(rawMap, resolvedEnv, true)
+		}
+		for _, ev := range envVars {
+			val := rawMap[ev.VarKey]
+			childEnv = append(childEnv, fmt.Sprintf("%s=%s", ev.VarKey, val))
+			injectedCount++
+			if (ev.IsSecret || val != ev.Value) && len(val) >= 6 {
+				secretVals = append(secretVals, val)
+			}
 		}
 	}
 
@@ -171,7 +351,7 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 		cmd = exec.Command("cmd", "/C", svc.Command)
 	} else {
 		cmd = exec.Command("sh", "-c", svc.Command)
-		configureProcessGroup(cmd)
+		procutil.ConfigureGroup(cmd)
 	}
 	cmd.Dir = workDir
 	cmd.Env = childEnv
@@ -195,11 +375,17 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 		status:       "running",
 		pid:          cmd.Process.Pid,
 		startedAt:    time.Now().UTC().Format(time.RFC3339),
-		envInjected:  len(envVars),
+		envSlug:      envSlug,
+		toolchains:   tcAliases,
+		envInjected:  injectedCount,
 		secretValues: secretVals,
-		logs:         make([]LogLine, 0, 128),
+		logs:         kit.NewRingBuffer[LogLine](maxLogLinesPerService, maxLogBytesPerService, func(l LogLine) int { return len(l.Text) + 32 }),
 	}
-	inst.appendLog("system", fmt.Sprintf("Started PID %d in %s (env=%s, %d vars injected into memory)", inst.pid, workDir, svc.EnvName, len(envVars)))
+	tcNote := ""
+	if len(tcAliases) > 0 {
+		tcNote = fmt.Sprintf(", toolchains=[%s]", strings.Join(tcAliases, ", "))
+	}
+	inst.appendLog("system", fmt.Sprintf("Started PID %d in %s (env=%s%s, %d vars injected into memory)", inst.pid, workDir, envSlug, tcNote, injectedCount))
 
 	m.mu.Lock()
 	m.procs[svc.ID] = inst
@@ -212,7 +398,7 @@ func (m *Manager) Start(svc store.ProjectService) (ServiceRuntime, error) {
 		sc := bufio.NewScanner(rd)
 		sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
 		for sc.Scan() {
-			inst.appendLog(stream, sc.Text())
+			inst.appendLog(stream, decodeConsoleBytes(sc.Bytes()))
 		}
 	}
 	go pump(stdout, "stdout")
@@ -257,7 +443,11 @@ func (m *Manager) Stop(serviceID string) (ServiceRuntime, error) {
 	inst.mu.Unlock()
 
 	if running && cmd != nil && cmd.Process != nil {
-		stopProcessTree(inst, cmd, pid)
+		procutil.SignalGroupGraceful(pid, 3*time.Second, func() bool {
+			inst.mu.Lock()
+			defer inst.mu.Unlock()
+			return inst.status != "running"
+		})
 	}
 	return inst.snapshot(), nil
 }

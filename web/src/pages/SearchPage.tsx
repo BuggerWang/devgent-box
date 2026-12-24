@@ -1,9 +1,12 @@
+import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { AnimatedNumber, SlidingPill } from '../components/MotionCraft';
 import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
   FileJson,
   Layers,
+  Loader2,
   Play,
   Plus,
   RefreshCw,
@@ -21,12 +24,13 @@ import {
   type SearchTestResult,
   type SSHHost,
 } from '../lib/api';
-import { AssetSwitcherBar, type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
+import { LRUCache } from '../lib/lru';
+import { readStorage, readStorageString, writeStorage, writeStorageString } from '../lib/persist';
+import { type AssetSwitcherItem, type AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import {
   AetherSelect,
   AetherSwitch,
   CenterModal,
-  ChoicePills,
   CollapsibleSection,
   ConfirmAction,
   FormField,
@@ -35,11 +39,11 @@ import {
   PaginationBar,
   PrimaryButton,
   SecondaryButton,
-  SegmentedTabs,
   useToast,
 } from '../components/Primitives';
 import { RecordDetailModal } from '../components/RecordDetailModal';
 import { SearchIndexPicker } from '../components/ResourcePickers';
+import { QuickSSHModal } from '../components/QuickSSHModal';
 
 interface EngineForm {
   id: string;
@@ -79,12 +83,23 @@ const emptyForm = (): EngineForm => ({
   note: '',
 });
 
+const searchPreviewCache = new LRUCache<string, { result: SearchQueryResult; page: number; size: number; cachedAt: number }>(60);
+
 export function SearchPage() {
   const toast = useToast();
   const [engines, setEngines] = useState<SearchEngine[]>([]);
   const [servers, setServers] = useState<SSHHost[]>([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(() => readStorageString('dgb:search:activeId', ''));
+  const [pinnedEngineIds, setPinnedEngineIds] = useState<string[]>(() => readStorage<string[]>('dgb:search:pinnedIds', []));
   const [subTab, setSubTab] = useState<'query' | 'mapping'>('query');
+
+  const togglePinEngine = (id: string) => {
+    setPinnedEngineIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
+      writeStorage('dgb:search:pinnedIds', next);
+      return next;
+    });
+  };
 
   const [indices, setIndices] = useState<SearchIndexInfo[]>([]);
   const [indexFilter, setIndexFilter] = useState('');
@@ -103,6 +118,7 @@ export function SearchPage() {
   const [page, setPage] = useState(1);
   const [sizeVal, setSizeVal] = useState(20);
   const [queryResult, setQueryResult] = useState<SearchQueryResult | null>(null);
+  const [resultFromCache, setResultFromCache] = useState(false);
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'json'>('table');
   const [running, setRunning] = useState(false);
@@ -113,6 +129,7 @@ export function SearchPage() {
   const [testRes, setTestRes] = useState<SearchTestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [quickSSHOpen, setQuickSSHOpen] = useState(false);
 
   const selected = useMemo(() => engines.find((e) => e.id === selectedId) ?? engines[0] ?? null, [engines, selectedId]);
 
@@ -157,6 +174,7 @@ export function SearchPage() {
 
   useEffect(() => {
     if (selected) {
+      writeStorageString('dgb:search:activeId', selected.id);
       loadIndices(selected);
     }
   }, [selected?.id]);
@@ -201,6 +219,15 @@ export function SearchPage() {
       setSizeVal(targetSize);
       setDetailIdx(null);
       setQueryResult(res);
+      setResultFromCache(false);
+      if (safePage === 1) {
+        searchPreviewCache.set(`${selected.id}::${targetIndex}`, {
+          result: res,
+          page: safePage,
+          size: targetSize,
+          cachedAt: Date.now(),
+        });
+      }
     } catch (e: any) {
       toast(e.message, 'err');
     } finally {
@@ -336,49 +363,60 @@ export function SearchPage() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
-      {/* Compact Top Cluster Switcher Strip */}
-      <GlassCard className="px-4 py-2.5 shrink-0">
-        <AssetSwitcherBar
-          items={switcherItems}
-          activeId={selected?.id ?? ''}
-          onSelect={setSelectedId}
-          onAdd={openCreate}
-          addLabel="新增"
-          searchPlaceholder="搜索检索集群名称、地址或备注..."
-          rightExtra={
-            selected ? (
-              <div className="flex items-center gap-1.5 pl-1.5 border-l border-[var(--border-subtle)]">
-                <span className="text-[12px] font-mono-num text-[var(--text-muted)] hidden xl:inline truncate max-w-[200px] mr-0.5">
-                  {selected.endpoint}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => loadIndices(selected)}
-                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
-                  title="刷新索引列表"
-                >
+      <TopbarSlot
+        context={
+          switcherItems.length > 0 ? (
+            <>
+              <ContextPickerPill
+                items={switcherItems}
+                activeId={selected?.id ?? ''}
+                onSelect={setSelectedId}
+                onAdd={openCreate}
+                addLabel="新增检索集群"
+                searchPlaceholder="搜索检索集群名称、地址或备注..."
+                pinnedIds={pinnedEngineIds}
+                onTogglePin={togglePinEngine}
+              />
+              {selected && (
+                <UnderlineTabs
+                  value={subTab}
+                  onChange={setSubTab}
+                  items={[
+                    { id: 'query', label: '检索工作台', icon: <Search className="w-3.5 h-3.5" /> },
+                    { id: 'mapping', label: '字段结构', icon: <Layers className="w-3.5 h-3.5" /> },
+                  ]}
+                />
+              )}
+            </>
+          ) : null
+        }
+        actions={
+          <>
+            {selected && (
+              <>
+                <TopbarButton onClick={() => loadIndices(selected)} title="刷新索引列表">
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingIndices ? 'animate-spin' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEdit(selected)}
-                  className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer"
-                  title="编辑集群配置"
-                >
+                </TopbarButton>
+                <TopbarButton onClick={() => openEdit(selected)} title="编辑集群配置">
                   <Edit3 className="w-3.5 h-3.5" />
-                </button>
+                </TopbarButton>
                 <ConfirmAction
+                  className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
                   onConfirm={async () => {
                     await api.deleteSearchEngine(selected.id);
                     toast('已删除检索集群');
                     await loadEngines();
                   }}
                 />
-              </div>
-            ) : undefined
-          }
-        />
-      </GlassCard>
+              </>
+            )}
+            <TopbarButton primary onClick={openCreate} title="新增检索集群">
+              <Plus className="w-3.5 h-3.5" />
+              <span>新增集群</span>
+            </TopbarButton>
+          </>
+        }
+      />
 
       {!selected ? (
         <GlassCard className="p-12 text-center space-y-4">
@@ -402,7 +440,7 @@ export function SearchPage() {
                 {selected.kind === 'solr' ? 'Cores / Collections' : '索引目录'}
                 <span className="text-[11.5px] font-mono-num text-[var(--text-muted)]">({indices.length})</span>
               </div>
-              <span className="text-[11px] font-mono-num text-emerald-400 flex items-center gap-1">
+              <span className="text-[11.5px] font-mono-num text-emerald-400 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5" /> 只读
               </span>
             </div>
@@ -433,10 +471,21 @@ export function SearchPage() {
                       type="button"
                       onClick={() => {
                         setSelectedIndex(idx.name);
-                        setPage(1);
                         setDetailIdx(null);
-                        if (queryResult && queryResult.index !== idx.name) {
+                        if (subTab === 'query') {
+                          const cached = searchPreviewCache.get(`${selected.id}::${idx.name}`);
+                          if (cached) {
+                            setPage(cached.page);
+                            setSizeVal(cached.size);
+                            setQueryResult(cached.result);
+                            setResultFromCache(true);
+                          } else {
+                            setPage(1);
+                            runQuery(1, sizeVal, idx.name);
+                          }
+                        } else if (queryResult && queryResult.index !== idx.name) {
                           setQueryResult(null);
+                          setResultFromCache(false);
                         }
                       }}
                       onDoubleClick={() => {
@@ -444,7 +493,7 @@ export function SearchPage() {
                         setSubTab('query');
                         runQuery(1, sizeVal, idx.name);
                       }}
-                      title="单击切换索引，双击立即预览前 20 条"
+                      title="单击预览（已查索引走缓存秒开），双击强制刷新"
                       className={`w-full text-left px-2.5 py-2 transition-colors cursor-pointer ${
                         active
                           ? 'bg-violet-500/12 text-[var(--text-main)]'
@@ -475,15 +524,8 @@ export function SearchPage() {
           {/* Right: Query & Mapping Workbench (Exact flex-1 height with pinned pagination footer) */}
           <GlassCard className="lg:col-span-9 p-4 flex flex-col gap-3 h-full min-h-0 overflow-hidden">
             <div className="flex items-center justify-between gap-3 flex-wrap shrink-0">
-              <div className="flex items-center gap-3">
-                <SegmentedTabs
-                  value={subTab}
-                  onChange={setSubTab}
-                  items={[
-                    { id: 'query', label: '查询' },
-                    { id: 'mapping', label: '字段结构' },
-                  ]}
-                />
+              <div className="flex items-center gap-2.5">
+                <span className="text-[12px] font-medium text-[var(--text-muted)]">目标索引</span>
                 <input
                   value={selectedIndex}
                   onChange={(e) => setSelectedIndex(e.target.value)}
@@ -494,16 +536,37 @@ export function SearchPage() {
 
               {subTab === 'query' && (
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode(viewMode === 'table' ? 'json' : 'table')}
-                    className="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12.5px] text-[var(--text-sub)] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {viewMode === 'table' ? <FileJson className="w-3.5 h-3.5" /> : <Table2 className="w-3.5 h-3.5" />}
-                    {viewMode === 'table' ? 'JSON 视图' : '表格视图'}
-                  </button>
-                  <PrimaryButton disabled={running} onClick={() => runQuery(1, sizeVal)}>
-                    <Play className="w-3.5 h-3.5" /> {running ? '查询中...' : '查询'}
+                  <div className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[12px]">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('table')}
+                      className={`relative px-2.5 py-1 rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        viewMode === 'table' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      {viewMode === 'table' && (
+                        <SlidingPill layoutId="search-view-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                      )}
+                      <Table2 className="relative z-10 w-3.5 h-3.5" />
+                      <span className="relative z-10">表格</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('json')}
+                      className={`relative px-2.5 py-1 rounded-lg font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        viewMode === 'json' ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      {viewMode === 'json' && (
+                        <SlidingPill layoutId="search-view-mode-pill" className="bg-[var(--bg-surface-solid)] shadow-xs !rounded-lg" />
+                      )}
+                      <FileJson className="relative z-10 w-3.5 h-3.5" />
+                      <span className="relative z-10">JSON</span>
+                    </button>
+                  </div>
+                  <PrimaryButton disabled={running} onClick={() => runQuery(1, sizeVal)} className="min-w-[88px] justify-center">
+                    {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                    {running ? '查询中' : '查询'}
                   </PrimaryButton>
                 </div>
               )}
@@ -584,9 +647,30 @@ export function SearchPage() {
                 {queryResult && (
                   <div className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)] text-[12px] font-mono-num shrink-0">
                     <div className="flex items-center gap-3 flex-wrap">
-                      <span>命中 <strong className="text-[var(--text-main)]">{queryResult.total.toLocaleString()}</strong></span>
-                      <span>本页 <strong>{queryResult.returned}</strong></span>
-                      <span><strong>{queryResult.duration_ms}ms</strong></span>
+                      <span>
+                        命中 <strong className="text-[var(--text-main)]"><AnimatedNumber value={queryResult.total} /></strong>
+                      </span>
+                      <span>
+                        本页 <strong><AnimatedNumber value={queryResult.returned} /></strong>
+                      </span>
+                      <span>
+                        <strong><AnimatedNumber value={queryResult.duration_ms} />ms</strong>
+                      </span>
+                      {resultFromCache && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-subtle)] text-[11px] font-sans text-[var(--text-sub)]">
+                          缓存
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={running}
+                        onClick={() => runQuery(page, sizeVal, selectedIndex)}
+                        title="重新查询最新数据"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[11.5px] font-sans text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${running ? 'animate-spin text-[var(--accent-primary)]' : ''}`} />
+                        刷新
+                      </button>
                     </div>
                     {queryResult.masked_fields.length > 0 && (
                       <span className="text-amber-400">已脱敏: {queryResult.masked_fields.join(', ')}</span>
@@ -595,20 +679,28 @@ export function SearchPage() {
                 )}
 
                 {/* Result Body (Independent vertical & horizontal scroll) */}
-                <div className="flex-1 border border-[var(--border-subtle)] rounded-xl overflow-auto min-h-0">
+                <div className="relative flex-1 border border-[var(--border-subtle)] rounded-xl overflow-auto min-h-0">
+                  {running && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none sticky top-0 left-0 right-0 h-[2px] z-20 -mb-[2px] bg-[var(--accent-primary)]/20 overflow-hidden"
+                    >
+                      <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
+                    </div>
+                  )}
                   {!queryResult ? (
                     <div className="h-full flex items-center justify-center text-[13px] text-[var(--text-muted)] p-8">
-                      双击左侧索引或点击「查询」
+                      点击左侧索引或「查询」预览数据
                     </div>
                   ) : viewMode === 'json' || tableCols.length === 0 ? (
                     <pre className="p-4 text-[12.5px] font-mono-num leading-relaxed whitespace-pre-wrap break-all">
                       {JSON.stringify(queryResult.hits, null, 2)}
                     </pre>
                   ) : (
-                    <table className="w-full text-left border-collapse text-[13.5px] font-mono-num">
+                    <table className="data-grid-table w-full text-left border-collapse text-[13.5px] font-mono-num">
                       <thead className="sticky top-0 z-10 bg-[var(--bg-surface-solid)] border-b border-[var(--border-subtle)]">
                         <tr>
-                          <th className="px-3 py-2 font-medium text-[var(--text-muted)] w-12 text-right">#</th>
+                          <th className="grid-idx-col px-3 py-2 font-medium text-[var(--text-muted)] w-12 text-right">#</th>
                           {tableCols.map((col) => (
                             <th key={col} className="px-3 py-2 font-medium text-[var(--text-muted)] whitespace-nowrap">
                               {col}
@@ -624,15 +716,26 @@ export function SearchPage() {
                             title="点击查看完整文档详情"
                             className="hover:bg-violet-500/10 cursor-pointer transition-colors"
                           >
-                            <td className="px-3 py-2 text-[var(--text-muted)] text-right select-none">
+                            <td className="grid-idx-col px-3 py-2 text-[var(--text-muted)] text-right select-none">
                               {(page - 1) * sizeVal + idx + 1}
                             </td>
                             {tableCols.map((col) => {
                               const v = row[col];
-                              const display = v === undefined || v === null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
                               return (
                                 <td key={col} className="px-3 py-2 max-w-[260px] truncate text-[var(--text-sub)]">
-                                  {display}
+                                  {v === undefined || v === null ? (
+                                    <span className="inline-block px-1.5 py-0.5 rounded text-[10.5px] leading-none font-code italic text-[var(--text-muted)]/80 bg-[var(--bg-subtle)]/85 select-none">
+                                      NULL
+                                    </span>
+                                  ) : v === '' ? (
+                                    <span className="text-[11px] font-code text-[var(--text-muted)]/50 select-none" title="空字符串 ('')">
+                                      ""
+                                    </span>
+                                  ) : typeof v === 'object' ? (
+                                    JSON.stringify(v)
+                                  ) : (
+                                    String(v)
+                                  )}
                                 </td>
                               );
                             })}
@@ -681,7 +784,7 @@ export function SearchPage() {
                   ) : filteredFields.length === 0 ? (
                     <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">暂无字段信息</div>
                   ) : (
-                    <table className="w-full text-left border-collapse text-[13px] font-mono-num">
+                    <table className="data-grid-table w-full text-left border-collapse text-[13px] font-mono-num">
                       <thead className="sticky top-0 bg-[var(--bg-surface-solid)] border-b border-[var(--border-subtle)]">
                         <tr>
                           <th className="px-4 py-2.5 text-[var(--text-muted)] font-medium">字段名</th>
@@ -768,45 +871,46 @@ export function SearchPage() {
             </div>
           )}
 
-          <ChoicePills
-            value={form.kind}
-            onChange={(v) =>
-              setForm((f) => ({
-                ...f,
-                kind: v as 'elasticsearch' | 'solr',
-                endpoint:
-                  f.id || (f.endpoint && f.endpoint !== 'http://127.0.0.1:9200' && f.endpoint !== 'http://127.0.0.1:8983/solr')
-                    ? f.endpoint
-                    : v === 'solr'
-                    ? 'http://127.0.0.1:8983/solr'
-                    : 'http://127.0.0.1:9200',
-              }))
-            }
-            options={[
-              { value: 'elasticsearch', label: 'Elasticsearch / OpenSearch', badge: 'ES' },
-              { value: 'solr', label: 'Apache Solr', badge: 'SOLR' },
-            ]}
-          />
-
-          <FormSection title="连接与鉴权">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-              <FormField label="集群别名" required className="sm:col-span-4">
+          <FormSection>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="集群别名" required>
                 <input
                   value={form.alias}
                   onChange={(e) => setForm({ ...form, alias: e.target.value })}
-                  placeholder="edu-es-dev"
                   className="field-input font-mono-num"
                 />
               </FormField>
-              <FormField label="Endpoint 地址" required className="sm:col-span-8">
-                <input
-                  value={form.endpoint}
-                  onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
-                  placeholder={form.kind === 'solr' ? 'http://10.0.0.12:8983/solr' : 'https://10.0.0.12:9200'}
-                  className="field-input font-mono-num"
+              <FormField label="引擎类型" required>
+                <AetherSelect
+                  value={form.kind}
+                  onChange={(v) =>
+                    setForm((f) => ({
+                      ...f,
+                      kind: v as 'elasticsearch' | 'solr',
+                      endpoint:
+                        f.id || (f.endpoint && f.endpoint !== 'http://127.0.0.1:9200' && f.endpoint !== 'http://127.0.0.1:8983/solr')
+                          ? f.endpoint
+                          : v === 'solr'
+                          ? 'http://127.0.0.1:8983/solr'
+                          : 'http://127.0.0.1:9200',
+                    }))
+                  }
+                  options={[
+                    { value: 'elasticsearch', label: 'Elasticsearch / OpenSearch', badge: 'ES' },
+                    { value: 'solr', label: 'Apache Solr', badge: 'SOLR' },
+                  ]}
                 />
               </FormField>
             </div>
+
+            <FormField label="Endpoint 地址" required>
+              <input
+                value={form.endpoint}
+                onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
+                placeholder={form.kind === 'solr' ? 'http://10.0.0.12:8983/solr' : 'https://10.0.0.12:9200'}
+                className="field-input font-mono-num"
+              />
+            </FormField>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <FormField label="鉴权方式">
@@ -821,12 +925,11 @@ export function SearchPage() {
                   ]}
                 />
               </FormField>
-              <FormField label="默认索引 / Core" hint="可选">
+              <FormField label="默认索引 / Core" hint="留空自动列出">
                 <SearchIndexPicker
                   engineId={form.id || undefined}
                   value={form.default_index}
                   onChange={(v) => setForm({ ...form, default_index: v })}
-                  placeholder="留空自动列出"
                 />
               </FormField>
             </div>
@@ -853,7 +956,6 @@ export function SearchPage() {
                     autoComplete="new-password"
                     value={form.secret}
                     onChange={(e) => setForm({ ...form, secret: e.target.value })}
-                    placeholder="••••••••"
                     className="field-input font-mono-num"
                   />
                 </FormField>
@@ -878,13 +980,24 @@ export function SearchPage() {
             <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/60">
               <div>
                 <div className="text-[12.5px] font-medium">跳过自签名 TLS 证书校验</div>
-                <div className="text-[11px] text-[var(--text-muted)]">仅建议在内网自签 HTTPS 测试集群开启</div>
+                <div className="text-[11.5px] text-[var(--text-muted)]">仅建议在内网自签 HTTPS 测试集群开启</div>
               </div>
               <AetherSwitch checked={form.tls_skip_verify} onChange={(v) => setForm({ ...form, tls_skip_verify: v })} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <FormField label="SSH 跳板隧道">
+              <FormField
+                label="SSH 跳板隧道"
+                hint={
+                  <button
+                    type="button"
+                    onClick={() => setQuickSSHOpen(true)}
+                    className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> 新建跳板机
+                  </button>
+                }
+              >
                 <AetherSelect
                   value={form.tunnel_host_id}
                   onChange={(v) => setForm({ ...form, tunnel_host_id: v })}
@@ -918,7 +1031,6 @@ export function SearchPage() {
                 <input
                   value={form.masked_fields}
                   onChange={(e) => setForm({ ...form, masked_fields: e.target.value })}
-                  placeholder="phone, mobile, id_card"
                   className="field-input font-mono-num"
                 />
               </FormField>
@@ -929,13 +1041,21 @@ export function SearchPage() {
                 rows={2}
                 value={form.note}
                 onChange={(e) => setForm({ ...form, note: e.target.value })}
-                placeholder="例如：主检索使用 IK 分词，软删除过滤 is_deleted:0"
                 className="field-input text-[13px]"
               />
             </FormField>
           </CollapsibleSection>
         </div>
       </CenterModal>
+
+      <QuickSSHModal
+        open={quickSSHOpen}
+        onClose={() => setQuickSSHOpen(false)}
+        onCreated={(created) => {
+          setServers((prev) => (prev.some((s) => s.id === created.id) ? prev : [...prev, created]));
+          setForm((prev) => ({ ...prev, tunnel_host_id: created.id }));
+        }}
+      />
     </div>
   );
 }

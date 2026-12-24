@@ -308,6 +308,170 @@ func ValidateMySQLBatchSQL(raw string) (string, error) {
 	return validateWriteSQL(raw, true)
 }
 
+var sqlTxControlOnly = regexp.MustCompile(`(?i)^\s*(begin(\s+(transaction|work))?|start\s+transaction|commit(\s+(transaction|work))?|end(\s+(transaction|work))?)\s*$`)
+
+// splitSQLStatements splits a SQL script on top-level semicolons while respecting
+// single/double quotes, PostgreSQL dollar-quoted strings ($tag$...$tag$), -- line comments, and /* ... */ block comments.
+func splitSQLStatements(script string) []string {
+	var out []string
+	var cur strings.Builder
+	n := len(script)
+	inSingle := false
+	inDouble := false
+	inLineComment := false
+	inBlockComment := false
+	dollarTag := ""
+
+	for i := 0; i < n; i++ {
+		ch := script[i]
+		var next byte
+		if i+1 < n {
+			next = script[i+1]
+		}
+
+		if inLineComment {
+			cur.WriteByte(ch)
+			if ch == '\n' {
+				inLineComment = false
+			}
+			continue
+		}
+		if inBlockComment {
+			cur.WriteByte(ch)
+			if ch == '*' && next == '/' {
+				cur.WriteByte(next)
+				i++
+				inBlockComment = false
+			}
+			continue
+		}
+		if dollarTag != "" {
+			if ch == '$' && strings.HasPrefix(script[i:], dollarTag) {
+				cur.WriteString(dollarTag)
+				i += len(dollarTag) - 1
+				dollarTag = ""
+			} else {
+				cur.WriteByte(ch)
+			}
+			continue
+		}
+		if inSingle {
+			cur.WriteByte(ch)
+			if ch == '\'' {
+				if next == '\'' {
+					cur.WriteByte(next)
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			cur.WriteByte(ch)
+			if ch == '"' {
+				if next == '"' {
+					cur.WriteByte(next)
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+
+		if ch == '-' && next == '-' {
+			cur.WriteByte(ch)
+			cur.WriteByte(next)
+			i++
+			inLineComment = true
+			continue
+		}
+		if ch == '/' && next == '*' {
+			cur.WriteByte(ch)
+			cur.WriteByte(next)
+			i++
+			inBlockComment = true
+			continue
+		}
+		if ch == '\'' {
+			inSingle = true
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '"' {
+			inDouble = true
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '$' {
+			// Match $tag$ where tag is empty or [A-Za-z0-9_]*
+			j := i + 1
+			for j < n && ((script[j] >= 'a' && script[j] <= 'z') || (script[j] >= 'A' && script[j] <= 'Z') || (script[j] >= '0' && script[j] <= '9') || script[j] == '_') {
+				j++
+			}
+			if j < n && script[j] == '$' {
+				dollarTag = script[i : j+1]
+				cur.WriteString(dollarTag)
+				i = j
+				continue
+			}
+		}
+		if ch == ';' {
+			part := strings.TrimSpace(cur.String())
+			if part != "" {
+				out = append(out, part)
+			}
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if tail := strings.TrimSpace(cur.String()); tail != "" {
+		out = append(out, tail)
+	}
+	return out
+}
+
+// NormalizeWriteSQLBatch prepares SQL input for db_execute on transactional SQL dialects:
+// safely splits multi-statement scripts and strips empty/comment-only chunks and redundant
+// BEGIN/START TRANSACTION/COMMIT wrappers (since ExecuteWriteBatch already runs inside a transaction).
+// Non-transactional dialects (MongoDB, ClickHouse) are returned untouched for strict single-op validation.
+func NormalizeWriteSQLBatch(kind, rawSQL string, statements []string) []string {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "mongodb" || k == "clickhouse" {
+		if len(statements) == 0 && strings.TrimSpace(rawSQL) != "" {
+			return []string{rawSQL}
+		}
+		return statements
+	}
+
+	var candidates []string
+	if len(statements) > 0 {
+		candidates = statements
+	} else if strings.TrimSpace(rawSQL) != "" {
+		candidates = splitSQLStatements(rawSQL)
+	}
+
+	cleaned := make([]string, 0, len(candidates))
+	for _, st := range candidates {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(st), ";"))
+		if trimmed == "" {
+			continue
+		}
+		scrubbed := sqlBlockComment.ReplaceAllString(trimmed, " ")
+		scrubbed = sqlLineComment.ReplaceAllString(scrubbed, " ")
+		if strings.TrimSpace(scrubbed) == "" {
+			continue
+		}
+		if sqlTxControlOnly.MatchString(scrubbed) {
+			continue
+		}
+		cleaned = append(cleaned, trimmed)
+	}
+	return cleaned
+}
+
 // ValidateWriteQueryForKind validates write statements across SQL engines, ClickHouse, and MongoDB.
 func ValidateWriteQueryForKind(kind, raw string, batchSize int) (string, error) {
 	k := strings.ToLower(strings.TrimSpace(kind))

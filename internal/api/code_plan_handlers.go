@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BuggerWang/devgent-box/internal/engine/codegraph"
 	"github.com/BuggerWang/devgent-box/internal/engine/scm"
@@ -23,8 +26,10 @@ func (s *Server) registerCodeAndPlanRoutes() {
 	// Pure-Go Tree-sitter CodeGraph & Local fast-context Search
 	s.mux.HandleFunc("POST /api/workspaces/{id}/codegraph/index", s.handleCodeGraphIndex)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/overview", s.handleCodeGraphOverview)
+	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/files", s.handleCodeGraphFiles)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/search", s.handleCodeGraphSearch)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/file", s.handleCodeGraphFile)
+	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/file-content", s.handleCodeGraphFileContent)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/trace", s.handleCodeGraphTrace)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/impact", s.handleCodeGraphImpact)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/codegraph/table-impact", s.handleCodeGraphTableImpact)
@@ -93,6 +98,30 @@ func (s *Server) handleCodeGraphOverview(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, ov)
 }
 
+func (s *Server) handleCodeGraphFiles(w http.ResponseWriter, r *http.Request) {
+	if s.codegraph == nil {
+		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
+		return
+	}
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if r.URL.Query().Get("auto") != "0" {
+		if err := s.codegraph.EnsureIndex(r.Context(), ws.ID, ws.Path, false); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	cat, err := s.codegraph.GetFileCatalog(ws.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cat)
+}
+
 func (s *Server) handleCodeGraphSearch(w http.ResponseWriter, r *http.Request) {
 	if s.codegraph == nil {
 		writeErr(w, http.StatusServiceUnavailable, "codegraph engine unavailable")
@@ -149,6 +178,231 @@ func (s *Server) handleCodeGraphFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, det)
+}
+
+type codeFileContentResponse struct {
+	Path      string `json:"path"`
+	AbsPath   string `json:"abs_path"`
+	Language  string `json:"language"`
+	Content   string `json:"content"`
+	LineCount int    `json:"line_count"`
+	SizeBytes int64  `json:"size_bytes"`
+	Truncated bool   `json:"truncated"`
+	IsBinary  bool   `json:"is_binary"`
+}
+
+const maxPreviewFileBytes = 512 * 1024 // 512 KiB cap for smooth browser rendering
+
+func detectPreviewLanguage(relPath string) string {
+	base := strings.ToLower(filepath.Base(relPath))
+	switch base {
+	case "dockerfile":
+		return "dockerfile"
+	case "makefile", "gnumakefile":
+		return "makefile"
+	case "go.mod", "go.sum":
+		return "go"
+	case ".gitignore", ".dockerignore", ".env", ".env.local", ".env.example":
+		return "ini"
+	}
+	if strings.HasPrefix(base, "dockerfile.") {
+		return "dockerfile"
+	}
+	ext := strings.ToLower(filepath.Ext(base))
+	switch ext {
+	case ".go":
+		return "go"
+	case ".ts", ".mts", ".cts":
+		return "typescript"
+	case ".tsx":
+		return "tsx"
+	case ".js", ".mjs", ".cjs":
+		return "javascript"
+	case ".jsx":
+		return "jsx"
+	case ".vue":
+		return "vue"
+	case ".svelte":
+		return "svelte"
+	case ".py", ".pyi":
+		return "python"
+	case ".java":
+		return "java"
+	case ".kt", ".kts":
+		return "kotlin"
+	case ".rs":
+		return "rust"
+	case ".c", ".h":
+		return "c"
+	case ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx":
+		return "cpp"
+	case ".cs":
+		return "csharp"
+	case ".rb":
+		return "ruby"
+	case ".php":
+		return "php"
+	case ".swift":
+		return "swift"
+	case ".dart":
+		return "dart"
+	case ".scala":
+		return "scala"
+	case ".lua":
+		return "lua"
+	case ".r":
+		return "r"
+	case ".sql":
+		return "sql"
+	case ".graphql", ".gql":
+		return "graphql"
+	case ".json", ".jsonc":
+		return "json"
+	case ".yaml", ".yml":
+		return "yaml"
+	case ".toml", ".ini", ".cfg", ".conf", ".properties":
+		return "ini"
+	case ".xml", ".svg", ".plist", ".csproj":
+		return "xml"
+	case ".html", ".htm":
+		return "html"
+	case ".css":
+		return "css"
+	case ".scss", ".sass":
+		return "scss"
+	case ".less":
+		return "less"
+	case ".sh", ".bash", ".zsh":
+		return "bash"
+	case ".ps1", ".psm1":
+		return "powershell"
+	case ".md", ".markdown", ".mdx":
+		return "markdown"
+	case ".proto":
+		return "protobuf"
+	case ".diff", ".patch":
+		return "diff"
+	case ".dockerfile":
+		return "dockerfile"
+	default:
+		return "plaintext"
+	}
+}
+
+func (s *Server) handleCodeGraphFileContent(w http.ResponseWriter, r *http.Request) {
+	ws, err := s.store.GetWorkspace(r.PathValue("id"))
+	if err != nil || ws == nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if rawPath == "" {
+		writeErr(w, http.StatusBadRequest, "path is required")
+		return
+	}
+
+	rootAbs, err := filepath.Abs(ws.Path)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if resolvedRoot, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		rootAbs = resolvedRoot
+	}
+
+	cleanRel := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(rawPath, "/")))
+	targetAbs, err := filepath.Abs(filepath.Join(rootAbs, cleanRel))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid path")
+		return
+	}
+	if resolvedTarget, err := filepath.EvalSymlinks(targetAbs); err == nil {
+		targetAbs = resolvedTarget
+	}
+
+	relCheck, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+		writeErr(w, http.StatusForbidden, "path escapes workspace root")
+		return
+	}
+
+	info, err := os.Stat(targetAbs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			writeErr(w, http.StatusNotFound, "file not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if info.IsDir() {
+		writeErr(w, http.StatusBadRequest, "path is a directory")
+		return
+	}
+
+	f, err := os.Open(targetAbs)
+	if err != nil {
+		writeErr(w, http.StatusForbidden, "cannot read file: "+err.Error())
+		return
+	}
+	defer f.Close()
+
+	limited := io.LimitReader(f, maxPreviewFileBytes+1)
+	data, err := io.ReadAll(limited)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	truncated := false
+	if len(data) > maxPreviewFileBytes {
+		truncated = true
+		data = data[:maxPreviewFileBytes]
+		if lastNL := bytes.LastIndexByte(data, '\n'); lastNL > 0 {
+			data = data[:lastNL]
+		}
+	}
+
+	sample := data
+	if len(sample) > 8192 {
+		sample = sample[:8192]
+	}
+	isBinary := bytes.IndexByte(sample, 0) >= 0 || (len(sample) > 0 && !utf8.Valid(sample))
+	normPath := filepath.ToSlash(relCheck)
+
+	if isBinary {
+		writeJSON(w, http.StatusOK, codeFileContentResponse{
+			Path:      normPath,
+			AbsPath:   targetAbs,
+			Language:  "binary",
+			Content:   "",
+			LineCount: 0,
+			SizeBytes: info.Size(),
+			Truncated: false,
+			IsBinary:  true,
+		})
+		return
+	}
+
+	content := string(data)
+	lineCount := 0
+	if len(content) > 0 {
+		lineCount = strings.Count(content, "\n") + 1
+		if strings.HasSuffix(content, "\n") {
+			lineCount--
+		}
+	}
+
+	writeJSON(w, http.StatusOK, codeFileContentResponse{
+		Path:      normPath,
+		AbsPath:   targetAbs,
+		Language:  detectPreviewLanguage(normPath),
+		Content:   content,
+		LineCount: lineCount,
+		SizeBytes: info.Size(),
+		Truncated: truncated,
+		IsBinary:  false,
+	})
 }
 
 func (s *Server) handleCodeGraphTrace(w http.ResponseWriter, r *http.Request) {

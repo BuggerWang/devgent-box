@@ -30,9 +30,9 @@ import (
 )
 
 const (
-	dbPoolIdleTTL        = 5 * time.Minute
-	dbMaxConcPerTarget   = 6
-	dbMaxPoolsPerTarget  = 12
+	dbPoolIdleTTL       = 5 * time.Minute
+	dbMaxConcPerTarget  = 6
+	dbMaxPoolsPerTarget = 12
 )
 
 // Concurrency-safe global dial router for go-sql-driver/mysql (registered once in init).
@@ -66,12 +66,14 @@ func init() {
 type pooledPG struct {
 	pool     *pgxpool.Pool
 	dbID     string
+	tunnelID string
 	lastUsed time.Time
 }
 
 type pooledMySQL struct {
 	db       *sql.DB
 	dbID     string
+	tunnelID string
 	routeKey string
 	lastUsed time.Time
 }
@@ -79,18 +81,21 @@ type pooledMySQL struct {
 type pooledRedis struct {
 	client   *redis.Client
 	dbID     string
+	tunnelID string
 	lastUsed time.Time
 }
 
 type pooledSQL struct {
 	db       *sql.DB
 	dbID     string
+	tunnelID string
 	lastUsed time.Time
 }
 
 type pooledMongo struct {
 	client   *mongo.Client
 	dbID     string
+	tunnelID string
 	lastUsed time.Time
 }
 
@@ -122,14 +127,14 @@ func (r routedNetDialer) HostName() string {
 }
 
 type connPoolHub struct {
-	mu      sync.Mutex
-	pg      map[string]*pooledPG
-	mysql   map[string]*pooledMySQL
+	mu         sync.Mutex
+	pg         map[string]*pooledPG
+	mysql      map[string]*pooledMySQL
 	sqlGeneric map[string]*pooledSQL
-	mongo   map[string]*pooledMongo
-	redis   map[string]*pooledRedis
-	sems    map[string]chan struct{}
-	stopCh  chan struct{}
+	mongo      map[string]*pooledMongo
+	redis      map[string]*pooledRedis
+	sems       map[string]chan struct{}
+	stopCh     chan struct{}
 }
 
 func newConnPoolHub() *connPoolHub {
@@ -268,6 +273,69 @@ func (h *connPoolHub) InvalidateDB(dbID string) {
 	}
 }
 
+func (h *connPoolHub) InvalidateByTunnelHosts(hostIDs []string) []string {
+	if len(hostIDs) == 0 {
+		return nil
+	}
+	targets := make(map[string]bool, len(hostIDs))
+	for _, id := range hostIDs {
+		if id != "" {
+			targets[id] = true
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+
+	eMP := make(map[string]bool)
+	h.mu.Lock()
+	for k, e := range h.pg {
+		if targets[e.tunnelID] {
+			eMP[e.dbID] = true
+			e.pool.Close()
+			delete(h.pg, k)
+		}
+	}
+	for k, e := range h.mysql {
+		if targets[e.tunnelID] {
+			eMP[e.dbID] = true
+			_ = e.db.Close()
+			if e.routeKey != "" {
+				mysqlRoutes.Delete(e.routeKey)
+			}
+			delete(h.mysql, k)
+		}
+	}
+	for k, e := range h.redis {
+		if targets[e.tunnelID] {
+			eMP[e.dbID] = true
+			_ = e.client.Close()
+			delete(h.redis, k)
+		}
+	}
+	for k, e := range h.sqlGeneric {
+		if targets[e.tunnelID] {
+			eMP[e.dbID] = true
+			_ = e.db.Close()
+			delete(h.sqlGeneric, k)
+		}
+	}
+	for k, e := range h.mongo {
+		if targets[e.tunnelID] {
+			eMP[e.dbID] = true
+			_ = e.client.Disconnect(context.Background())
+			delete(h.mongo, k)
+		}
+	}
+	h.mu.Unlock()
+
+	out := make([]string, 0, len(eMP))
+	for dbID := range eMP {
+		out = append(out, dbID)
+	}
+	return out
+}
+
 func (h *connPoolHub) acquireSlot(ctx context.Context, key string) (func(), error) {
 	if key == "" {
 		key = "ephemeral"
@@ -377,7 +445,7 @@ func (h *connPoolHub) getPG(ctx context.Context, cfg *store.DatabaseConfig, dial
 		evicted = append(evicted, h.pg[oldestKey].pool)
 		delete(h.pg, oldestKey)
 	}
-	h.pg[sig] = &pooledPG{pool: pool, dbID: cfg.ID, lastUsed: time.Now()}
+	h.pg[sig] = &pooledPG{pool: pool, dbID: cfg.ID, tunnelID: cfg.TunnelHostID, lastUsed: time.Now()}
 	h.mu.Unlock()
 
 	for _, ep := range evicted {
@@ -413,6 +481,7 @@ func (h *connPoolHub) getMySQL(cfg *store.DatabaseConfig, dialer TunnelDialer, s
 	mc.User = cfg.Username
 	mc.Passwd = cfg.Password
 	mc.DBName = effSchema
+	mc.TLSConfig = "preferred"
 	mc.Timeout = 8 * time.Second
 	mc.ReadTimeout = 12 * time.Second
 	mc.WriteTimeout = 10 * time.Second
@@ -482,7 +551,7 @@ func (h *connPoolHub) getMySQL(cfg *store.DatabaseConfig, dialer TunnelDialer, s
 		evicted = append(evicted, h.mysql[oldestKey])
 		delete(h.mysql, oldestKey)
 	}
-	h.mysql[sig] = &pooledMySQL{db: db, dbID: cfg.ID, routeKey: routeKey, lastUsed: time.Now()}
+	h.mysql[sig] = &pooledMySQL{db: db, dbID: cfg.ID, tunnelID: cfg.TunnelHostID, routeKey: routeKey, lastUsed: time.Now()}
 	h.mu.Unlock()
 
 	for _, em := range evicted {
@@ -549,6 +618,7 @@ func (h *connPoolHub) getRedis(cfg *store.DatabaseConfig, dialer TunnelDialer) (
 		return rdb, func() { _ = rdb.Close() }
 	}
 
+	var evicted []*redis.Client
 	h.mu.Lock()
 	if existing, ok := h.redis[sig]; ok {
 		existing.lastUsed = time.Now()
@@ -556,8 +626,30 @@ func (h *connPoolHub) getRedis(cfg *store.DatabaseConfig, dialer TunnelDialer) (
 		_ = rdb.Close()
 		return existing.client, func() {}
 	}
-	h.redis[sig] = &pooledRedis{client: rdb, dbID: cfg.ID, lastUsed: time.Now()}
+	for {
+		count := 0
+		var oldestKey string
+		var oldestTime time.Time
+		for k, e := range h.redis {
+			if e.dbID == cfg.ID {
+				count++
+				if oldestKey == "" || e.lastUsed.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = e.lastUsed
+				}
+			}
+		}
+		if count < dbMaxPoolsPerTarget || oldestKey == "" {
+			break
+		}
+		evicted = append(evicted, h.redis[oldestKey].client)
+		delete(h.redis, oldestKey)
+	}
+	h.redis[sig] = &pooledRedis{client: rdb, dbID: cfg.ID, tunnelID: cfg.TunnelHostID, lastUsed: time.Now()}
 	h.mu.Unlock()
+	for _, ec := range evicted {
+		_ = ec.Close()
+	}
 	return rdb, func() {}
 }
 
@@ -611,7 +703,7 @@ func (h *connPoolHub) getPooledSQL(cfg *store.DatabaseConfig, extra string, buil
 		evicted = append(evicted, h.sqlGeneric[oldestKey].db)
 		delete(h.sqlGeneric, oldestKey)
 	}
-	h.sqlGeneric[sig] = &pooledSQL{db: db, dbID: cfg.ID, lastUsed: time.Now()}
+	h.sqlGeneric[sig] = &pooledSQL{db: db, dbID: cfg.ID, tunnelID: cfg.TunnelHostID, lastUsed: time.Now()}
 	h.mu.Unlock()
 	for _, edb := range evicted {
 		_ = edb.Close()
@@ -766,6 +858,7 @@ func (h *connPoolHub) getMongo(cfg *store.DatabaseConfig, dialer TunnelDialer) (
 		return client, func() { _ = client.Disconnect(context.Background()) }, nil
 	}
 
+	var evicted []*mongo.Client
 	h.mu.Lock()
 	if existing, ok := h.mongo[sig]; ok {
 		existing.lastUsed = time.Now()
@@ -773,7 +866,29 @@ func (h *connPoolHub) getMongo(cfg *store.DatabaseConfig, dialer TunnelDialer) (
 		_ = client.Disconnect(context.Background())
 		return existing.client, func() {}, nil
 	}
-	h.mongo[sig] = &pooledMongo{client: client, dbID: cfg.ID, lastUsed: time.Now()}
+	for {
+		count := 0
+		var oldestKey string
+		var oldestTime time.Time
+		for k, e := range h.mongo {
+			if e.dbID == cfg.ID {
+				count++
+				if oldestKey == "" || e.lastUsed.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = e.lastUsed
+				}
+			}
+		}
+		if count < dbMaxPoolsPerTarget || oldestKey == "" {
+			break
+		}
+		evicted = append(evicted, h.mongo[oldestKey].client)
+		delete(h.mongo, oldestKey)
+	}
+	h.mongo[sig] = &pooledMongo{client: client, dbID: cfg.ID, tunnelID: cfg.TunnelHostID, lastUsed: time.Now()}
 	h.mu.Unlock()
+	for _, ec := range evicted {
+		_ = ec.Disconnect(context.Background())
+	}
 	return client, func() {}, nil
 }

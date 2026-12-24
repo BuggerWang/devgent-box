@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	extconn "github.com/BuggerWang/devgent-box/internal/connectors/ext"
+	"github.com/BuggerWang/devgent-box/internal/kernel"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 )
 
@@ -19,6 +20,7 @@ type assetAvailability struct {
 	HasSSH            bool
 	HasWritableSSH    bool
 	HasServices       bool
+	HasVerifyCmd      bool
 	HasEnv            bool
 	HasCustomTools    bool
 	HasLazyUpstream   bool
@@ -34,8 +36,17 @@ type ExposureSummary struct {
 	EstSchemaTokens   int      `json:"est_schema_tokens"`
 	FullSchemaTokens  int      `json:"full_schema_tokens"`
 	SavedSchemaTokens int      `json:"saved_schema_tokens"`
-	ActiveDomains     []string `json:"active_domains"`
-	ExposedTools      []string `json:"exposed_tools"`
+	ActiveDomains     []string          `json:"active_domains"`
+	ExposedTools      []string          `json:"exposed_tools"`
+	DisabledModules   []kernel.ModuleID `json:"disabled_modules,omitempty"`
+}
+
+func (s *Server) isModuleEnabled(id kernel.ModuleID) bool {
+	return s.modules == nil || s.modules.IsEnabled(id)
+}
+
+func (s *Server) isToolModuleEnabled(name string) bool {
+	return s.modules == nil || s.modules.IsToolEnabled(name)
 }
 
 func (s *Server) detectAssets() assetAvailability {
@@ -68,6 +79,14 @@ func (s *Server) detectAssets() assetAvailability {
 		}
 	}
 	a.HasServices = s.store.CountProjectServices() > 0
+	if envs, err := s.store.ListAllResolvedEnvironments(); err == nil {
+		for _, ev := range envs {
+			if strings.TrimSpace(ev.VerifyCmd) != "" || strings.TrimSpace(ev.HealthURL) != "" {
+				a.HasVerifyCmd = true
+				break
+			}
+		}
+	}
 	a.HasEnv = s.store.CountEnvVars() > 0
 
 	if cts, err := s.store.ListCustomTools(); err == nil {
@@ -96,7 +115,7 @@ func (s *Server) detectAssets() assetAvailability {
 // toolDomain classifies every built-in tool for asset pruning, kit filtering, and hub_search_tools.
 func toolDomain(name string) string {
 	switch name {
-	case "project_context", "result_slice", "project_runbooks", "project_handoff", "project_plan", "project_save_analysis":
+	case "project_context", "env_context", "env_service", "task_hub", "env_compare", "result_slice", "project_runbooks", "project_handoff", "project_plan", "project_save_analysis":
 		return "core"
 	case "code_search", "code_graph", "code_context_pack", "repo_history", "repo_diff", "repo_risk_radar":
 		return "code"
@@ -120,6 +139,8 @@ func toolDomain(name string) string {
 		return "ext"
 	case "hub_search_tools", "hub_call_tool":
 		return "router"
+	case "memory":
+		return "memory"
 	case "db", "search", "ops", "repo":
 		return "domain"
 	default:
@@ -179,7 +200,7 @@ func annotationsForSpec(spec ToolSpec) *ToolAnnotations {
 	switch spec.Name {
 	case "db_execute", "ssh_exec", "ssh_upload", "ssh_write_file":
 		return writeHints(spec.Name, true)
-	case "project_plan", "project_handoff", "project_save_analysis", "db_switch":
+	case "project_plan", "project_handoff", "task_hub", "env_service", "project_save_analysis", "db_switch":
 		return writeHints(spec.Name, false)
 	case "hub_call_tool", "ext_call_tool":
 		return &ToolAnnotations{Title: spec.Name, ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true}
@@ -206,13 +227,19 @@ func (s *Server) currentExposureMode() string {
 
 // listAllCandidateTools collects every tool permitted by token scopes (built-in + custom + direct upstream),
 // excluding router-only meta tools. Used by both "full" mode and ExposureSummary baseline.
-func (s *Server) listAllCandidateTools(scopes policy.Scopes, kit string, applyAssetPruning bool) []map[string]any {
+func (s *Server) listAllCandidateTools(scopes policy.Scopes, kit string, applyAssetPruning, applyModuleGate bool) []map[string]any {
 	assets := s.detectAssets()
 	list := make([]map[string]any, 0, len(s.order)+8)
 
 	for _, name := range s.order {
 		domain := toolDomain(name)
 		if domain == "router" || domain == "domain" {
+			continue
+		}
+		if domain == "memory" && s.memory == nil {
+			continue
+		}
+		if applyModuleGate && !s.isToolModuleEnabled(name) {
 			continue
 		}
 		if domain == "ext" && !assets.HasLazyUpstream {
@@ -301,7 +328,11 @@ func (s *Server) listAllCandidateTools(scopes policy.Scopes, kit string, applyAs
 func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[string]any {
 	mode := s.currentExposureMode()
 	if mode == "router" {
-		coreNames := []string{"project_context", "code_search", "hub_search_tools", "hub_call_tool", "result_slice"}
+		coreNames := []string{"project_context"}
+		if s.isModuleEnabled(kernel.ModuleCode) {
+			coreNames = append(coreNames, "code_search")
+		}
+		coreNames = append(coreNames, "hub_search_tools", "hub_call_tool", "result_slice")
 		out := make([]map[string]any, 0, len(coreNames))
 		for _, name := range coreNames {
 			spec, ok := s.tools[name]
@@ -317,18 +348,31 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 
 	if mode == "compact" && (kit == "" || kit == "all") {
 		assets := s.detectAssets()
-		compactNames := []string{"project_context", "code_search", "code_graph", "code_context_pack", "repo", "project_plan", "project_handoff", "result_slice"}
-		if assets.HasSQL || assets.HasRedis {
+		compactNames := []string{"project_context"}
+		if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
+			compactNames = append(compactNames, "memory")
+		}
+		if s.isModuleEnabled(kernel.ModuleWorkflow) {
+			compactNames = append(compactNames, "env_context", "task_hub")
+		}
+		if s.isModuleEnabled(kernel.ModuleCode) {
+			compactNames = append(compactNames, "code_search", "code_graph", "code_context_pack", "repo")
+		}
+		compactNames = append(compactNames, "result_slice")
+		if s.isModuleEnabled(kernel.ModuleRuntime) && (assets.HasServices || assets.HasVerifyCmd) {
+			compactNames = append(compactNames, "env_service")
+		}
+		if s.isModuleEnabled(kernel.ModuleData) && (assets.HasSQL || assets.HasRedis) {
 			compactNames = append(compactNames, "db")
 		}
-		if assets.HasSearch {
+		if s.isModuleEnabled(kernel.ModuleData) && assets.HasSearch {
 			compactNames = append(compactNames, "search")
 		}
-		if assets.HasSSH || assets.HasServices {
+		if (s.isModuleEnabled(kernel.ModuleOps) && assets.HasSSH) || (s.isModuleEnabled(kernel.ModuleRuntime) && assets.HasServices) {
 			compactNames = append(compactNames, "ops")
 		}
-		if assets.HasEnv {
-			compactNames = append(compactNames, "env_schema")
+		if s.isModuleEnabled(kernel.ModuleWorkflow) && assets.HasEnv {
+			compactNames = append(compactNames, "env_schema", "env_compare")
 		}
 		if assets.HasLazyUpstream {
 			compactNames = append(compactNames, "ext_search_tools", "ext_call_tool")
@@ -344,14 +388,14 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 				// Dynamically align `db` annotations & description with actual DB write-toggle state:
 				// when ALL databases are read-only, advertise readOnlyHint=true and hide `execute`.
 				if name == "db" && !assets.HasWritableSQL {
-					entry["description"] = "Unified database & Redis read-only tool (server-side 5s timeout, auto LIMIT). action: schema | switch | describe | query | explain | redis_scan."
+					entry["description"] = "Pre-authenticated database & Redis read-only tool (5s timeout, auto row cap). Pass alias directly (no project_context needed). action: schema | switch | describe | query | explain | redis_scan."
 					entry["annotations"] = readOnlyHints("Database & Redis (Read-Only)")
 				}
 				if name == "ops" {
 					if assets.HasWritableSSH || !scopes.SSHReadOnly {
 						entry["annotations"] = writeHints("Server, Docker & File Ops", true)
 					} else {
-						entry["description"] = "Unified server, Docker & SFTP read-only diagnostics. action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | exec | job_status | service_logs."
+						entry["description"] = "Pre-authenticated SSH, Docker & SFTP read-only diagnostics. Pass host directly (no project_context needed). action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | exec | job_status | service_logs."
 						entry["annotations"] = readOnlyHints("Server, Docker & Service Diagnostics")
 					}
 				}
@@ -407,59 +451,173 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 		return out
 	}
 
-	return s.listAllCandidateTools(scopes, kit, mode == "adaptive")
+	return s.listAllCandidateTools(scopes, kit, mode == "adaptive", true)
 }
 
-// BuildInitializeInstructions builds a compact, dynamic MCP 2025-03-26 `instructions` prompt
-// tailored to the active exposure mode and configured asset domains (~100-140 tokens).
+func formatAliasList(names []string, limit int) string {
+	if len(names) == 0 {
+		return ""
+	}
+	if limit <= 0 || len(names) <= limit {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s +%d", strings.Join(names[:limit], ", "), len(names)-limit)
+}
+
+// BuildInitializeInstructions compiles a compact, mode-aware MCP `instructions` prompt
+// tailored to enabled modules, scope-authorized ready assets, and active exposure mode (~75-110 tokens).
+// Follows positive-affordance routing: advertises pre-authenticated ready assets and puts
+// direct single-step calls ahead of conditional repository bootstrap.
 func (s *Server) BuildInitializeInstructions(scopes policy.Scopes, kit string) string {
 	mode := s.currentExposureMode()
 	assets := s.detectAssets()
 
-	domains := []string{"CodeGraph", "Plans", "Runbooks", "Handoffs"}
-	if assets.HasSQL && len(scopes.DBAliases) > 0 {
-		domains = append(domains, "SQL DB")
+	var ready []string
+	var sqlAliases, redisAliases, searchAliases, sshAliases, toolNames, upstreamAliases []string
+
+	if s.store != nil {
+		if s.isModuleEnabled(kernel.ModuleData) && (len(scopes.DBAliases) > 0 || len(scopes.RedisAliases) > 0) {
+			if dbs, err := s.store.ListDatabases(""); err == nil {
+				for _, d := range dbs {
+					if strings.EqualFold(d.Kind, "redis") {
+						if scopes.AllowsRedis(d.Alias) {
+							redisAliases = append(redisAliases, d.Alias)
+						}
+					} else if scopes.AllowsDB(d.Alias) {
+						sqlAliases = append(sqlAliases, d.Alias)
+					}
+				}
+			}
+		}
+		if s.isModuleEnabled(kernel.ModuleData) && len(scopes.SearchAliases) > 0 {
+			if ses, err := s.store.ListSearchEngines(); err == nil {
+				for _, se := range ses {
+					if scopes.AllowsSearch(se.Alias) {
+						searchAliases = append(searchAliases, se.Alias)
+					}
+				}
+			}
+		}
+		if s.isModuleEnabled(kernel.ModuleOps) && len(scopes.SSHAliases) > 0 {
+			if hosts, err := s.store.ListSSHHosts(""); err == nil {
+				for _, h := range hosts {
+					if scopes.AllowsSSH(h.Alias) {
+						sshAliases = append(sshAliases, h.Alias)
+					}
+				}
+			}
+		}
+		if cts, err := s.store.ListCustomTools(); err == nil {
+			for _, ct := range cts {
+				if ct.Enabled {
+					toolNames = append(toolNames, s.customToolExposedName(ct.Name))
+				}
+			}
+		}
+		if ups, err := s.store.ListUpstreamMCPs(); err == nil {
+			for _, u := range ups {
+				if u.Enabled {
+					upstreamAliases = append(upstreamAliases, u.Alias)
+				}
+			}
+		}
 	}
-	if assets.HasRedis && len(scopes.RedisAliases) > 0 {
-		domains = append(domains, "Redis")
+
+	if len(sqlAliases) > 0 {
+		ready = append(ready, "SQL("+formatAliasList(sqlAliases, 6)+")")
 	}
-	if assets.HasSearch && len(scopes.SearchAliases) > 0 {
-		domains = append(domains, "ES/Solr")
+	if len(redisAliases) > 0 {
+		ready = append(ready, "Redis("+formatAliasList(redisAliases, 4)+")")
 	}
-	if assets.HasSSH && len(scopes.SSHAliases) > 0 {
-		domains = append(domains, "SSH/Docker")
+	if len(searchAliases) > 0 {
+		ready = append(ready, "Search("+formatAliasList(searchAliases, 4)+")")
 	}
-	if assets.HasServices {
-		domains = append(domains, "Local Services")
+	if len(sshAliases) > 0 {
+		ready = append(ready, "SSH("+formatAliasList(sshAliases, 4)+")")
 	}
-	if assets.HasCustomTools || assets.HasDirectUpstream || assets.HasLazyUpstream {
-		domains = append(domains, "Extensions")
+	if len(toolNames) > 0 {
+		ready = append(ready, "Tools("+formatAliasList(toolNames, 4)+")")
+	}
+	if len(upstreamAliases) > 0 {
+		ready = append(ready, "MCP("+formatAliasList(upstreamAliases, 4)+")")
+	}
+	if s.isModuleEnabled(kernel.ModuleCode) {
+		ready = append(ready, "CodeGraph")
+	}
+	if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
+		ready = append(ready, "Memory")
+	}
+	if s.isModuleEnabled(kernel.ModuleRuntime) && assets.HasServices {
+		ready = append(ready, "Services")
+	}
+	if len(ready) == 0 {
+		ready = []string{"Core Gateway"}
 	}
 
 	var b strings.Builder
-	b.WriteString("Devgent Box local AI gateway. Active domains: ")
-	b.WriteString(strings.Join(domains, ", "))
+	b.WriteString("Devgent Box: pre-authenticated local gateway")
 	if kit != "" && kit != "all" {
 		b.WriteString(" (kit=" + kit + ")")
 	}
-	b.WriteString(".\nWorkflow:\n")
-	b.WriteString("1. Call project_context(cwd) once per repository to load bound DB/Search/SSH defaults, active_plans, active_handoffs, and runbooks.\n")
-	b.WriteString("2. Use code_context_pack(cwd, query) or code_search + code_graph(action=\"impact|trace_path|table_impact\") before blind grepping; omit alias/schema when passing cwd to auto-route project defaults.\n")
-	if mode == "router" {
-		b.WriteString("3. Router mode active: call hub_search_tools(query) to discover schemas for code_context_pack/code_graph/DB/Redis/Search/SSH/Docker/Git/Plan/External tools, then invoke via hub_call_tool(tool, arguments).\n")
-	} else if mode == "compact" {
-		b.WriteString("3. Compact domain mode active: use db(action=...), search(action=...), ops(action=...), repo(action=...) plus direct code_context_pack/code_search/code_graph/project_plan and custom tools.\n")
-	} else {
-		b.WriteString("3. Follow active_plans via project_plan(action=\"update_step\") as steps finish; confirm with the user before any db_execute write.\n")
+	b.WriteString(".\nReady: ")
+	b.WriteString(strings.Join(ready, " | "))
+	b.WriteString(".\nRouting:\n")
+
+	hasDirectAssets := len(sqlAliases) > 0 || len(redisAliases) > 0 || len(searchAliases) > 0 || len(sshAliases) > 0 || len(toolNames) > 0 || (s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory))
+
+	switch mode {
+	case "router":
+		b.WriteString("- Router mode: call hub_search_tools(query) to load exact schemas for listed assets/tools, then execute via hub_call_tool(tool, arguments).\n")
+		if hasDirectAssets {
+			b.WriteString("- Known asset: pass alias directly once schema is loaded—already authenticated, skip project_context.\n")
+		}
+	case "compact":
+		if hasDirectAssets {
+			b.WriteString("- Known asset: call db / search / ops / memory or custom tools directly with alias—already authenticated, no local scripts or project_context needed.\n")
+		}
+	default: // adaptive | full
+		if hasDirectAssets {
+			b.WriteString("- Known asset: call db_* / redis_scan / search_* / ssh_* / memory or custom tools directly with alias—already authenticated, no local scripts or project_context needed.\n")
+		}
 	}
-	b.WriteString("4. If any response returns folded:true with chunk_id, inspect targeted lines via result_slice(chunk_id, grep) instead of re-querying.")
+
+	if s.isModuleEnabled(kernel.ModuleWorkflow) || s.isModuleEnabled(kernel.ModuleCode) {
+		if s.isModuleEnabled(kernel.ModuleWorkflow) {
+			b.WriteString("- Unfamiliar repo: call project_context(cwd) once only when bound env/defaults/tasks are unknown; switch via env_context(action=\"use\").\n")
+		} else {
+			b.WriteString("- Unfamiliar repo: call project_context(cwd) once only when repo defaults are unknown.\n")
+		}
+	}
+
+	if mode != "router" {
+		var flows []string
+		if s.isModuleEnabled(kernel.ModuleCode) {
+			flows = append(flows, "code_context_pack / code_graph for impact")
+		}
+		if s.isModuleEnabled(kernel.ModuleRuntime) && (assets.HasServices || assets.HasVerifyCmd) {
+			flows = append(flows, "env_service for logs/verify")
+		}
+		if s.isModuleEnabled(kernel.ModuleWorkflow) {
+			flows = append(flows, "task_hub for handoff")
+		}
+		if assets.HasLazyUpstream {
+			flows = append(flows, "ext_search_tools -> ext_call_tool for lazy MCPs")
+		}
+		if len(flows) > 0 {
+			b.WriteString("- Workflows: ")
+			b.WriteString(strings.Join(flows, "; "))
+			b.WriteString(".\n")
+		}
+	}
+
+	b.WriteString("- Folded output (folded:true): inspect targeted lines via result_slice(chunk_id, grep) instead of re-querying.")
 	return b.String()
 }
 
 // ExposureSummary computes real-time tool exposure counts & estimated schema tokens for the Web UI.
 func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSummary {
 	mode := s.currentExposureMode()
-	fullList := s.listAllCandidateTools(scopes, kit, false)
+	fullList := s.listAllCandidateTools(scopes, kit, false, false)
 	activeList := s.listVisibleToolsFor(scopes, kit)
 
 	fullBytes, _ := json.Marshal(fullList)
@@ -473,27 +631,39 @@ func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSumma
 	}
 
 	assets := s.detectAssets()
-	activeDomains := []string{"代码图谱", "开发规划", "Runbook/便签"}
-	if assets.HasSQL {
+	activeDomains := []string{}
+	if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
+		activeDomains = append(activeDomains, "跨 Agent 记忆")
+	}
+	if s.isModuleEnabled(kernel.ModuleCode) {
+		activeDomains = append(activeDomains, "代码图谱")
+	}
+	if s.isModuleEnabled(kernel.ModuleWorkflow) {
+		activeDomains = append(activeDomains, "多环境", "任务与交接")
+	}
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSQL {
 		activeDomains = append(activeDomains, "SQL 数据库")
 	}
-	if assets.HasRedis {
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasRedis {
 		activeDomains = append(activeDomains, "Redis")
 	}
-	if assets.HasSearch {
+	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSearch {
 		activeDomains = append(activeDomains, "ES/Solr")
 	}
-	if assets.HasSSH {
+	if s.isModuleEnabled(kernel.ModuleOps) && assets.HasSSH {
 		activeDomains = append(activeDomains, "SSH/Docker")
 	}
-	if assets.HasServices {
+	if s.isModuleEnabled(kernel.ModuleRuntime) && assets.HasServices {
 		activeDomains = append(activeDomains, "本地服务日志")
 	}
-	if assets.HasEnv {
+	if s.isModuleEnabled(kernel.ModuleWorkflow) && assets.HasEnv {
 		activeDomains = append(activeDomains, ".env 密钥结构")
 	}
 	if assets.HasCustomTools || assets.HasDirectUpstream || assets.HasLazyUpstream {
 		activeDomains = append(activeDomains, "扩展工具")
+	}
+	if len(activeDomains) == 0 {
+		activeDomains = append(activeDomains, "核心网关")
 	}
 
 	names := make([]string, 0, len(activeList))
@@ -508,6 +678,11 @@ func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSumma
 		pruned = 0
 	}
 
+	var disabledMods []kernel.ModuleID
+	if s.modules != nil {
+		disabledMods = s.modules.Snapshot().Disabled
+	}
+
 	return ExposureSummary{
 		Mode:              mode,
 		ExposedCount:      len(activeList),
@@ -518,6 +693,7 @@ func (s *Server) ExposureSummary(scopes policy.Scopes, kit string) ExposureSumma
 		SavedSchemaTokens: savedTok,
 		ActiveDomains:     activeDomains,
 		ExposedTools:      names,
+		DisabledModules:   disabledMods,
 	}
 }
 
@@ -568,10 +744,16 @@ func (s *Server) registerRouterMetaTools() {
 				return true
 			}
 
-			// 1. Built-in tools (skip already-direct router tools and compact domain wrappers unless queried directly)
+			// 1. Built-in tools (skip already-direct router tools, disabled modules, and compact domain wrappers unless queried directly)
 			for _, name := range s.order {
 				dom := toolDomain(name)
 				if dom == "router" || dom == "ext" || dom == "domain" {
+					continue
+				}
+				if dom == "memory" && s.memory == nil {
+					continue
+				}
+				if !s.isToolModuleEnabled(name) {
 					continue
 				}
 				if directRouterTools[name] && q != name {
@@ -590,12 +772,20 @@ func (s *Server) registerRouterMetaTools() {
 				if !matchText(spec.Name, dom, spec.Description) {
 					continue
 				}
-				matches = append(matches, map[string]any{
+				briefMode, _ := c.Args["brief"].(bool)
+				entry := map[string]any{
 					"name":        spec.Name,
 					"category":    dom,
+					"signature":   CompactToolSignature(spec.Name, spec.InputSchema),
 					"description": spec.Description,
-					"inputSchema": spec.InputSchema,
-				})
+				}
+				if !briefMode {
+					entry["inputSchema"] = spec.InputSchema
+				}
+				if IsCodingHarnessClient(c.ClientName) && (spec.Name == "repo_diff" || spec.Name == "repo_history") {
+					entry["host_overlap"] = true
+				}
+				matches = append(matches, entry)
 				if len(matches) >= limit {
 					break
 				}
@@ -680,15 +870,21 @@ func (s *Server) registerRouterMetaTools() {
 				subArgs = map[string]any{}
 			}
 
+			if !s.isToolModuleEnabled(targetName) {
+				return ToolResult{Denied: true}, fmt.Errorf("module %q is disabled; enable it in Settings -> Modules to use %q", kernel.ModuleForTool(targetName), targetName)
+			}
+
 			// Standard resolution already covers built-in, custom HTTP/CLI, and all enabled upstream MCP tools
 			if spec, ok := s.resolveToolSpec(targetName); ok {
 				if spec.Visible != nil && !spec.Visible(c.Token.Scopes) {
 					return ToolResult{}, fmt.Errorf("token scope does not permit tool %q", targetName)
 				}
 				return spec.Handle(ctx, ToolCallContext{
-					Token:     c.Token,
-					Workspace: c.Workspace,
-					Args:      subArgs,
+					Token:      c.Token,
+					Workspace:  c.Workspace,
+					Args:       subArgs,
+					ClientName: c.ClientName,
+					SessionID:  c.SessionID,
 				})
 			}
 

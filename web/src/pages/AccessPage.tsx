@@ -1,4 +1,6 @@
+import { RadioStrategyStrip, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
 import { useRef, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   ArrowRightLeft,
@@ -7,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  KeyRound,
   Layers,
   Link2,
   Plus,
@@ -31,6 +34,7 @@ import {
   AppTooltip,
   CenterModal,
   ConfirmAction,
+  EASE_OUT_EXPO,
   GlassCard,
   PaginationBar,
   PayloadPreviewBlock,
@@ -40,6 +44,7 @@ import {
   SlideDrawer,
   useToast,
 } from '../components/Primitives';
+import { AnimatedNumber, SpotlightSurface } from '../components/MotionCraft';
 
 export type AccessSubTab = 'clients' | 'tokens' | 'audit';
 
@@ -323,40 +328,40 @@ export function AccessPage({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
-      {/* Compact Single-Row Sub-Navigation + On-Demand Diagnostics Trigger */}
-      <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap">
-        <SegmentedTabs
-          value={subTab}
-          onChange={setSubTab}
-          items={[
-            { id: 'clients', label: `客户端与策略${linkedCount > 0 ? ` (${linkedCount})` : ''}` },
-            { id: 'tokens', label: `Token 权限${activeTokenCount > 0 ? ` (${activeTokenCount})` : ''}` },
-            { id: 'audit', label: `审计账本${audits.length > 0 ? ` (${audits.length})` : ''}` },
-          ]}
-        />
-
-        <div className="flex items-center gap-2">
-          {onlineAgentCount > 0 && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/8 text-[12px] font-mono-num text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              {onlineAgentCount} Agent 在线
-            </span>
-          )}
-          <AppTooltip content="测试本机网关连通性与 Token 鉴权" side="bottom">
-            <button
-              type="button"
-              onClick={() => {
-                checkGateway();
-                setDiagOpen(true);
-              }}
-              className="btn-press px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <span className={`w-2 h-2 rounded-full ${gateway.includes('可达') ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-              <span>连接诊断</span>
-            </button>
-          </AppTooltip>
-        </div>
-      </div>
+      <TopbarSlot
+        context={
+          <UnderlineTabs
+            value={subTab}
+            onChange={setSubTab}
+            items={[
+              { id: 'clients', label: '客户端与策略', badge: linkedCount || undefined, icon: <Link2 className="w-3.5 h-3.5" /> },
+              { id: 'tokens', label: '访问令牌', badge: activeTokenCount || undefined, icon: <KeyRound className="w-3.5 h-3.5" /> },
+              { id: 'audit', label: '审计日志', badge: audits.length || undefined, icon: <Activity className="w-3.5 h-3.5" /> },
+            ]}
+          />
+        }
+        actions={
+          <>
+            {onlineAgentCount > 0 && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/8 text-[11.5px] font-mono-num text-emerald-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                {onlineAgentCount} Agent 在线
+              </span>
+            )}
+            <AppTooltip content="测试本机网关连通性与 Token 鉴权" side="bottom">
+              <TopbarButton
+                onClick={() => {
+                  checkGateway();
+                  setDiagOpen(true);
+                }}
+              >
+                <span className={`w-2 h-2 rounded-full ${gateway.includes('可达') ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                <span>连接诊断</span>
+              </TopbarButton>
+            </AppTooltip>
+          </>
+        }
+      />
 
       {/* TAB 1: Clients & Exposure Strategy */}
       {subTab === 'clients' && (
@@ -370,12 +375,12 @@ export function AccessPage({
                   <span className="text-[14.5px] font-semibold">MCP 暴露策略</span>
                   {exposure.saved_schema_tokens > 0 && exposure.full_schema_tokens > 0 && (
                     <span className="text-[11.5px] font-mono-num px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
-                      省 {Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)}% Schema Token
+                      省 <AnimatedNumber value={Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)} />% Schema Token
                     </span>
                   )}
                 </div>
 
-                <SegmentedTabs
+                <RadioStrategyStrip
                   value={exposure.mode}
                   onChange={(m) => switchExposureMode(m)}
                   items={[
@@ -387,18 +392,54 @@ export function AccessPage({
                 />
               </div>
 
+              {/* EvilCharts-style Live Schema Token Compression Gauge */}
+              {exposure.full_schema_tokens > 0 && (() => {
+                const usedPct = Math.max(
+                  4,
+                  Math.min(100, Math.round((exposure.est_schema_tokens / exposure.full_schema_tokens) * 100))
+                );
+                const savedPct = Math.max(0, 100 - usedPct);
+                return (
+                  <div className="flex items-center gap-3">
+                    <div className="relative flex-1 h-2 rounded-full bg-emerald-500/12 border border-[var(--border-subtle)]/70 overflow-hidden">
+                      <div
+                        className="absolute inset-0 opacity-65"
+                        style={{
+                          backgroundImage:
+                            'repeating-linear-gradient(45deg, rgba(16,185,129,0.22) 0, rgba(16,185,129,0.22) 4px, transparent 4px, transparent 8px)',
+                        }}
+                      />
+                      <motion.div
+                        animate={{ width: `${usedPct}%` }}
+                        transition={{ duration: 0.38, ease: EASE_OUT_EXPO }}
+                        className="relative h-full rounded-full bg-[var(--accent-primary)]"
+                      />
+                    </div>
+                    <div className="shrink-0 flex items-center gap-2 text-[11px] font-mono-num text-[var(--text-muted)]">
+                      <span>常驻 {usedPct}%</span>
+                      {savedPct > 0 && <span className="text-emerald-500 font-medium">已省 {savedPct}%</span>}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-4 flex-wrap text-[12.5px]">
                 <div className="flex items-center gap-5 flex-wrap font-mono-num text-[var(--text-sub)]">
                   <span>
-                    暴露工具 <strong className="text-[var(--text-main)]">{exposure.exposed_count}</strong>/{exposure.total_available}
+                    暴露工具 <strong className="text-[var(--text-main)]"><AnimatedNumber value={exposure.exposed_count} /></strong>/{exposure.total_available}
                     {exposure.pruned_count > 0 && (
-                      <span className="text-[var(--text-muted)] ml-1">（隐藏 {exposure.pruned_count}）</span>
+                      <span className="text-[var(--text-muted)] ml-1">（隐藏 <AnimatedNumber value={exposure.pruned_count} />）</span>
                     )}
                   </span>
                   <span>
-                    常驻预估 <strong className="text-[var(--accent-primary)]">~{fmtTok(exposure.est_schema_tokens)} tok</strong>
+                    常驻预估{' '}
+                    <strong className="text-[var(--accent-primary)]">
+                      ~<AnimatedNumber value={exposure.est_schema_tokens} format={fmtTok} /> tok
+                    </strong>
                     {exposure.saved_schema_tokens > 0 && (
-                      <span className="text-emerald-500 ml-1">省 ~{fmtTok(exposure.saved_schema_tokens)}</span>
+                      <span className="text-emerald-500 ml-1">
+                        省 ~<AnimatedNumber value={exposure.saved_schema_tokens} format={fmtTok} />
+                      </span>
                     )}
                   </span>
                   <span className="hidden md:inline-flex items-center gap-1.5 font-sans">
@@ -422,18 +463,28 @@ export function AccessPage({
                 </button>
               </div>
 
-              {showExposedTools && (
-                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[var(--border-subtle)]/70">
-                  {exposure.exposed_tools.map((name) => (
-                    <span
-                      key={name}
-                      className="font-code text-[11.5px] px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-sub)]"
-                    >
-                      {name}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {showExposedTools && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                    className="overflow-hidden"
+                  >
+                    <div className="flex flex-wrap gap-1.5 pt-2.5 border-t border-[var(--border-subtle)]/70">
+                      {exposure.exposed_tools.map((name) => (
+                        <span
+                          key={name}
+                          className="font-code text-[11.5px] px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-sub)]"
+                        >
+                          {name}
+                        </span>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </GlassCard>
           )}
 
@@ -451,7 +502,7 @@ export function AccessPage({
                 if (rt) matchedRuntimeKeys.add(`${rt.client_name}-${rt.token_name}`);
 
                 return (
-                  <div
+                  <SpotlightSurface
                     key={c.id}
                     className={`p-4 rounded-xl border flex flex-col justify-between gap-3 transition-colors ${
                       c.linked
@@ -467,7 +518,7 @@ export function AccessPage({
                         </span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {c.source === 'custom' && (
-                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-400 font-medium">自定义</span>
+                            <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-400 font-medium">自定义</span>
                           )}
                           <span className="text-[11px] uppercase text-[var(--text-muted)] font-code">
                             {c.format}
@@ -489,7 +540,7 @@ export function AccessPage({
                         )}
                         <div className="flex items-center gap-1.5">
                           {rt && (
-                            <span className="text-[11px] font-mono-num text-[var(--text-sub)]" title={`近 7 天调用 ${rt.calls} 次 · 载荷 ${fmtTok(rt.est_tokens)} tok`}>
+                            <span className="text-[11.5px] font-mono-num text-[var(--text-sub)]" title={`近 7 天调用 ${rt.calls} 次 · 载荷 ${fmtTok(rt.est_tokens)} tok`}>
                               {rt.calls} 次 · {fmtTok(rt.est_tokens)}
                             </span>
                           )}
@@ -554,7 +605,7 @@ export function AccessPage({
                         />
                       )}
                     </div>
-                  </div>
+                  </SpotlightSurface>
                 );
               };
 
@@ -825,7 +876,7 @@ export function AccessPage({
                   <div className="shrink-0 flex items-center justify-between flex-wrap gap-3">
                     <div className="flex items-center gap-2.5">
                       <Activity className="w-4 h-4 text-[var(--accent-primary)]" />
-                      <span className="text-[15px] font-semibold">调用审计账本</span>
+                      <span className="text-[15px] font-semibold">调用审计日志</span>
                       <span className="text-[12.5px] font-mono-num text-[var(--text-muted)]">{filteredAudits.length} 条</span>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
@@ -853,7 +904,7 @@ export function AccessPage({
                     </div>
                   </div>
                   <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)]">
-                    <table className="w-full text-left border-collapse font-mono-num text-[13px]">
+                    <table className="data-grid-lite w-full text-left border-collapse font-mono-num text-[13px]">
                       <thead className="bg-[var(--bg-elevated)] text-[var(--text-muted)] sticky top-0 z-10">
                         <tr>
                           <th className="py-3 px-4 border-b border-[var(--border-subtle)]">时间</th>
@@ -871,22 +922,52 @@ export function AccessPage({
                             </td>
                           </tr>
                         ) : (
-                          pagedAudits.map((a) => (
-                            <tr key={a.id} onClick={() => setSelectedAudit(a)} className="hover:bg-[var(--bg-hover)] cursor-pointer transition-colors">
-                              <td className="py-2.5 px-4 text-[var(--text-muted)] whitespace-nowrap">{a.ts.replace('T', ' ').slice(0, 19)}</td>
-                              <td className="py-2.5 px-4 whitespace-nowrap">
-                                {a.client_name ? (
-                                  <span className="text-sky-400 mr-1.5">{a.client_name}</span>
-                                ) : null}
-                                <span className="text-[var(--text-muted)]">{a.token_name}</span>
-                              </td>
-                              <td className="py-2.5 px-4 font-code text-[var(--accent-cyan)] whitespace-nowrap">{a.tool_name}{a.target ? ` · ${a.target}` : ''}</td>
-                              <td className="py-2.5 px-4 text-[var(--text-sub)] max-w-[360px] truncate">{a.privacy_summary}</td>
-                              <td className={`py-2.5 px-4 whitespace-nowrap ${a.status === 'allow' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                {a.status.toUpperCase()} · {a.latency_ms}ms{a.est_tokens ? ` · ≈${fmtTok(a.est_tokens)}` : ''}
-                              </td>
-                            </tr>
-                          ))
+                          (() => {
+                            const maxLat = Math.max(40, ...pagedAudits.map((x) => x.latency_ms || 0));
+                            return pagedAudits.map((a) => {
+                              const latPct = Math.min(100, Math.max(5, Math.round(((a.latency_ms || 1) / maxLat) * 100)));
+                              const barColor =
+                                a.status !== 'allow'
+                                  ? 'bg-rose-500'
+                                  : a.latency_ms > 500
+                                    ? 'bg-amber-500'
+                                    : a.latency_ms > 120
+                                      ? 'bg-sky-500'
+                                      : 'bg-emerald-500';
+                              const savedTok = (a as any).saved_tokens ?? 0;
+                              return (
+                                <tr key={a.id} onClick={() => setSelectedAudit(a)} className="hover:bg-[var(--bg-hover)] cursor-pointer transition-colors">
+                                  <td className="py-2 px-4 text-[var(--text-muted)] whitespace-nowrap">{a.ts.replace('T', ' ').slice(0, 19)}</td>
+                                  <td className="py-2 px-4 whitespace-nowrap">
+                                    {a.client_name ? (
+                                      <span className="text-sky-500 font-medium mr-1.5">{a.client_name}</span>
+                                    ) : null}
+                                    <span className="text-[var(--text-muted)]">{a.token_name}</span>
+                                  </td>
+                                  <td className="py-2 px-4 font-code text-[var(--accent-cyan)] whitespace-nowrap">{a.tool_name}{a.target ? ` · ${a.target}` : ''}</td>
+                                  <td className="py-2 px-4 text-[var(--text-sub)] max-w-[360px] truncate">{a.privacy_summary}</td>
+                                  <td className="py-2 px-4 whitespace-nowrap min-w-[185px]">
+                                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                                      <span className={a.status === 'allow' ? 'text-emerald-500 font-medium' : 'text-rose-500 font-medium'}>
+                                        {a.status.toUpperCase()} · {a.latency_ms}ms
+                                      </span>
+                                      <span className="text-[var(--text-muted)] inline-flex items-center gap-1">
+                                        {a.est_tokens ? `≈${fmtTok(a.est_tokens)}` : ''}
+                                        {savedTok > 0 && (
+                                          <span className="px-1 py-0.5 rounded text-[11.5px] leading-none bg-emerald-500/12 text-emerald-500 font-medium">
+                                            省{fmtTok(savedTok)}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 h-[3px] w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${latPct}%` }} />
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            });
+                          })()
                         )}
                       </tbody>
                     </table>
@@ -978,7 +1059,7 @@ export function AccessPage({
                 type="password"
                 autoComplete="off"
                 aria-label="待验证的 MCP Token"
-                placeholder={freshToken ? '默认验证刚签发的 Token' : '粘贴客户端 Token (lh_tok_...) 验证'}
+                placeholder={freshToken ? '默认验证刚签发的 Token' : 'lh_tok_...'}
                 value={credential}
                 onChange={(event) => {
                   setCredential(event.target.value);
@@ -1119,7 +1200,6 @@ export function AccessPage({
               <input
                 value={customForm.name}
                 onChange={(e) => setCustomForm({ ...customForm, name: e.target.value })}
-                placeholder="My Coding Agent"
                 className="field-input"
               />
             </div>
@@ -1170,11 +1250,10 @@ export function AccessPage({
                 />
               </div>
               <div>
-                <label className="block text-[13px] font-medium text-[var(--text-sub)] mb-1.5">type 值（可选）</label>
+                <label className="block text-[13px] font-medium text-[var(--text-sub)] mb-1.5">type 值</label>
                 <input
                   value={customForm.type_value}
                   onChange={(e) => setCustomForm({ ...customForm, type_value: e.target.value })}
-                  placeholder="http"
                   className="field-input font-code text-[14px]"
                 />
               </div>
@@ -1182,11 +1261,11 @@ export function AccessPage({
           )}
 
           <div>
-            <label className="block text-[13.5px] font-medium text-[var(--text-sub)] mb-1.5">SKILL.md 路径（可选）</label>
+            <label className="block text-[13.5px] font-medium text-[var(--text-sub)] mb-1.5">SKILL.md 路径</label>
             <input
               value={customForm.skill_path}
               onChange={(e) => setCustomForm({ ...customForm, skill_path: e.target.value })}
-              placeholder="~/.my-agent/skills/devgent-box/SKILL.md"
+              placeholder="~/.agent/skills/devgent-box/SKILL.md"
               className="field-input font-code text-[14px]"
             />
           </div>
@@ -1276,17 +1355,17 @@ export function AccessPage({
                               {srv.transport}
                             </span>
                             {srv.is_devgent && (
-                              <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-medium">
+                              <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-medium">
                                 本网关
                               </span>
                             )}
                             {srv.already_in_gateway && !srv.is_devgent && (
-                              <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 font-medium">
+                              <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 font-medium">
                                 已收纳进网关
                               </span>
                             )}
                             {srv.disabled && (
-                              <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-400">
+                              <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-400">
                                 已停用
                               </span>
                             )}
@@ -1295,7 +1374,7 @@ export function AccessPage({
                             {targetPreview || '—'}
                           </div>
                           {((srv.env_keys?.length ?? 0) > 0 || (srv.header_keys?.length ?? 0) > 0) && (
-                            <div className="text-[11px] font-code text-[var(--text-muted)]">
+                            <div className="text-[11.5px] font-code text-[var(--text-muted)]">
                               凭据键: {[...(srv.env_keys ?? []), ...(srv.header_keys ?? [])].join(', ')}
                             </div>
                           )}
@@ -1366,7 +1445,7 @@ export function AccessPage({
                           {sk.name}
                         </span>
                         {sk.is_devgent && (
-                          <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-medium shrink-0">
+                          <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-medium shrink-0">
                             Devgent 动态 Skill
                           </span>
                         )}

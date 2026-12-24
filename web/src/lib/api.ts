@@ -76,6 +76,9 @@ export interface PlaygroundResult {
   saved_tokens?: number;
   chunk_id?: string;
   privacy_summary: string;
+  wire_text?: string;
+  wire_format?: string;
+  rev?: string;
   data?: any;
   error?: string;
 }
@@ -128,6 +131,20 @@ export interface CodeModuleEdge {
   from: string;
   to: string;
   weight: number;
+}
+
+export interface CodeFileEdge {
+  from: string;
+  to: string;
+  kind: string;
+}
+
+export interface CodeFileCatalog {
+  workspace_id: string;
+  total_files: number;
+  total_edges: number;
+  files: CodeFileSummary[];
+  edges: CodeFileEdge[];
 }
 
 interface IndexStatus {
@@ -200,6 +217,17 @@ export interface CodeSearchResult extends IndexStatus {
   indexed_at: string;
   hits: CodeSearchHit[];
   suggested_keywords?: string[];
+}
+
+export interface CodeFileContent {
+  path: string;
+  abs_path: string;
+  language: string;
+  content: string;
+  line_count: number;
+  size_bytes: number;
+  truncated: boolean;
+  is_binary: boolean;
 }
 
 export interface CodeFileDetail {
@@ -928,11 +956,18 @@ export interface FSDirEntry {
   vcs_kind?: string;
 }
 
+export interface FSFileEntry {
+  name: string;
+  path: string;
+  size: number;
+}
+
 export interface FSListResponse {
   current: string;
   parent: string;
   quick_roots: { label: string; path: string }[];
   dirs: FSDirEntry[];
+  files?: FSFileEntry[];
 }
 
 export interface SearchEngine {
@@ -1022,6 +1057,7 @@ export interface ProjectProfile {
 export interface AISettings {
   base_url: string;
   model: string;
+  models?: string[];
   api_key?: string;
   has_api_key: boolean;
 }
@@ -1045,8 +1081,13 @@ export interface ServiceRuntime {
   exit_code: number;
   started_at?: string;
   stopped_at?: string;
+  env_slug?: string;
+  toolchains?: string[];
   env_injected: number;
   log_lines: number;
+  error_count?: number;
+  ready?: boolean;
+  ready_detail?: string;
 }
 
 export interface ProjectService {
@@ -1057,6 +1098,9 @@ export interface ProjectService {
   work_dir: string;
   env_name: string;
   port: number;
+  depends_on?: string[];
+  ready_probe?: string;
+  auto_restart?: boolean;
   note: string;
   created_at: string;
   runtime: ServiceRuntime;
@@ -1065,7 +1109,61 @@ export interface ProjectService {
 export interface ServiceLogLine {
   ts: string;
   stream: 'stdout' | 'stderr' | 'system';
+  level?: 'debug' | 'info' | 'warn' | 'error';
+  trace_id?: string;
   text: string;
+}
+
+export interface ServiceErrorCluster {
+  signature: string;
+  count: number;
+  last_ts: string;
+  trace_id?: string;
+  context: string[];
+}
+
+export interface ServiceErrorReport {
+  service_id: string;
+  total_log_lines: number;
+  error_lines: number;
+  clusters: ServiceErrorCluster[];
+}
+
+export interface StackStartStep {
+  wave: number;
+  service_id: string;
+  service_name: string;
+  runtime: ServiceRuntime;
+  ready: boolean;
+  ready_detail?: string;
+  error?: string;
+  duration_ms: number;
+}
+
+export interface StackStartReport {
+  ok: boolean;
+  wave_count: number;
+  steps: StackStartStep[];
+  duration_ms: number;
+}
+
+export interface ListeningPortInfo {
+  port: number;
+  protocol: string;
+  address: string;
+  pid: number;
+  process: string;
+  is_self?: boolean;
+  service_name?: string;
+  conflict?: boolean;
+}
+
+export interface BundleImportReport {
+  services_upserted: number;
+  env_vars_upserted: number;
+  rules_upserted: number;
+  missing_secrets: string[];
+  environment_slug?: string;
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -1278,13 +1376,20 @@ export const api = {
   },
   getSkill: () => req<{ filename: string; content: string }>('/api/skill'),
 
-  // Local FS Directory Picker
-  fsList: (path = '', hidden = false) =>
-    req<FSListResponse>(`/api/fs/list?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`),
+  // Local FS Directory & File Picker
+  fsList: (path = '', hidden = false, includeFiles = false) =>
+    req<FSListResponse>(
+      `/api/fs/list?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}${includeFiles ? '&include_files=1' : ''}`,
+    ),
   fsPickDir: (start_path = '') =>
     req<{ supported: boolean; cancelled?: boolean; path?: string; reason?: string }>('/api/fs/pick-dir', {
       method: 'POST',
       body: JSON.stringify({ start_path }),
+    }),
+  fsPickFile: (start_path = '', title = '') =>
+    req<{ supported: boolean; cancelled?: boolean; path?: string; reason?: string }>('/api/fs/pick-file', {
+      method: 'POST',
+      body: JSON.stringify({ start_path, title }),
     }),
 
   // Global Shared Search Engines (Elasticsearch / Solr)
@@ -1314,8 +1419,13 @@ export const api = {
       method: 'POST',
     }),
   getAISettings: () => req<AISettings>('/api/settings/ai'),
-  saveAISettings: (body: { base_url: string; model: string; api_key?: string }) =>
+  saveAISettings: (body: { base_url: string; model: string; models?: string[]; api_key?: string }) =>
     req<AISettings>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(body) }),
+  fetchAIModels: (body: { base_url: string; api_key?: string }) =>
+    req<{ models: string[]; count: number; cached?: boolean }>('/api/settings/ai/models', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   listRunbooks: (wsId: string) => req<ProjectRunbook[]>(`/api/workspaces/${wsId}/runbooks`),
   upsertRunbook: (wsId: string, body: Partial<ProjectRunbook>) =>
     req<ProjectRunbook>(`/api/workspaces/${wsId}/runbooks`, { method: 'POST', body: JSON.stringify(body) }),
@@ -1325,10 +1435,37 @@ export const api = {
   upsertService: (wsId: string, body: Partial<ProjectService>) =>
     req<ProjectService>(`/api/workspaces/${wsId}/services`, { method: 'POST', body: JSON.stringify(body) }),
   deleteService: (id: string) => req(`/api/services/${id}`, { method: 'DELETE' }),
-  startService: (id: string) => req<ServiceRuntime>(`/api/services/${id}/start`, { method: 'POST' }),
+  startService: (id: string, envId?: string) => req<ServiceRuntime>(`/api/services/${id}/start${envId ? `?env_id=${encodeURIComponent(envId)}` : ''}`, { method: 'POST' }),
   stopService: (id: string) => req<ServiceRuntime>(`/api/services/${id}/stop`, { method: 'POST' }),
-  serviceLogs: (id: string, tail = 200) =>
-    req<{ runtime: ServiceRuntime; lines: ServiceLogLine[] }>(`/api/services/${id}/logs?tail=${tail}`),
+  startWorkspaceStack: (wsId: string, envId?: string, timeoutSec = 20) =>
+    req<StackStartReport>(`/api/workspaces/${encodeURIComponent(wsId)}/services/start-all`, {
+      method: 'POST',
+      body: JSON.stringify({ env_id: envId || '', timeout_sec: timeoutSec }),
+    }),
+  stopWorkspaceStack: (wsId: string) =>
+    req<{ stopped: number; runtimes: ServiceRuntime[] }>(`/api/workspaces/${encodeURIComponent(wsId)}/services/stop-all`, {
+      method: 'POST',
+    }),
+  serviceLogs: (id: string, tail = 200, opts?: { mode?: 'tail' | 'errors'; level?: string; q?: string }) => {
+    const qs = new URLSearchParams({ tail: String(tail) });
+    if (opts?.mode) qs.set('mode', opts.mode);
+    if (opts?.level) qs.set('level', opts.level);
+    if (opts?.q) qs.set('q', opts.q);
+    return req<{ runtime: ServiceRuntime; lines: ServiceLogLine[]; error_report?: ServiceErrorReport }>(
+      `/api/services/${id}/logs?${qs.toString()}`
+    );
+  },
+  listPorts: () => req<ListeningPortInfo[]>('/api/ports'),
+  killPortPID: (pid: number) => req<{ ok: boolean; pid: number }>(`/api/ports/${pid}/kill`, { method: 'POST' }),
+  exportBundle: (wsId: string, envSlug = '') =>
+    req<Record<string, any>>(
+      `/api/workspaces/${encodeURIComponent(wsId)}/bundle${envSlug ? `?env=${encodeURIComponent(envSlug)}` : ''}`
+    ),
+  importBundle: (wsId: string, rawJson: string) =>
+    req<BundleImportReport>(`/api/workspaces/${encodeURIComponent(wsId)}/bundle/import`, {
+      method: 'POST',
+      body: JSON.stringify({ raw: rawJson }),
+    }),
 
   // Phase 1 Extensions: Upstream MCPs, Custom HTTP/CLI Tools & Interactive Playground
   listUpstreamMCPs: () => req<UpstreamMCP[]>('/api/ext/mcps'),
@@ -1371,12 +1508,16 @@ export const api = {
     req<CodeGraphOverview>(`/api/workspaces/${wsId}/codegraph/index${force ? '?force=1' : ''}`, { method: 'POST' }),
   codeGraphOverview: (wsId: string, auto = true) =>
     req<CodeGraphOverview>(`/api/workspaces/${wsId}/codegraph/overview${auto ? '' : '?auto=0'}`),
+  codeGraphFiles: (wsId: string, auto = true) =>
+    req<CodeFileCatalog>(`/api/workspaces/${wsId}/codegraph/files${auto ? '' : '?auto=0'}`),
   codeGraphSearch: (wsId: string, q: string, lang = '', path = '', limit = 25) =>
     req<CodeSearchResult>(
       `/api/workspaces/${wsId}/codegraph/search?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(lang)}&path=${encodeURIComponent(path)}&limit=${limit}`
     ),
   codeGraphFile: (wsId: string, path: string) =>
     req<CodeFileDetail>(`/api/workspaces/${wsId}/codegraph/file?path=${encodeURIComponent(path)}`),
+  codeGraphFileContent: (wsId: string, path: string) =>
+    req<CodeFileContent>(`/api/workspaces/${wsId}/codegraph/file-content?path=${encodeURIComponent(path)}`),
   codeGraphTrace: (wsId: string, source: string, target: string, depth = 5) =>
     req<CodeTraceResult>(
       `/api/workspaces/${wsId}/codegraph/trace?source=${encodeURIComponent(source)}&target=${encodeURIComponent(target)}&depth=${depth}`
@@ -1457,6 +1598,85 @@ export const api = {
       body: JSON.stringify({ requirement, branch }),
     }),
 
+  // Microkernel Modules & Role Profiles
+  getModules: () => req<ModulesSnapshot>('/api/modules'),
+  updateModules: (body: {
+    profile?: string;
+    enabled?: ModuleID[];
+    toggle?: { id: ModuleID; enabled: boolean };
+    sync_skills?: boolean;
+  }) =>
+    req<ModulesSnapshot & { synced_skills?: string[] }>('/api/modules', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  // Cross-Agent Memory & Session Dock
+  memoryStats: () => req<MemoryStats>('/api/memory/stats'),
+  memorySources: () => req<MemorySourceStatus[]>('/api/memory/sources'),
+  memorySync: () => req<{ report: MemorySyncReport; stats: MemoryStats }>('/api/memory/sync', { method: 'POST' }),
+  memoryImport: (body: { client?: string; title?: string; work_dir?: string; content: string }) =>
+    req<{ session: MemorySession; turns: number; stats: MemoryStats }>('/api/memory/import', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  memorySessions: (params: { workspace_id?: string; client?: string; q?: string; starred?: boolean; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.workspace_id) qs.set('workspace_id', params.workspace_id);
+    if (params.client) qs.set('client', params.client);
+    if (params.q) qs.set('q', params.q);
+    if (params.starred) qs.set('starred', '1');
+    if (params.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return req<MemorySession[]>(`/api/memory/sessions${q ? `?${q}` : ''}`);
+  },
+  memorySessionMessages: (sessionId: string, limit = 200, offset = 0, order: 'asc' | 'desc' = 'desc') =>
+    req<{ session: MemorySession; messages: MemoryMessage[] }>(
+      `/api/memory/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}&offset=${offset}&order=${order}`
+    ),
+  memoryToggleStar: (sessionId: string, starred: boolean) =>
+    req<{ ok: boolean; starred: boolean }>(`/api/memory/sessions/${encodeURIComponent(sessionId)}/star`, {
+      method: 'PATCH',
+      body: JSON.stringify({ starred }),
+    }),
+  memorySearch: (q: string, workspace_id = '', client = '', limit = 25) => {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    if (workspace_id) qs.set('workspace_id', workspace_id);
+    if (client) qs.set('client', client);
+    return req<MemorySearchHit[]>(`/api/memory/search?${qs.toString()}`);
+  },
+  memoryListEntries: (params: { workspace_id?: string; status?: string; kind?: string; q?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.workspace_id) qs.set('workspace_id', params.workspace_id);
+    if (params.status) qs.set('status', params.status);
+    if (params.kind) qs.set('kind', params.kind);
+    if (params.q) qs.set('q', params.q);
+    const q = qs.toString();
+    return req<MemoryEntry[]>(`/api/memory/entries${q ? `?${q}` : ''}`);
+  },
+  memoryCreateEntry: (body: {
+    workspace_id?: string;
+    scope?: 'project' | 'global';
+    kind?: 'decision' | 'fact' | 'rule' | 'open_question';
+    status?: 'proposed' | 'confirmed' | 'to_verify';
+    title: string;
+    content: string;
+    source_session?: string;
+    source_msg_idx?: number;
+    supersedes_id?: string;
+  }) => req<MemoryEntry>('/api/memory/entries', { method: 'POST', body: JSON.stringify(body) }),
+  memoryUpdateEntry: (id: string, body: Partial<MemoryEntry>) =>
+    req<MemoryEntry>(`/api/memory/entries/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  memoryDeleteEntry: (id: string) =>
+    req<{ ok: boolean }>(`/api/memory/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  memoryHandoff: (body: { session_id: string; from_idx?: number; to_idx?: number; max_tokens?: number }) =>
+    req<MemoryHandoffDraft>('/api/memory/handoff', { method: 'POST', body: JSON.stringify(body) }),
+  memoryHandoffToTask: (body: { session_id: string; workspace_id?: string; title?: string; from_idx?: number; to_idx?: number }) =>
+    req<{ task: ProjectPlan; draft: MemoryHandoffDraft }>('/api/memory/handoff/to-task', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   // MCP Exposure Strategy & Dynamic Skill Sync
   getMCPExposure: (kit = '') =>
     req<MCPExposureSummary>(`/api/mcp/exposure${kit ? `?kit=${encodeURIComponent(kit)}` : ''}`),
@@ -1497,6 +1717,147 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ server_name, disable_in_client, expose_mode }),
     }),
+
+  // Orthogonal Guardrail Policy Profiles, Multi-Language Toolchains & Polymorphic Environments
+  listPolicyProfiles: () => req<PolicyProfile[]>('/api/policy-profiles'),
+  createPolicyProfile: (body: Partial<PolicyProfile>) =>
+    req<PolicyProfile>('/api/policy-profiles', { method: 'POST', body: JSON.stringify(body) }),
+  updatePolicyProfile: (id: string, body: Partial<PolicyProfile>) =>
+    req<PolicyProfile>(`/api/policy-profiles/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deletePolicyProfile: (id: string) =>
+    req<{ deleted: boolean }>(`/api/policy-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listToolchains: () => req<ToolchainRecord[]>('/api/toolchains'),
+  createToolchain: (body: Partial<ToolchainRecord>) =>
+    req<ToolchainRecord>('/api/toolchains', { method: 'POST', body: JSON.stringify(body) }),
+  updateToolchain: (id: string, body: Partial<ToolchainRecord>) =>
+    req<ToolchainRecord>(`/api/toolchains/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteToolchain: (id: string) =>
+    req<{ deleted: boolean }>(`/api/toolchains/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  scanToolchains: (workspace_id = '') =>
+    req<{ scanned: number; toolchains: ToolchainRecord[] }>('/api/toolchains/scan', {
+      method: 'POST',
+      body: JSON.stringify({ workspace_id }),
+    }),
+
+  listEnvironments: (wsId: string) =>
+    req<ResolvedEnvironment[]>(`/api/workspaces/${encodeURIComponent(wsId)}/environments`),
+  createEnvironment: (wsId: string, body: Partial<ResolvedEnvironment>) =>
+    req<ResolvedEnvironment>(`/api/workspaces/${encodeURIComponent(wsId)}/environments`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateEnvironment: (envId: string, body: Partial<ResolvedEnvironment>) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteEnvironment: (envId: string) =>
+    req<{ deleted: boolean }>(`/api/environments/${encodeURIComponent(envId)}`, { method: 'DELETE' }),
+  activateEnvironment: (envId: string) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/activate`, { method: 'POST' }),
+  cloneEnvironment: (envId: string, body: CloneEnvironmentParams) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  compareEnvironments: (wsId: string, a: string, b: string) =>
+    req<EnvironmentComparison>(
+      `/api/workspaces/${encodeURIComponent(wsId)}/environments/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`
+    ),
+  upsertEnvironmentMount: (envId: string, body: Partial<EnvironmentMount>) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/mounts`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateEnvironmentMount: (mountId: string, body: Partial<EnvironmentMount>) =>
+    req<ResolvedEnvironment>(`/api/environment-mounts/${encodeURIComponent(mountId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteEnvironmentMount: (mountId: string) =>
+    req<ResolvedEnvironment>(`/api/environment-mounts/${encodeURIComponent(mountId)}`, { method: 'DELETE' }),
+  // --- First-Class Global Environments V2 ---
+  listGlobalEnvironments: () => req<ResolvedEnvironment[]>('/api/environments'),
+  createGlobalEnvironment: (body: {
+    workspace_id?: string;
+    repo_ids?: string[];
+    slug: string;
+    name: string;
+    base_env_id?: string;
+    policy_profile_id?: string;
+    read_only_locked?: boolean;
+    verify_cmd?: string;
+    health_url?: string;
+    activate?: boolean;
+    note?: string;
+  }) => req<ResolvedEnvironment>('/api/environments', { method: 'POST', body: JSON.stringify(body) }),
+  checkEnvironmentHealth: (envId: string) =>
+    req<EnvironmentHealthReport>(`/api/environments/${encodeURIComponent(envId)}/check`, { method: 'POST' }),
+  setEnvironmentReadOnlyLock: (envId: string, locked: boolean) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/readonly-lock`, {
+      method: 'POST',
+      body: JSON.stringify({ locked }),
+    }),
+  createBranchEnvironment: (envId: string, body: BranchEnvironmentParams) =>
+    req<ResolvedEnvironment>(`/api/environments/${encodeURIComponent(envId)}/branch`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  runEnvironmentVerify: (envId: string, command?: string) =>
+    req<EnvironmentVerifyResult>(`/api/environments/${encodeURIComponent(envId)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ command: command || '' }),
+    }),
+  getEnvironmentReferenceTokens: (envId: string) =>
+    req<{ env_id: string; env_slug: string; tokens: EnvReferenceToken[] }>(
+      `/api/environments/${encodeURIComponent(envId)}/reference-tokens`
+    ),
+  setMountAccessMode: (mountId: string, mode: string) =>
+    req<ResolvedEnvironment>(`/api/environment-mounts/${encodeURIComponent(mountId)}/access`, {
+      method: 'PATCH',
+      body: JSON.stringify({ mode }),
+    }),
+
+  // --- Unified First-Class Tasks & Handoff Checkpoints ---
+  listTasks: (params?: { workspace_id?: string; env_id?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.workspace_id) qs.set('workspace_id', params.workspace_id);
+    if (params?.env_id) qs.set('env_id', params.env_id);
+    if (params?.status) qs.set('status', params.status);
+    const q = qs.toString();
+    return req<TaskRecord[]>(`/api/tasks${q ? `?${q}` : ''}`);
+  },
+  getTask: (id: string) => req<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}`),
+  createTask: (body: Partial<TaskRecord>) =>
+    req<TaskRecord>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
+  updateTask: (id: string, body: Partial<TaskRecord>) =>
+    req<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteTask: (id: string) =>
+    req<{ deleted: boolean }>(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  patchTaskStep: (taskId: string, stepId: string, status: string, note = '') =>
+    req<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/steps/${encodeURIComponent(stepId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, note }),
+    }),
+  listCheckpoints: (params?: { plan_id?: string; workspace_id?: string; env_id?: string; include_resolved?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.plan_id) qs.set('plan_id', params.plan_id);
+    if (params?.workspace_id) qs.set('workspace_id', params.workspace_id);
+    if (params?.env_id) qs.set('env_id', params.env_id);
+    if (params?.include_resolved === false) qs.set('include_resolved', '0');
+    const q = qs.toString();
+    return req<TaskCheckpoint[]>(`/api/tasks/checkpoints${q ? `?${q}` : ''}`);
+  },
+  appendCheckpoint: (body: Partial<TaskCheckpoint>) =>
+    req<TaskCheckpoint>('/api/tasks/checkpoints', { method: 'POST', body: JSON.stringify(body) }),
+  updateCheckpointStatus: (cid: string, status: 'open' | 'resolved') =>
+    req<{ ok: boolean }>(`/api/tasks/checkpoints/${encodeURIComponent(cid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  deleteCheckpoint: (cid: string) =>
+    req<{ deleted: boolean }>(`/api/tasks/checkpoints/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
 };
 
 export interface ClientMCPServer {
@@ -1550,4 +1911,395 @@ export interface RulesSyncStatus {
   workspace_path: string;
   targets: IDERuleTargetStatus[];
   preview_markdown: string;
+}
+
+export type ActionGate = 'allow' | 'ask' | 'deny' | '';
+
+export interface GuardrailSpec {
+  data_mutate?: ActionGate;
+  process_lifecycle?: ActionGate;
+  host_exec?: ActionGate;
+  fs_write?: ActionGate;
+  traffic_replay?: ActionGate;
+  query_timeout_ms?: number;
+  max_rows?: number;
+  force_ro_tx?: boolean;
+  log_tail_only?: boolean;
+  log_max_lines?: number;
+}
+
+export interface PolicyUIMeta {
+  color: string;
+  icon: string;
+  banner: boolean;
+  badge?: string;
+}
+
+export interface PolicyProfile {
+  id: string;
+  name: string;
+  description: string;
+  is_builtin: boolean;
+  spec: GuardrailSpec;
+  ui_meta: PolicyUIMeta;
+  created_at: string;
+}
+
+export interface ToolchainRecord {
+  id: string;
+  alias: string;
+  kind: 'conda' | 'venv' | 'jdk' | 'node' | 'go' | 'custom' | string;
+  version: string;
+  home_dir: string;
+  bin_dir: string;
+  extra_env: Record<string, string>;
+  source: 'auto' | 'manual' | string;
+  note: string;
+  created_at: string;
+}
+
+export interface MountConfig {
+  database_override?: string;
+  schema_override?: string;
+  redis_db_override?: number;
+  key_prefix?: string;
+  index_override?: string;
+  work_dir?: string;
+  log_paths?: string[];
+  containers?: string[];
+  port_override?: number;
+  base_url?: string;
+  branch_override?: string;
+  verify_cmd?: string;
+  health_url?: string;
+}
+
+export interface EnvironmentMount {
+  id: string;
+  env_id: string;
+  slot_kind: 'code_repo' | 'datastore' | 'workload' | 'toolchain' | 'env_group';
+  slot_key: string;
+  target_type: 'workspace' | 'database' | 'redis' | 'search' | 'ssh' | 'local_service' | 'toolchain' | 'env_vault';
+  target_id: string;
+  is_default: boolean;
+  config: MountConfig;
+  policy_override: GuardrailSpec;
+  enabled: boolean;
+  note: string;
+  created_at: string;
+  inherited: boolean;
+  inherited_from_env_id?: string;
+  inherited_from_slug?: string;
+  inherited_from_name?: string;
+  overrides_parent: boolean;
+  parent_env_slug?: string;
+  target_alias?: string;
+  target_kind?: string;
+  target_endpoint?: string;
+  target_writable: boolean;
+  target_missing?: boolean;
+  pool_locked?: boolean;
+  access_mode?: string;
+  effective_guardrail: GuardrailSpec;
+  guardrail_summary?: string[];
+}
+
+export interface ResolvedEnvironment {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  base_env_id: string;
+  base_env_slug?: string;
+  base_env_name?: string;
+  inheritance_chain?: string[];
+  policy_profile_id: string;
+  policy_override: GuardrailSpec;
+  policy_profile: PolicyProfile;
+  effective_policy: GuardrailSpec;
+  guardrail_summary: string[];
+  is_active: boolean;
+  sort_order: number;
+  note: string;
+  created_at: string;
+  read_only_locked?: boolean;
+  verify_cmd?: string;
+  health_url?: string;
+  is_branch?: boolean;
+  mounts: EnvironmentMount[];
+  own_mount_count: number;
+  inherited_mount_count: number;
+}
+
+export interface CloneEnvironmentParams {
+  slug: string;
+  name: string;
+  mode: 'snapshot' | 'inherit';
+  policy_profile_id?: string;
+  copy_env_vars: boolean;
+  activate: boolean;
+  note?: string;
+}
+
+export interface PolicyDiffItem {
+  field: string;
+  value_a: string;
+  value_b: string;
+}
+
+export interface MountDiffItem {
+  slot_kind: string;
+  slot_key: string;
+  status: 'identical' | 'changed' | 'only_in_a' | 'only_in_b';
+  differences?: string[];
+  mount_a?: EnvironmentMount;
+  mount_b?: EnvironmentMount;
+}
+
+export interface EnvVarKeyDiff {
+  key: string;
+  status: 'both_set' | 'only_in_a' | 'only_in_b' | 'missing_value';
+  in_a: boolean;
+  in_b: boolean;
+  secret_a?: boolean;
+  secret_b?: boolean;
+}
+
+export interface EnvironmentSummaryLite {
+  id: string;
+  slug: string;
+  name: string;
+  base_env_slug?: string;
+  policy_name: string;
+  ui_meta: PolicyUIMeta;
+  effective_policy: GuardrailSpec;
+  mount_count: number;
+}
+
+export interface EnvironmentComparison {
+  env_a: EnvironmentSummaryLite;
+  env_b: EnvironmentSummaryLite;
+  policy_diffs: PolicyDiffItem[];
+  mount_diffs: MountDiffItem[];
+  env_key_diffs: EnvVarKeyDiff[];
+}
+
+
+export interface MountHealthItem {
+  mount_id: string;
+  slot_kind: string;
+  slot_key: string;
+  target_type: string;
+  target_alias: string;
+  status: 'ok' | 'warn' | 'error';
+  latency_ms: number;
+  detail: string;
+}
+
+export interface EnvironmentHealthReport {
+  env_id: string;
+  env_slug: string;
+  ready_count: number;
+  total_count: number;
+  checked_at: string;
+  items: MountHealthItem[];
+}
+
+export interface BranchEnvironmentParams {
+  slug: string;
+  name: string;
+  branch?: string;
+  isolate_ports: boolean;
+  isolate_prefix: boolean;
+  copy_env_vars: boolean;
+  activate: boolean;
+  note?: string;
+}
+
+export interface EnvironmentVerifyResult {
+  env_id: string;
+  env_slug: string;
+  ok: boolean;
+  command?: string;
+  exit_code?: number;
+  output?: string;
+  health_status?: number;
+  health_error?: string;
+  duration_ms: number;
+}
+
+export interface EnvReferenceToken {
+  slot_key: string;
+  target_alias: string;
+  target_type: string;
+  token: string;
+  preview_value: string;
+}
+
+export interface TaskCheckpoint {
+  id: string;
+  plan_id: string;
+  workspace_id: string;
+  env_id: string;
+  env_name?: string;
+  env_slug?: string;
+  branch: string;
+  title: string;
+  status: 'open' | 'resolved';
+  summary: string;
+  author_agent: string;
+  files: string[];
+  verify_status: '' | 'passed' | 'failed';
+  updated_at: string;
+  created_at: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  workspace_id: string;
+  repo_ids: string[];
+  repo_names?: string[];
+  env_id: string;
+  env_name?: string;
+  env_slug?: string;
+  title: string;
+  branch: string;
+  status: 'draft' | 'approved' | 'in_progress' | 'completed';
+  priority: 'low' | 'medium' | 'high';
+  goal: string;
+  design_md: string;
+  target_files: string[];
+  steps: PlanStep[];
+  acceptance_md: string;
+  author: string;
+  handoff_count: number;
+  handoffs?: TaskCheckpoint[];
+  updated_at: string;
+  created_at: string;
+}
+
+export type ModuleID = 'core' | 'memory' | 'code' | 'workflow' | 'runtime' | 'data' | 'ops';
+
+export interface ModuleMeta {
+  id: ModuleID;
+  name: string;
+  description: string;
+  required?: boolean;
+  requires?: ModuleID[];
+  tabs: string[];
+  mcp_domains: string[];
+  enabled: boolean;
+}
+
+export interface ModuleProfile {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  modules: ModuleID[];
+}
+
+export interface ModulesSnapshot {
+  profile: string;
+  enabled: ModuleID[];
+  disabled: ModuleID[];
+  modules: ModuleMeta[];
+  profiles: ModuleProfile[];
+  configured: boolean;
+  needs_onboarding: boolean;
+  exposure?: MCPExposureSummary;
+}
+
+export interface MemorySyncReport {
+  scanned_files: number;
+  updated_files: number;
+  skipped_files: number;
+  new_turns: number;
+  by_client: Record<string, number>;
+  duration_ms: number;
+  last_synced_at: string;
+  collector_count: number;
+}
+
+export interface MemorySourceStatus {
+  id: string;
+  name: string;
+  driver: 'jsonl' | 'json' | 'sqlite' | 'markdown' | string;
+  roots: string[];
+  detected: boolean;
+  files_found: number;
+  session_count: number;
+}
+
+export interface MemoryStats {
+  total_sessions: number;
+  total_messages: number;
+  confirmed_count: number;
+  proposed_count: number;
+  by_client: Record<string, number>;
+  sources?: MemorySourceStatus[];
+  last_sync?: MemorySyncReport;
+}
+
+export interface MemorySession {
+  id: string;
+  client: string;
+  external_id: string;
+  workspace_id: string;
+  work_dir: string;
+  title: string;
+  msg_count: number;
+  starred: boolean;
+  preview?: string;
+  updated_at: string;
+}
+
+export interface MemoryMessage {
+  id: number;
+  session_id: string;
+  msg_index: number;
+  role: 'user' | 'assistant' | string;
+  content: string;
+  ts: string;
+}
+
+export interface MemorySearchHit {
+  session_id: string;
+  session_title: string;
+  client: string;
+  workspace_id: string;
+  work_dir: string;
+  msg_index: number;
+  role: string;
+  snippet: string;
+  ts: string;
+  anchor: string;
+}
+
+export interface MemoryEntry {
+  id: string;
+  workspace_id: string;
+  scope: 'project' | 'global';
+  kind: 'decision' | 'fact' | 'rule' | 'open_question';
+  status: 'proposed' | 'confirmed' | 'to_verify' | 'superseded';
+  title: string;
+  content: string;
+  source_session: string;
+  source_msg_idx: number;
+  superseded_by: string;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface MemoryHandoffDraft {
+  session_id: string;
+  session_title: string;
+  client: string;
+  workspace_id: string;
+  work_dir: string;
+  range: string;
+  turn_count: number;
+  memories?: MemoryEntry[];
+  markdown: string;
+  est_tokens: number;
 }

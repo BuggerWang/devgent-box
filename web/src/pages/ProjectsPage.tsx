@@ -1,3 +1,5 @@
+import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { CodeRulesPanel } from '../components/CodeRulesPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
@@ -5,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Code2,
   Copy,
   Cpu,
   Database,
@@ -12,8 +15,10 @@ import {
   FolderGit2,
   GitBranch,
   Layers,
+  LayoutGrid,
   Link2,
   ListChecks,
+  ListTodo,
   Network,
   Pencil,
   Pin,
@@ -37,14 +42,17 @@ import {
   type CodeGraphOverview,
   type DatabaseConfig,
   type PlaygroundResult,
+  type PolicyProfile,
   type ProjectHandoff,
   type ProjectPlan,
   type ProjectProfile,
   type ProjectRunbook,
   type ProjectService,
+  type ResolvedEnvironment,
   type SearchEngine,
   type ServiceLogLine,
   type SSHHost,
+  type ToolchainRecord,
   type Workspace,
   type WorkspaceBinding,
 } from '../lib/api';
@@ -55,6 +63,7 @@ import {
   CenterModal,
   ConfirmAction,
   GlassCard,
+  NumericInput,
   PayloadPreviewBlock,
   PrimaryButton,
   SecondaryButton,
@@ -63,6 +72,10 @@ import {
   useToast,
 } from '../components/Primitives';
 import { GitBranchSwitcher } from '../components/GitBranchSwitcher';
+import {
+  EnvironmentProtectiveBanner,
+  EnvironmentSwitcherPill,
+} from '../components/EnvironmentWorkbench';
 import {
   DatabaseTargetPicker,
   LocalSubdirPicker,
@@ -74,21 +87,24 @@ import {
 import { EnvPage } from './EnvPage';
 import { CodePage, type CodeTab, type HistoryMode } from './CodePage';
 import { ProjectPlansTab } from '../components/ProjectPlansTab';
+import { AnimatedNumber, MorphCopyIcon, SpotlightSurface } from '../components/MotionCraft';
 
 const RUNBOOK_CATEGORIES = [
   { value: 'build', label: '构建与测试' },
   { value: 'debug', label: '排错指引' },
-  { value: 'database', label: '数据与检索口径' },
-  { value: 'guardrail', label: '红线与禁忌' },
+  { value: 'database', label: '数据与检索规范' },
+  { value: 'guardrail', label: '架构规则' },
   { value: 'architecture', label: '架构说明' },
 ];
 
-export type ProjectSubTab = 'profile' | 'bindings' | 'services' | 'plans' | 'runbooks' | 'handoffs' | 'env' | 'code';
+export type ProjectSubTab = 'profile' | 'environments' | 'bindings' | 'services' | 'plans' | 'runbooks' | 'handoffs' | 'env' | 'code';
 
 export function ProjectsPage({
   workspaces,
   activeWorkspace,
   initialSubTab = 'profile',
+  initialCodeFile,
+  aiSettingsVersion = 0,
   onSelectWorkspace,
   onOpenCreateWorkspace,
   onWorkspacesChanged,
@@ -98,6 +114,8 @@ export function ProjectsPage({
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
   initialSubTab?: ProjectSubTab;
+  initialCodeFile?: { path: string; nonce: number } | null;
+  aiSettingsVersion?: number;
   onSelectWorkspace: (id: string) => void;
   onOpenCreateWorkspace: () => void;
   onWorkspacesChanged: () => void;
@@ -106,6 +124,7 @@ export function ProjectsPage({
 }) {
   const toast = useToast();
   const [subTab, setSubTab] = useState<ProjectSubTab>(initialSubTab);
+  const [copiedKey, setCopiedKey] = useState('');
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -161,7 +180,8 @@ export function ProjectsPage({
   // Runbooks & Redline Constraints (Unified Knowledge Hub)
   const [runbooks, setRunbooks] = useState<ProjectRunbook[]>([]);
   const [constraints, setConstraints] = useState<CodeConstraintItem[]>([]);
-  const [knowledgeMode, setKnowledgeMode] = useState<'runbooks' | 'constraints'>('runbooks');
+  const [knowledgeMode, setKnowledgeMode] = useState<'runbooks' | 'constraints' | 'rules'>('runbooks');
+  const [rulesCount, setRulesCount] = useState(0);
   const [showRBModal, setShowRBModal] = useState(false);
   const [rbForm, setRbForm] = useState<{
     id: string;
@@ -204,10 +224,20 @@ export function ProjectsPage({
   });
   const logEndRef = useRef<HTMLDivElement>(null);
 
+  // Orthogonal Multi-Environments, Guardrail Profiles & Host Toolchains
+  const [environments, setEnvironments] = useState<ResolvedEnvironment[]>([]);
+  const [policyProfiles, setPolicyProfiles] = useState<PolicyProfile[]>([]);
+  const [toolchains, setToolchains] = useState<ToolchainRecord[]>([]);
+  const [openCompareSignal, setOpenCompareSignal] = useState(0);
+  const activeEnvironment = useMemo(
+    () => environments.find((e) => e.is_active) || environments[0] || null,
+    [environments]
+  );
+
   const loadWorkspaceAll = async (wsId: string) => {
     setLoadingProfile(true);
     try {
-      const [prof, binds, dbs, srvs, srchs, rbs, svcs, branches, hnds, plns, cgOv, cgCons] = await Promise.all([
+      const [prof, binds, dbs, srvs, srchs, rbs, svcs, branches, hnds, plns, cgOv, cgCons, envs, polProfs, tcs] = await Promise.all([
         api.projectProfile(wsId),
         api.listBindings(wsId),
         api.listAllDatabases(),
@@ -220,6 +250,9 @@ export function ProjectsPage({
         api.listPlans(wsId).catch(() => []),
         api.codeGraphOverview(wsId, false).catch(() => null),
         api.codeGraphListConstraints(wsId).catch(() => []),
+        api.listEnvironments(wsId).catch(() => []),
+        api.listPolicyProfiles().catch(() => []),
+        api.listToolchains().catch(() => []),
       ]);
       setProfile(prof);
       setBindings(binds);
@@ -233,6 +266,9 @@ export function ProjectsPage({
       setPlans(plns);
       setCgOverview(cgOv);
       setConstraints(cgCons);
+      setEnvironments(envs);
+      setPolicyProfiles(polProfs);
+      setToolchains(tcs);
       if (svcs.length > 0 && (!activeSvcId || !svcs.some((x) => x.id === activeSvcId))) {
         setActiveSvcId(svcs[0].id);
       }
@@ -251,7 +287,43 @@ export function ProjectsPage({
         setAiForm({ base_url: s.base_url || '', model: s.model || '', api_key: '' });
       })
       .catch(() => {});
-  }, []);
+  }, [aiSettingsVersion]);
+
+  const openAISettingsModal = () => {
+    if (onOpenSettings) {
+      onOpenSettings('ai');
+      return;
+    }
+    setAiForm({
+      base_url: aiSettings?.base_url || '',
+      model: aiSettings?.model || '',
+      api_key: '',
+    });
+    setAiModalOpen(true);
+  };
+
+  const aiModelOptions = useMemo(() => {
+    const list = aiSettings?.models ? [...aiSettings.models] : [];
+    const cur = aiSettings?.model?.trim();
+    if (cur && !list.includes(cur)) {
+      list.unshift(cur);
+    }
+    return list.map((m) => ({ value: m, label: m }));
+  }, [aiSettings?.models, aiSettings?.model]);
+
+  const handleQuickSwitchModel = async (nextModel: string) => {
+    if (!aiSettings?.base_url || !nextModel || nextModel === aiSettings.model) return;
+    try {
+      const saved = await api.saveAISettings({
+        base_url: aiSettings.base_url,
+        model: nextModel,
+      });
+      setAiSettings(saved);
+      toast(`已切换模型为 ${saved.model}`);
+    } catch (e: any) {
+      toast(e?.message || '切换模型失败', 'err');
+    }
+  };
 
   useEffect(() => {
     if (activeWorkspace) {
@@ -531,7 +603,7 @@ export function ProjectsPage({
       toast(`已加入本地服务：${sc.name}`);
       await loadWorkspaceAll(activeWorkspace.id);
       setActiveSvcId(saved.id);
-      setSubTab('services');
+      onNavigate('environments:services');
     } catch (e: any) {
       toast(e.message, 'err');
     }
@@ -551,6 +623,8 @@ export function ProjectsPage({
     ].join('\n');
     try {
       await navigator.clipboard.writeText(prompt);
+      setCopiedKey('prompt');
+      setTimeout(() => setCopiedKey((cur) => (cur === 'prompt' ? '' : cur)), 1500);
       toast('已复制 Agent 分析指令！粘贴给 Codex / Antigravity / Pi / Claude Code 即可零成本深度回写');
     } catch {
       toast('复制失败，请检查浏览器剪贴板权限', 'err');
@@ -580,7 +654,7 @@ export function ProjectsPage({
     if (!activeWorkspace) return;
     if (!aiSettings?.base_url) {
       toast('请先配置本地 Magpie 或任意 OpenAI 兼容接口', 'info');
-      setAiModalOpen(true);
+      openAISettingsModal();
       return;
     }
     setAiAnalyzing(true);
@@ -631,6 +705,14 @@ export function ProjectsPage({
             ? 'knowledge'
             : 'envcfg';
 
+  useEffect(() => {
+    if (!activeWorkspace?.id) {
+      setRulesCount(0);
+      return;
+    }
+    api.listRules(activeWorkspace.id).then((r) => setRulesCount(r.length)).catch(() => setRulesCount(0));
+  }, [activeWorkspace?.id]);
+
   const staleConstraintsCount = constraints.filter((c) => c.stale).length;
 
   const switchGroup = (g: 'overview' | 'code' | 'collab' | 'knowledge' | 'envcfg') => {
@@ -638,96 +720,103 @@ export function ProjectsPage({
     else if (g === 'code') setSubTab('code');
     else if (g === 'collab') setSubTab(subTab === 'handoffs' ? 'handoffs' : 'plans');
     else if (g === 'knowledge') setSubTab('runbooks');
-    else setSubTab(subTab === 'services' || subTab === 'env' ? subTab : 'bindings');
+    else setSubTab(subTab === 'bindings' || subTab === 'services' || subTab === 'env' ? subTab : 'environments');
   };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
-      {/* Unified Single-Row Project Header: Workspace Switcher + 5 Calm Views + Git Branch */}
-      <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap pb-2.5 border-b border-[var(--border-subtle)]">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex items-center gap-2">
-            {activeWorkspace ? (
-              <AetherSelect
-                size="sm"
-                ariaLabel="切换项目工作区"
-                value={activeWorkspace.id}
-                onChange={onSelectWorkspace}
-                menuMinWidth={248}
+      <TopbarSlot
+        hideDefaultCrumb
+        context={
+          activeWorkspace ? (
+            <>
+              <ContextPickerPill
                 leadingIcon={<FolderGit2 className="w-3.5 h-3.5 text-indigo-400" />}
-                options={workspaces.map((w) => ({
-                  value: w.id,
+                items={workspaces.map((w) => ({
+                  id: w.id,
                   label: w.name,
-                  description: w.path,
+                  subtitle: w.path,
+                  dotClass: 'bg-indigo-400',
+                  activeClass: '',
                 }))}
-                footerAction={{
-                  label: '+ 新增项目工作区',
-                  onClick: onOpenCreateWorkspace,
+                activeId={activeWorkspace.id}
+                onSelect={onSelectWorkspace}
+                onAdd={onOpenCreateWorkspace}
+                addLabel="导入代码库"
+                searchPlaceholder="搜索代码库名称或路径..."
+                widthClass="w-[168px]"
+              />
+              <UnderlineTabs
+                value={activeGroup}
+                onChange={switchGroup}
+                items={[
+                  { id: 'overview', label: '概览', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+                  { id: 'code', label: '代码', icon: <Code2 className="w-3.5 h-3.5" /> },
+                  {
+                    id: 'knowledge',
+                    label: '文档与规则',
+                    icon: <BookOpen className="w-3.5 h-3.5" />,
+                    badge: runbooks.length + constraints.length + rulesCount || undefined,
+                  },
+                ]}
+              />
+            </>
+          ) : null
+        }
+        actions={
+          activeWorkspace ? (
+            <>
+              {subTab !== 'code' && (
+                <EnvironmentSwitcherPill
+                  environments={environments}
+                  activeEnv={activeEnvironment}
+                  onActivated={() => loadWorkspaceAll(activeWorkspace.id)}
+                  onManageEnvironments={() => onNavigate('environments')}
+                />
+              )}
+              <GitBranchSwitcher
+                workspaceId={activeWorkspace.id}
+                data={branchData}
+                onSwitched={handleBranchSwitched}
+                onReload={async () => {
+                  const br = await api.scmBranches(activeWorkspace.id);
+                  setBranchData(br);
                 }}
               />
-            ) : (
-              <SecondaryButton onClick={onOpenCreateWorkspace} className="py-1.5 text-[13px]">
-                <Plus className="w-3.5 h-3.5" /> 新增项目
-              </SecondaryButton>
-            )}
-          </div>
-
-          {activeWorkspace && (
-            <SegmentedTabs
-              value={activeGroup}
-              onChange={switchGroup}
-              items={[
-                { id: 'overview', label: '概览' },
-                { id: 'code', label: '代码' },
-                {
-                  id: 'collab',
-                  label: `规划与交接${activePlanCount + openHandoffCount > 0 ? ` (${activePlanCount + openHandoffCount})` : ''}`,
-                },
-                {
-                  id: 'knowledge',
-                  label: `知识库${runbooks.length + constraints.length > 0 ? ` (${runbooks.length + constraints.length})` : ''}`,
-                },
-                { id: 'envcfg', label: '环境配置' },
-              ]}
-            />
-          )}
-        </div>
-
-        {activeWorkspace && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <GitBranchSwitcher
-              workspaceId={activeWorkspace.id}
-              data={branchData}
-              onSwitched={handleBranchSwitched}
-              onReload={async () => {
-                const br = await api.scmBranches(activeWorkspace.id);
-                setBranchData(br);
-              }}
-            />
-            <AppTooltip content={`点击复制路径：${activeWorkspace.path}`} side="bottom">
-              <button
-                type="button"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(activeWorkspace.path).catch(() => {});
-                  toast('已复制项目路径');
-                }}
-                className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[12px] font-code text-[var(--text-muted)] hover:text-[var(--text-sub)] max-w-[240px] transition-colors cursor-pointer"
-              >
-                <span className="truncate">{activeWorkspace.path}</span>
-              </button>
-            </AppTooltip>
-            {workspaces.length > 1 && (
-              <ConfirmAction
-                onConfirm={async () => {
-                  await api.deleteWorkspace(activeWorkspace.id);
-                  toast('已移除项目工作区');
-                  onWorkspacesChanged();
-                }}
-              />
-            )}
-          </div>
-        )}
-      </div>
+              <AppTooltip content={`复制项目路径：${activeWorkspace.path}`} side="bottom">
+                <TopbarButton
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(activeWorkspace.path).catch(() => {});
+                    setCopiedKey('path');
+                    setTimeout(() => setCopiedKey((cur) => (cur === 'path' ? '' : cur)), 1500);
+                    toast('已复制项目路径');
+                  }}
+                >
+                  <MorphCopyIcon copied={copiedKey === 'path'} className="w-3.5 h-3.5" />
+                </TopbarButton>
+              </AppTooltip>
+              {workspaces.length > 1 && (
+                <ConfirmAction
+                  className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
+                  onConfirm={async () => {
+                    await api.deleteWorkspace(activeWorkspace.id);
+                    toast('已移除代码库');
+                    onWorkspacesChanged();
+                  }}
+                />
+              )}
+              <TopbarButton primary onClick={onOpenCreateWorkspace} title="添加代码库">
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">添加代码库</span>
+              </TopbarButton>
+            </>
+          ) : (
+            <TopbarButton primary onClick={onOpenCreateWorkspace}>
+              <Plus className="w-3.5 h-3.5" /> 添加代码库
+            </TopbarButton>
+          )
+        }
+      />
 
       {!activeWorkspace ? (
         <GlassCard className="p-12 text-center space-y-4">
@@ -738,6 +827,12 @@ export function ProjectsPage({
         </GlassCard>
       ) : (
         <>
+          <EnvironmentProtectiveBanner
+            activeEnv={activeEnvironment}
+            canCompare={environments.length >= 2}
+            onOpenWorkbench={() => onNavigate('environments')}
+          />
+
           {/* Contextual Secondary Switch (only shown for grouped views) */}
           {activeGroup === 'collab' && (
             <div className="shrink-0 flex items-center gap-2">
@@ -752,19 +847,7 @@ export function ProjectsPage({
             </div>
           )}
 
-          {activeGroup === 'envcfg' && (
-            <div className="shrink-0 flex items-center gap-2">
-              <SegmentedTabs
-                value={subTab === 'services' || subTab === 'env' ? subTab : 'bindings'}
-                onChange={(v) => setSubTab(v as ProjectSubTab)}
-                items={[
-                  { id: 'bindings', label: `关联资产 (${bindings.length})` },
-                  { id: 'services', label: `本地服务 (${services.length})` },
-                  { id: 'env', label: '密钥与环境变量' },
-                ]}
-              />
-            </div>
-          )}
+
 
           {/* 1. Project Auto-Profile Tab */}
           {subTab === 'profile' && (
@@ -774,13 +857,21 @@ export function ProjectsPage({
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 240 88"
-                  className="pointer-events-none absolute right-0 top-0 h-full w-[240px] opacity-[0.16] hidden md:block"
+                  className="pointer-events-none absolute right-0 top-0 h-full w-[240px] opacity-[0.22] hidden md:block"
                 >
-                  <g stroke="var(--accent-primary)" strokeWidth="1" fill="none">
+                  <g stroke="var(--accent-primary)" strokeWidth="1" fill="none" strokeOpacity="0.55">
                     <path d="M24 72 L78 26 L146 44 L214 14" />
                     <path d="M78 26 L122 76 L186 58 L214 14" strokeDasharray="3 4" />
                     <path d="M146 44 L186 58" />
                   </g>
+                  <path
+                    d="M24 72 L78 26 L146 44 L214 14"
+                    fill="none"
+                    stroke="var(--accent-primary)"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    className="cg-edge-flow-slow"
+                  />
                   <g fill="var(--accent-primary)">
                     <circle cx="24" cy="72" r="2.5" />
                     <circle cx="78" cy="26" r="3.5" />
@@ -830,25 +921,14 @@ export function ProjectsPage({
                         onClick={copyAgentAnalyzePrompt}
                         className="px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">复制提示词</span>
+                        <MorphCopyIcon copied={copiedKey === 'prompt'} className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{copiedKey === 'prompt' ? '已复制' : '复制提示词'}</span>
                       </button>
                     </AppTooltip>
                     <AppTooltip content="配置用于项目识别的模型接口" side="bottom">
                       <button
                         type="button"
-                        onClick={() => {
-                          if (onOpenSettings) {
-                            onOpenSettings('ai');
-                            return;
-                          }
-                          setAiForm({
-                            base_url: aiSettings?.base_url || '',
-                            model: aiSettings?.model || '',
-                            api_key: '',
-                          });
-                          setAiModalOpen(true);
-                        }}
+                        onClick={openAISettingsModal}
                         aria-label="模型配置"
                         className="relative px-2 py-1.5 rounded-lg text-[var(--text-sub)] hover:text-[var(--text-main)] hover:bg-[var(--bg-elevated)] flex items-center transition-colors cursor-pointer"
                       >
@@ -859,6 +939,23 @@ export function ProjectsPage({
                       </button>
                     </AppTooltip>
                   </div>
+                  {aiSettings?.base_url && aiModelOptions.length > 0 && (
+                    <AetherSelect
+                      size="sm"
+                      align="right"
+                      menuMinWidth={228}
+                      leadingDot
+                      ariaLabel="切换当前 AI 模型"
+                      value={aiSettings.model || aiModelOptions[0].value}
+                      options={aiModelOptions}
+                      onChange={handleQuickSwitchModel}
+                      footerAction={{
+                        label: '接口配置与刷新模型列表…',
+                        onClick: openAISettingsModal,
+                      }}
+                      className="hidden md:inline-block max-w-[188px]"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={handleRunAIAnalyze}
@@ -873,103 +970,118 @@ export function ProjectsPage({
 
               {/* Project Cockpit Quick-Jump Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCodeInitialTab('history');
-                    setCodeInitialHistoryMode((branchData?.dirty_files ?? 0) > 0 ? 'working' : 'commits');
-                    setSubTab('code');
-                  }}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>Git 分支</span>
-                    <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                  </div>
-                  <div className="font-code text-[15px] font-semibold text-[var(--text-main)] truncate">
-                    {branchData?.current || '—'}
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {(branchData?.dirty_files ?? 0) > 0 ? (
-                      <span className="text-amber-500">{branchData?.dirty_files} 处未提交 →</span>
-                    ) : (
-                      '工作区干净'
-                    )}
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCodeInitialTab('history');
+                      setCodeInitialHistoryMode((branchData?.dirty_files ?? 0) > 0 ? 'working' : 'commits');
+                      setSubTab('code');
+                    }}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>Git 分支</span>
+                      <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                    </div>
+                    <div className="font-code text-[15px] font-semibold text-[var(--text-main)] truncate">
+                      {branchData?.current || '—'}
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      {(branchData?.dirty_files ?? 0) > 0 ? (
+                        <span className="text-amber-500">
+                          <AnimatedNumber value={branchData?.dirty_files ?? 0} /> 处未提交 →
+                        </span>
+                      ) : (
+                        '工作区干净'
+                      )}
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCodeInitialTab('graph');
-                    setSubTab('code');
-                  }}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>代码图谱</span>
-                    <Network className="w-3.5 h-3.5 text-indigo-400" />
-                  </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {(cgOverview?.indexed_files ?? 0).toLocaleString()} <span className="text-[12px] font-normal text-[var(--text-muted)]">文件</span>
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {cgOverview?.indexed_files
-                      ? `${cgOverview.total_symbols.toLocaleString()} 符号 · ${cgOverview.modules.length} 模块`
-                      : '点击建立索引 →'}
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCodeInitialTab('graph');
+                      setSubTab('code');
+                    }}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>代码图谱</span>
+                      <Network className="w-3.5 h-3.5 text-indigo-400" />
+                    </div>
+                    <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                      <AnimatedNumber value={cgOverview?.indexed_files ?? 0} />{' '}
+                      <span className="text-[12px] font-normal text-[var(--text-muted)]">文件</span>
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      {cgOverview?.indexed_files
+                        ? `${cgOverview.total_symbols.toLocaleString()} 符号 · ${cgOverview.modules.length} 模块`
+                        : '点击建立索引 →'}
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => setSubTab('plans')}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>开发规划</span>
-                    <ListChecks className="w-3.5 h-3.5 text-emerald-500" />
-                  </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {activePlanCount} <span className="text-[12px] font-normal text-[var(--text-muted)]">进行中</span>
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {plans.length} 份文档
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('plans')}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>开发规划</span>
+                      <ListChecks className="w-3.5 h-3.5 text-emerald-500" />
+                    </div>
+                    <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                      <AnimatedNumber value={activePlanCount} />{' '}
+                      <span className="text-[12px] font-normal text-[var(--text-muted)]">进行中</span>
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      <AnimatedNumber value={plans.length} /> 份文档
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => setSubTab('bindings')}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>关联资产</span>
-                    <Link2 className="w-3.5 h-3.5 text-sky-400" />
-                  </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {bindings.length} <span className="text-[12px] font-normal text-[var(--text-muted)]">个</span>
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    库 {dbBindings.length} · 检索 {searchBindings.length} · 主机 {sshBindings.length}
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('environments')}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>当前环境</span>
+                      <Layers className="w-3.5 h-3.5 text-teal-400" />
+                    </div>
+                    <div className="text-[15.5px] font-semibold text-[var(--text-main)] truncate">
+                      {activeEnvironment?.name || '本地开发'}
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)] truncate">
+                      {activeEnvironment?.policy_profile?.name || '读写开发'} · {activeEnvironment?.mounts?.length ?? bindings.length} 项资源
+                    </div>
+                  </button>
+                </SpotlightSurface>
 
-                <button
-                  type="button"
-                  onClick={() => setSubTab(runningServiceCount > 0 ? 'services' : 'handoffs')}
-                  className="text-left p-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150 cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span>服务与交接</span>
-                    <Terminal className="w-3.5 h-3.5 text-amber-500" />
-                  </div>
-                  <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
-                    {runningServiceCount} <span className="text-[12px] font-normal text-[var(--text-muted)]">运行中</span>
-                  </div>
-                  <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
-                    {openHandoffCount} 条待交接
-                  </div>
-                </button>
+                <SpotlightSurface className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-bright)] hover:-translate-y-[1px] transition-[border-color,transform] duration-150">
+                  <button
+                    type="button"
+                    onClick={() => (runningServiceCount > 0 ? onNavigate('environments:services') : setSubTab('handoffs'))}
+                    className="w-full h-full text-left p-4 cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                      <span>服务与交接</span>
+                      <Terminal className="w-3.5 h-3.5 text-amber-500" />
+                    </div>
+                    <div className="font-mono-num text-[16px] font-semibold text-[var(--text-main)]">
+                      <AnimatedNumber value={runningServiceCount} />{' '}
+                      <span className="text-[12px] font-normal text-[var(--text-muted)]">运行中</span>
+                    </div>
+                    <div className="text-[12px] font-mono-num text-[var(--text-sub)]">
+                      <AnimatedNumber value={openHandoffCount} /> 条待交接
+                    </div>
+                  </button>
+                </SpotlightSurface>
               </div>
 
               {/* Redundant module snapshot removed: CodeGraph tab now serves as the dedicated architecture stage */}
@@ -1122,6 +1234,8 @@ export function ProjectsPage({
               </div>
             </div>
           )}
+
+
 
           {/* 2. Bound Public Assets Tab (Multi-asset DB / ES & Solr / SSH) */}
           {subTab === 'bindings' && (
@@ -1529,7 +1643,11 @@ export function ProjectsPage({
                     { id: 'runbooks', label: `Runbook 手册 (${runbooks.length})` },
                     {
                       id: 'constraints',
-                      label: `红线约束 (${constraints.length}${staleConstraintsCount > 0 ? ` · ${staleConstraintsCount} 漂移` : ''})`,
+                      label: `架构规则 (${constraints.length}${staleConstraintsCount > 0 ? ` · ${staleConstraintsCount} 漂移` : ''})`,
+                    },
+                    {
+                      id: 'rules',
+                      label: `编码规范与同步 (${rulesCount})`,
                     },
                   ]}
                 />
@@ -1545,10 +1663,12 @@ export function ProjectsPage({
                 )}
               </div>
 
-              {knowledgeMode === 'constraints' ? (
+              {knowledgeMode === 'rules' ? (
+                <CodeRulesPanel workspaceId={activeWorkspace.id} onRulesCountChange={setRulesCount} />
+              ) : knowledgeMode === 'constraints' ? (
                 constraints.length === 0 ? (
                   <GlassCard className="p-12 text-center space-y-2">
-                    <div className="text-[14px] text-[var(--text-sub)]">暂无文件 / 模块 / 库表红线约束</div>
+                    <div className="text-[14px] text-[var(--text-sub)]">暂无文件 / 模块 / 库表架构规则</div>
                     <div className="text-[12.5px] text-[var(--text-muted)]">
                       可在「代码 → 图谱与检索」右侧文件详情或通过 MCP `code_graph(action=&quot;save_constraint&quot;)` 记录关键不变量
                     </div>
@@ -1595,7 +1715,7 @@ export function ProjectsPage({
                           <ConfirmAction
                             onConfirm={async () => {
                               await api.codeGraphDeleteConstraint(activeWorkspace.id, c.id);
-                              toast('已删除红线约束');
+                              toast('已删除架构规则');
                               await loadWorkspaceAll(activeWorkspace.id);
                             }}
                           />
@@ -1815,14 +1935,8 @@ export function ProjectsPage({
               onReload={async () => {
                 await loadWorkspaceAll(activeWorkspace.id);
               }}
-              onOpenAISettings={() => {
-                setAiForm({
-                  base_url: aiSettings?.base_url || '',
-                  model: aiSettings?.model || '',
-                  api_key: '',
-                });
-                setAiModalOpen(true);
-              }}
+              onOpenAISettings={openAISettingsModal}
+              onSwitchModel={handleQuickSwitchModel}
             />
           )}
 
@@ -1844,6 +1958,7 @@ export function ProjectsPage({
                 onWorkspaceUpdated={onWorkspacesChanged}
                 initialTab={codeInitialTab}
                 initialHistoryMode={codeInitialHistoryMode}
+                initialFile={initialCodeFile}
                 hideBranchSwitcher
               />
             </div>
@@ -2027,38 +2142,35 @@ export function ProjectsPage({
 
               {bindType === 'database' && (selectedResourceForBind as DatabaseConfig | null)?.kind !== 'redis' && (
                 <div>
-                  <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">默认 Schema / 租户库（可选）</label>
+                  <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">默认 Schema / 租户库</label>
                   <DatabaseTargetPicker
                     dbId={singleSelectedId}
                     dbKind={(selectedResourceForBind as DatabaseConfig | null)?.kind}
                     mode="both"
                     value={bindSchema}
                     onChange={setBindSchema}
-                    placeholder="例如：tenant_edu_01"
                   />
                 </div>
               )}
 
               {bindType === 'database' && (selectedResourceForBind as DatabaseConfig | null)?.kind === 'redis' && (
                 <div>
-                  <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">Redis Key 前缀（可选）</label>
+                  <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">Redis Key 前缀</label>
                   <RedisPrefixPicker
                     dbId={singleSelectedId}
                     value={bindKeyPrefix}
                     onChange={setBindKeyPrefix}
-                    placeholder="例如：order:*"
                   />
                 </div>
               )}
 
               {bindType === 'search' && (
                 <div>
-                  <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">默认索引 / Solr Core（可选）</label>
+                  <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">默认索引 / Solr Core</label>
                   <SearchIndexPicker
                     engineId={singleSelectedId}
                     value={bindSchema}
                     onChange={setBindSchema}
-                    placeholder="例如：books_index 或 articles_core"
                   />
                 </div>
               )}
@@ -2066,12 +2178,11 @@ export function ProjectsPage({
               {bindType === 'ssh' && (
                 <>
                   <div>
-                    <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">常用 Docker 容器名（逗号分隔）</label>
+                    <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">常用 Docker 容器（逗号分隔）</label>
                     <RemoteContainerPicker
                       serverId={singleSelectedId}
                       value={bindContainers}
                       onChange={setBindContainers}
-                      placeholder="order-api, order-worker"
                     />
                   </div>
                   <div>
@@ -2081,18 +2192,16 @@ export function ProjectsPage({
                       allowedRoots={(selectedResourceForBind as SSHHost | null)?.allowed_roots}
                       value={bindLogPaths}
                       onChange={setBindLogPaths}
-                      placeholder="/var/log/order, /srv/app/logs"
                     />
                   </div>
                 </>
               )}
 
               <div>
-                <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">备注（可选）</label>
+                <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">备注</label>
                 <input
                   value={bindNote}
                   onChange={(e) => setBindNote(e.target.value)}
-                  placeholder="自定义用途说明，例如：排查线上只读库"
                   className="field-input w-full text-[13.5px]"
                 />
               </div>
@@ -2104,13 +2213,13 @@ export function ProjectsPage({
       {/* Centered Modal: Create / Edit Cross-Agent Handoff Note */}
       <CenterModal
         open={showHandoffModal}
-        title={handoffForm.id ? '编辑现场便签' : '新增现场便签'}
+        title={handoffForm.id ? '编辑交接记录' : '新增交接记录'}
         size="md"
         onClose={() => setShowHandoffModal(false)}
         footer={
           <div className="flex justify-end gap-2">
             <SecondaryButton onClick={() => setShowHandoffModal(false)}>取消</SecondaryButton>
-            <PrimaryButton onClick={handleSaveHandoff}>保存便签</PrimaryButton>
+            <PrimaryButton onClick={handleSaveHandoff}>保存</PrimaryButton>
           </div>
         }
       >
@@ -2121,27 +2230,25 @@ export function ProjectsPage({
               <input
                 value={handoffForm.title}
                 onChange={(e) => setHandoffForm({ ...handoffForm, title: e.target.value })}
-                placeholder="例如：排查 huu-edu 租户提示词延迟"
                 className="field-input w-full"
               />
             </div>
             <div>
-              <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">绑定分支（留空全局）</label>
+              <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">关联分支</label>
               <input
                 value={handoffForm.branch}
                 onChange={(e) => setHandoffForm({ ...handoffForm, branch: e.target.value })}
-                placeholder={branchData?.current || 'main'}
+                placeholder="留空全局"
                 className="field-input w-full font-code text-[13px]"
               />
             </div>
           </div>
           <div>
-            <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">现场结论与待办（自动同步给所有接入 Agent）</label>
+            <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">交接说明</label>
             <textarea
               rows={6}
               value={handoffForm.summary}
               onChange={(e) => setHandoffForm({ ...handoffForm, summary: e.target.value })}
-              placeholder="记录已查明的根因、关键表名/日志线索、涉及文件以及下一步待办..."
               className="field-input w-full font-code text-[13px] resize-y"
             />
           </div>
@@ -2168,7 +2275,6 @@ export function ProjectsPage({
               <input
                 value={rbForm.title}
                 onChange={(e) => setRbForm({ ...rbForm, title: e.target.value })}
-                placeholder="例如：单测命令与多租户查数规范"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--input-bg)] text-[14px] outline-none"
               />
             </div>
@@ -2182,12 +2288,11 @@ export function ProjectsPage({
             </div>
           </div>
           <div>
-            <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">内容（Markdown / 纯文本）</label>
+            <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">内容 (Markdown)</label>
             <textarea
               rows={7}
               value={rbForm.content}
               onChange={(e) => setRbForm({ ...rbForm, content: e.target.value })}
-              placeholder="写下构建步骤、关键表说明、排错入口或禁止触碰的红线..."
               className="w-full p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--input-bg)] font-mono-num text-[13px] outline-none resize-y"
             />
           </div>
@@ -2217,7 +2322,6 @@ export function ProjectsPage({
               <input
                 value={svcForm.name}
                 onChange={(e) => setSvcForm({ ...svcForm, name: e.target.value })}
-                placeholder="例如：api-server"
                 className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--input-bg)] text-[14px] outline-none"
               />
             </div>
@@ -2239,27 +2343,25 @@ export function ProjectsPage({
             <input
               value={svcForm.command}
               onChange={(e) => setSvcForm({ ...svcForm, command: e.target.value })}
-              placeholder="例如：go run ./cmd/server 或 pnpm dev"
               className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--input-bg)] font-mono-num text-[13.5px] outline-none"
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">子目录（可选，相对项目根）</label>
+              <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">子目录</label>
               <LocalSubdirPicker
                 rootPath={activeWorkspace?.path}
                 value={svcForm.work_dir}
                 onChange={(v) => setSvcForm({ ...svcForm, work_dir: v })}
-                placeholder="例如：web 或 backend"
               />
             </div>
             <div>
-              <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">监听端口（可选）</label>
-              <input
-                type="number"
-                value={svcForm.port || ''}
-                onChange={(e) => setSvcForm({ ...svcForm, port: Number(e.target.value) || 0 })}
-                placeholder="8080"
+              <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">监听端口</label>
+              <NumericInput
+                value={svcForm.port}
+                onChange={(port) => setSvcForm({ ...svcForm, port })}
+                max={65535}
+                maxLength={5}
                 className="field-input w-full font-mono-num text-[13.5px]"
               />
             </div>
@@ -2297,19 +2399,18 @@ export function ProjectsPage({
             <input
               value={aiForm.model}
               onChange={(e) => setAiForm({ ...aiForm, model: e.target.value })}
-              placeholder="gpt-4o-mini / claude-sonnet-4"
               className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--input-bg)] font-mono-num text-[13px] outline-none"
             />
           </div>
           <div>
             <label className="block text-[12.5px] text-[var(--text-sub)] mb-1">
-              API Key（可选{aiSettings?.has_api_key ? ' · 已配置' : ''}）
+              API Key{aiSettings?.has_api_key ? ' · 已配置' : ''}
             </label>
             <input
               type="password"
               value={aiForm.api_key}
               onChange={(e) => setAiForm({ ...aiForm, api_key: e.target.value })}
-              placeholder={aiSettings?.has_api_key ? '留空保持不变' : '本地免鉴权可留空'}
+              placeholder={aiSettings?.has_api_key ? '留空保持不变' : undefined}
               className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--input-bg)] font-mono-num text-[13px] outline-none"
             />
           </div>
@@ -2353,19 +2454,19 @@ export function ProjectsPage({
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-2.5 font-mono-num">
               <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55">
-                <div className="text-[11px] text-[var(--text-muted)]">估算 Token</div>
+                <div className="text-[11.5px] text-[var(--text-muted)]">估算 Token</div>
                 <div className="mt-1 text-[16px] font-semibold text-[var(--accent-primary)]">
                   ~{ctxRes.est_tokens.toLocaleString()} tok
                 </div>
               </div>
               <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55">
-                <div className="text-[11px] text-[var(--text-muted)]">响应体积</div>
+                <div className="text-[11.5px] text-[var(--text-muted)]">响应体积</div>
                 <div className="mt-1 text-[16px] font-semibold text-[var(--text-main)]">
                   {(ctxRes.response_bytes / 1024).toFixed(1)} KB
                 </div>
               </div>
               <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55">
-                <div className="text-[11px] text-[var(--text-muted)]">耗时</div>
+                <div className="text-[11.5px] text-[var(--text-muted)]">耗时</div>
                 <div className="mt-1 text-[16px] font-semibold text-sky-400">{ctxRes.latency_ms} ms</div>
               </div>
             </div>
@@ -2381,7 +2482,7 @@ export function ProjectsPage({
                 待交接 {openHandoffCount}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-sub)]">
-                红线约束 {constraints.length}
+                架构规则 {constraints.length}
               </span>
             </div>
 

@@ -24,6 +24,7 @@ import {
   type ToolObservabilityReport,
 } from '../lib/api';
 import { AetherSelect, GlassCard, PayloadPreviewBlock, SegmentedTabs, SkeletonBlock, SlideDrawer, useToast } from './Primitives';
+import { AnimatedNumber } from './MotionCraft';
 
 type RangeKey = '24h' | '7d' | '30d' | '90d';
 type HeatView = 'time' | 'agent' | 'calendar';
@@ -305,13 +306,13 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
 
       {/* 5 Executive KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3.5">
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>返回载荷 Token</span>
             <Flame className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {fmtTok(sum?.total_tokens ?? 0)}
+            <AnimatedNumber value={sum?.total_tokens ?? 0} format={fmtTok} />
           </div>
           <div className="text-[11.5px] font-mono-num text-emerald-500">
             {(sum?.total_saved_tokens ?? 0) > 0
@@ -320,45 +321,47 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
           </div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>工具调用总次</span>
             <Activity className="w-3.5 h-3.5 text-indigo-400" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {sum?.total_calls ?? 0}
+            <AnimatedNumber value={sum?.total_calls ?? 0} />
           </div>
           <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
             放行率 {sum?.total_calls ? `${sum.allow_rate}%` : '—'}
           </div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>响应延迟 (P95)</span>
             <Clock className="w-3.5 h-3.5 text-amber-500" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {fmtLatency(sum?.p95_latency_ms ?? 0)}
+            <AnimatedNumber value={sum?.p95_latency_ms ?? 0} format={fmtLatency} />
           </div>
           <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
             均值 {fmtLatency(sum?.avg_latency_ms ?? 0)}
           </div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>活跃工具 / Agent</span>
             <Wrench className="w-3.5 h-3.5 text-sky-400" />
           </div>
           <div className="text-[22px] font-semibold font-mono-num text-[var(--text-main)] leading-tight">
-            {sum?.unique_tools ?? 0}{' '}
-            <span className="text-[13px] font-normal text-[var(--text-muted)]">/ {sum?.unique_agents ?? 0}</span>
+            <AnimatedNumber value={sum?.unique_tools ?? 0} />{' '}
+            <span className="text-[13px] font-normal text-[var(--text-muted)]">
+              / <AnimatedNumber value={sum?.unique_agents ?? 0} />
+            </span>
           </div>
           <div className="text-[11.5px] text-[var(--text-sub)]">穿透统计真实工具归因</div>
         </GlassCard>
 
-        <GlassCard className="p-4 space-y-1">
+        <GlassCard spotlight className="p-4 space-y-1">
           <div className="text-[12px] text-[var(--text-muted)] flex items-center justify-between">
             <span>拦截与报错</span>
             <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
@@ -368,7 +371,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
               (sum?.deny_calls ?? 0) + (sum?.error_calls ?? 0) > 0 ? 'text-rose-400' : 'text-[var(--text-main)]'
             }`}
           >
-            {(sum?.deny_calls ?? 0) + (sum?.error_calls ?? 0)}
+            <AnimatedNumber value={(sum?.deny_calls ?? 0) + (sum?.error_calls ?? 0)} />
           </div>
           <div className="text-[11.5px] font-mono-num text-[var(--text-sub)]">
             拦截 {sum?.deny_calls ?? 0} · 报错 {sum?.error_calls ?? 0}
@@ -489,7 +492,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
             </div>
 
             {/* 5-step Adaptive Heat Legend */}
-            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+            <div className="flex items-center gap-1 text-[11.5px] text-[var(--text-muted)]">
               <span>低</span>
               {([0, 1, 2, 3, 4] as const).map((lv) => (
                 <span
@@ -519,7 +522,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
               <div className="min-w-[680px] space-y-1">
                 {/* Column Header */}
                 <div className="flex items-center gap-1">
-                  <div className="w-[210px] shrink-0 text-[11px] text-[var(--text-muted)] pl-1">
+                  <div className="w-[210px] shrink-0 text-[11.5px] text-[var(--text-muted)] pl-1">
                     Top 工具（点击行钻取）
                   </div>
                   <div
@@ -535,7 +538,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                       </div>
                     ))}
                   </div>
-                  <div className="w-[68px] shrink-0 text-right text-[11px] text-[var(--text-muted)] pr-1">
+                  <div className="w-[68px] shrink-0 text-right text-[11.5px] text-[var(--text-muted)] pr-1">
                     {heatMetric === 'calls' ? '总次' : '总 Tok'}
                   </div>
                 </div>
@@ -611,7 +614,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
             <div className="overflow-x-auto pb-1">
               <div className="min-w-[660px] space-y-1.5">
                 <div className="flex items-end gap-1.5">
-                  <div className="w-[155px] shrink-0 text-[11px] text-[var(--text-muted)] pl-1">Agent 客户端</div>
+                  <div className="w-[155px] shrink-0 text-[11.5px] text-[var(--text-muted)] pl-1">Agent 客户端</div>
                   <div
                     className="flex-1 grid gap-1.5"
                     style={{ gridTemplateColumns: `repeat(${report!.matrix_agent.columns.length}, minmax(0, 1fr))` }}
@@ -626,7 +629,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                       </div>
                     ))}
                   </div>
-                  <div className="w-[68px] shrink-0 text-right text-[11px] text-[var(--text-muted)] pr-1">合计</div>
+                  <div className="w-[68px] shrink-0 text-right text-[11.5px] text-[var(--text-muted)] pr-1">合计</div>
                 </div>
 
                 {report!.matrix_agent.rows.map((row) => (
@@ -691,7 +694,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
             <div className="inline-flex gap-2 items-start min-w-full justify-between">
               <div className="flex gap-2">
                 {/* Weekday Axis */}
-                <div className="flex flex-col gap-1.5 pt-5 text-[10.5px] text-[var(--text-muted)] pr-1 select-none">
+                <div className="flex flex-col gap-1.5 pt-5 text-[11.5px] text-[var(--text-muted)] pr-1 select-none">
                   {['一', '', '三', '', '五', '', '日'].map((d, i) => (
                     <div key={i} className="h-[18px] leading-[18px] w-4 text-right">
                       {d}
@@ -813,7 +816,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                         style={{ width: `${pctBar}%`, background: barColor }}
                       />
                     </div>
-                    <div className="flex items-center justify-between text-[11px] font-mono-num text-[var(--text-muted)]">
+                    <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
                       <span>
                         {src.calls} 次 · {src.tool_count} 工具
                       </span>
@@ -874,7 +877,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
             <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">暂无匹配的工具消耗记录</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-[12.5px]">
+              <table className="data-grid-lite w-full text-left border-collapse text-[12.5px]">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)] select-none">
                     <th className="py-2 pr-3 font-medium">工具与来源</th>
@@ -883,7 +886,7 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                         { k: 'calls', label: '调用' },
                         { k: 'tokens', label: '总 Token' },
                         { k: 'avg_tokens', label: '单次均值' },
-                        { k: 'saved_tokens', label: '折叠省下' },
+                        { k: 'saved_tokens', label: '网关省流' },
                         { k: 'p95_latency_ms', label: 'P95 延迟' },
                         { k: 'error_rate', label: '异常率' },
                       ] as const
@@ -941,11 +944,26 @@ export function MCPAnalyticsView({ workspaceId }: { workspaceId: string }) {
                         <td className="py-2.5 px-2 text-right font-mono-num text-[var(--text-sub)]">
                           {fmtTok(row.avg_tokens)}
                         </td>
-                        <td className="py-2.5 px-2 text-right font-mono-num text-emerald-500">
-                          {row.saved_tokens > 0 ? `+${fmtTok(row.saved_tokens)}` : '—'}
+                        <td className="py-2.5 px-2 text-right font-mono-num">
+                          {row.saved_tokens > 0 ? (
+                            <div className="inline-flex flex-col items-end">
+                              <span className="text-emerald-500 font-medium">+{fmtTok(row.saved_tokens)}</span>
+                              <span className="text-[10px] text-emerald-500/80">
+                                -{Math.round((row.saved_tokens / Math.max(1, row.tokens + row.saved_tokens)) * 100)}%
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[var(--text-muted)]">—</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono-num text-[var(--text-sub)]">
-                          {fmtLatency(row.p95_latency_ms)}
+                          <div>{fmtLatency(row.p95_latency_ms)}</div>
+                          <div className="mt-1 h-1 w-14 ml-auto rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${row.p95_latency_ms > 500 ? 'bg-amber-500' : 'bg-sky-500/80'}`}
+                              style={{ width: `${Math.min(100, Math.max(6, Math.round((row.p95_latency_ms / 600) * 100)))}%` }}
+                            />
+                          </div>
                         </td>
                         <td className="py-2.5 pl-2 text-right font-mono-num">
                           <span className={row.error_rate > 0 ? 'text-rose-400 font-medium' : 'text-[var(--text-muted)]'}>

@@ -3,22 +3,63 @@ import { Maximize2, Minimize2, Minus, Plus, RotateCw } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 
-export function WebTerminal({ hostId, label }: { hostId: string; label: string }) {
+function readTerminalTheme() {
+  if (typeof document === 'undefined') {
+    return {
+      background: '#090b10',
+      foreground: '#e4e7ef',
+      cursor: '#38bdf8',
+      selectionBackground: 'rgba(56,189,248,0.28)',
+    };
+  }
+  const styles = getComputedStyle(document.documentElement);
+  const bg = styles.getPropertyValue('--terminal-bg').trim() || '#090b10';
+  const accent = styles.getPropertyValue('--brand-accent').trim() || styles.getPropertyValue('--accent-primary').trim() || '#38bdf8';
+  return {
+    background: bg,
+    foreground: '#e6eaf0',
+    cursor: accent,
+    selectionBackground: 'rgba(148, 163, 184, 0.28)',
+  };
+}
+
+export type WebTerminalStatus = 'connecting' | 'connected' | 'closed';
+
+export function WebTerminal({
+  hostId,
+  label,
+  visible = true,
+  onStatusChange,
+}: {
+  hostId: string;
+  label: string;
+  visible?: boolean;
+  onStatusChange?: (status: WebTerminalStatus) => void;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
 
-  const [status, setStatus] = useState<'connecting' | 'connected' | 'closed'>('connecting');
+  const [status, setStatus] = useState<WebTerminalStatus>('connecting');
   const [fullscreen, setFullscreen] = useState(false);
   const [fontSize, setFontSize] = useState(14);
   const [sessionSeq, setSessionSeq] = useState(0);
 
+  const updateStatus = (next: WebTerminalStatus) => {
+    setStatus(next);
+    onStatusChangeRef.current?.(next);
+  };
+
   const syncSize = () => {
+    const el = containerRef.current;
     const fit = fitRef.current;
     const term = termRef.current;
     const ws = wsRef.current;
-    if (!fit || !term) return;
+    if (!el || !fit || !term) return;
+    if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
     try {
       fit.fit();
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -38,12 +79,7 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
       fontSize,
       lineHeight: 1.42,
       fontFamily: 'ui-monospace, "JetBrains Mono", "Fira Code", Menlo, monospace',
-      theme: {
-        background: '#090b10',
-        foreground: '#e4e7ef',
-        cursor: '#38bdf8',
-        selectionBackground: 'rgba(56,189,248,0.28)',
-      },
+      theme: readTerminalTheme(),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -62,10 +98,10 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}/api/servers/${hostId}/pty`);
     wsRef.current = ws;
-    setStatus('connecting');
+    updateStatus('connecting');
 
     ws.onopen = () => {
-      setStatus('connected');
+      updateStatus('connected');
       syncSize();
       term.focus();
     };
@@ -75,11 +111,11 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
       }
     };
     ws.onclose = () => {
-      setStatus('closed');
+      updateStatus('closed');
       term.write('\r\n\x1b[90m[Session closed — 点击右上角「重连」重新建立连接]\x1b[0m\r\n');
     };
     ws.onerror = () => {
-      setStatus('closed');
+      updateStatus('closed');
     };
 
     const disp = term.onData((data) => {
@@ -120,12 +156,41 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
     return () => clearTimeout(t);
   }, [fullscreen]);
 
+  // Re-fit & restore focus whenever a backgrounded terminal tab becomes visible again
+  useEffect(() => {
+    if (!visible) return;
+    const raf = requestAnimationFrame(() => {
+      syncSize();
+      termRef.current?.focus();
+    });
+    const t = setTimeout(syncSize, 80);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [visible]);
+
+  // Live-sync xterm palette whenever global theme or data-palette changes without dropping SSH session
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const mo = new MutationObserver(() => {
+      if (termRef.current) {
+        termRef.current.options.theme = readTerminalTheme();
+      }
+    });
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-palette'],
+    });
+    return () => mo.disconnect();
+  }, []);
+
   return (
     <div
       className={
         fullscreen
-          ? 'fixed inset-0 z-50 bg-[#090b10] flex flex-col'
-          : 'glass-card rounded-2xl overflow-hidden flex flex-col border border-[var(--border-subtle)]'
+          ? 'fixed inset-0 z-50 bg-[var(--terminal-bg)] flex flex-col'
+          : 'glass-card rounded-2xl overflow-hidden flex flex-col flex-1 min-h-0 h-full border border-[var(--border-subtle)]'
       }
     >
       <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 flex items-center justify-between gap-3 text-[13px] font-mono-num shrink-0">
@@ -183,11 +248,11 @@ export function WebTerminal({ hostId, label }: { hostId: string; label: string }
 
       <div
         ref={containerRef}
-        className="w-full p-3.5 flex-1"
+        className="w-full p-3.5 flex-1 min-h-0"
         style={{
-          background: '#090b10',
-          height: fullscreen ? 'calc(100vh - 46px)' : 'calc(100vh - 216px)',
-          minHeight: fullscreen ? undefined : '520px',
+          background: 'var(--terminal-bg)',
+          height: fullscreen ? 'calc(100vh - 46px)' : undefined,
+          minHeight: fullscreen ? undefined : '420px',
         }}
       />
     </div>

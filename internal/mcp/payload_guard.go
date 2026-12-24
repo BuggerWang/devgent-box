@@ -19,8 +19,10 @@ const (
 	payloadPreviewMaxBytes    = 1200     // Lean preview head (~300 tokens)
 	payloadMaxCachedChunks    = 64       // Bounded in-memory slot cap
 	payloadChunkTTL           = 30 * time.Minute
-	maxSliceBytes             = 7500 // Hard byte budget per result_slice response
-	maxSingleLineBytes        = 1500 // Per-line safety cap so one huge line can never blow budget
+	maxSliceBytes             = 7500      // Default byte budget per multi-row result_slice response
+	maxSingleLineBytes        = 1500      // Default per-cell/line preview cap during multi-row browsing
+	pinpointSingleItemBytes   = 8 * 1024  // Automatic per-item budget when limit=1
+	maxFullContentBytes       = 32 * 1024 // Lossless escape-hatch budget when full_content=true
 )
 
 // A change to any scope invalidates earlier results, including aggregate
@@ -178,39 +180,164 @@ func (p *payloadStore) evictExpiredLocked() {
 	p.order = kept
 }
 
+func utf8SafeCutHead(s string, maxBytes int) int {
+	if len(s) <= maxBytes {
+		return len(s)
+	}
+	cut := maxBytes
+	for cut > 0 && (s[cut]&0xc0) == 0x80 {
+		cut--
+	}
+	return cut
+}
+
+func utf8SafeCutTail(s string, maxBytes int) int {
+	if len(s) <= maxBytes {
+		return 0
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && (s[start]&0xc0) == 0x80 {
+		start++
+	}
+	return start
+}
+
 func buildPreviewHead(full string, maxBytes int) string {
 	if len(full) <= maxBytes {
 		return full
 	}
-	cut := maxBytes
-	for cut > 0 && (full[cut]&0xc0) == 0x80 {
-		cut--
-	}
-	head := full[:cut]
+	head := full[:utf8SafeCutHead(full, maxBytes)]
 	if idx := strings.LastIndex(head, "\n"); idx > maxBytes/2 {
 		head = head[:idx]
 	}
 	return head
 }
 
-func truncateLineSafely(s string, maxBytes int) string {
-	if len(s) <= maxBytes || maxBytes <= 0 {
-		return s
+// buildSandwichPreview extracts both the leading context (45% budget) and trailing lines (55% budget)
+// in O(preview) memory without joining the full slice, ensuring tail stacktraces/panics are always visible.
+func buildSandwichPreview(lines []string, maxBytes int) string {
+	if len(lines) == 0 || maxBytes <= 0 {
+		return ""
 	}
-	cut := maxBytes
-	for cut > 0 && (s[cut]&0xc0) == 0x80 {
-		cut--
+	headBudget := (maxBytes * 45) / 100
+	tailBudget := maxBytes - headBudget - 72
+	if tailBudget < 160 {
+		return buildPreviewHead(strings.Join(lines, "\n"), maxBytes)
 	}
-	return s[:cut] + fmt.Sprintf("… [+%dB]", len(s)-cut)
+
+	var headBuf strings.Builder
+	headBuf.Grow(headBudget + 64)
+	headEnd := 0
+	for headEnd < len(lines) {
+		ln := truncateLineSafely(lines[headEnd], headBudget)
+		need := len(ln)
+		if headBuf.Len() > 0 {
+			need++
+		}
+		if headBuf.Len()+need > headBudget && headEnd > 0 {
+			break
+		}
+		if headBuf.Len() > 0 {
+			headBuf.WriteByte('\n')
+		}
+		if headBuf.Len()+len(ln) > headBudget {
+			headBuf.WriteString(ln[:utf8SafeCutHead(ln, headBudget-headBuf.Len())])
+			headEnd++
+			break
+		}
+		headBuf.WriteString(ln)
+		headEnd++
+	}
+
+	if headEnd >= len(lines) {
+		return headBuf.String()
+	}
+
+	tailStart := len(lines)
+	tailUsed := 0
+	tailParts := make([]string, 0, 16)
+	for tailStart > headEnd {
+		idx := tailStart - 1
+		ln := lines[idx]
+		if len(ln) > tailBudget {
+			ln = "…" + ln[utf8SafeCutTail(ln, tailBudget-4):]
+		}
+		need := len(ln)
+		if len(tailParts) > 0 {
+			need++
+		}
+		if tailUsed+need > tailBudget && len(tailParts) > 0 {
+			break
+		}
+		tailParts = append(tailParts, ln)
+		tailUsed += need
+		tailStart = idx
+	}
+
+	for l, r := 0, len(tailParts)-1; l < r; l, r = l+1, r-1 {
+		tailParts[l], tailParts[r] = tailParts[r], tailParts[l]
+	}
+
+	if tailStart <= headEnd {
+		return headBuf.String() + "\n" + strings.Join(tailParts, "\n")
+	}
+
+	omitted := tailStart - headEnd
+	return fmt.Sprintf(
+		"%s\n... [omitted %d middle lines (L%d..L%d)] ...\n%s",
+		headBuf.String(),
+		omitted,
+		headEnd+1,
+		tailStart,
+		strings.Join(tailParts, "\n"),
+	)
 }
 
-// maybeFoldPayload transparently folds oversized tool responses (> 8 KB) into a token-lean
-// preview envelope and caches the full text in memory for on-demand result_slice inspection.
-func (s *Server) maybeFoldPayload(token *store.TokenRecord, toolName, target string, pretty []byte) (finalText string, foldedObj any, chunkID string, savedTokens int) {
-	if s.chunks == nil || toolName == "result_slice" || len(pretty) <= payloadFoldThresholdBytes {
-		return string(pretty), nil, "", 0
+func truncateLineSafely(s string, maxBytes int) string {
+	sliced, _ := sliceWindowUTF8(s, 0, maxBytes)
+	return sliced
+}
+
+func sliceWindowUTF8(s string, byteOffset, maxBytes int) (sliced string, truncated bool) {
+	if byteOffset > 0 {
+		if byteOffset >= len(s) {
+			return "", false
+		}
+		for byteOffset < len(s) && (s[byteOffset]&0xc0) == 0x80 {
+			byteOffset++
+		}
+		s = s[byteOffset:]
 	}
-	rawText := string(pretty)
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s, false
+	}
+	cut := utf8SafeCutHead(s, maxBytes)
+	return s[:cut] + fmt.Sprintf("… [+%dB]", len(s)-cut), true
+}
+
+func resolveSliceBudgets(limit int, fullContent bool) (cellByteCap, totalByteCap int) {
+	if fullContent {
+		return maxFullContentBytes, maxFullContentBytes
+	}
+	if limit == 1 {
+		return pinpointSingleItemBytes, pinpointSingleItemBytes
+	}
+	return maxSingleLineBytes, maxSliceBytes
+}
+
+// maybeFoldPayload preserves the direct 8 KB fold entry point used by internal callers and unit tests.
+func (s *Server) maybeFoldPayload(token *store.TokenRecord, toolName, target string, pretty []byte) (finalText string, foldedObj any, chunkID string, savedTokens int) {
+	return s.foldPayloadWithThreshold(token, toolName, target, pretty, payloadFoldThresholdBytes)
+}
+
+func (s *Server) foldPayloadWithThreshold(token *store.TokenRecord, toolName, target string, rawPayload []byte, thresholdBytes int) (finalText string, foldedObj any, chunkID string, savedTokens int) {
+	if thresholdBytes <= 0 {
+		thresholdBytes = payloadFoldThresholdBytes
+	}
+	if s.chunks == nil || toolName == "result_slice" || len(rawPayload) <= thresholdBytes {
+		return string(rawPayload), nil, "", 0
+	}
+	rawText := string(rawPayload)
 	chunk := s.chunks.Put(ownerOf(token), toolName, target, rawText)
 
 	envelope := map[string]any{
@@ -221,7 +348,6 @@ func (s *Server) maybeFoldPayload(token *store.TokenRecord, toolName, target str
 	}
 
 	if len(chunk.Columns) > 0 {
-		// Tabular SQL/data preview: show columns + first up to 5 rows within payloadPreviewMaxBytes
 		sampleRows := make([][]any, 0, 5)
 		used := 0
 		for i := 0; i < len(chunk.Rows) && i < 5; i++ {
@@ -236,32 +362,27 @@ func (s *Server) maybeFoldPayload(token *store.TokenRecord, toolName, target str
 		envelope["columns"] = chunk.Columns
 		envelope["total_rows"] = len(chunk.Rows)
 		envelope["sample_rows"] = sampleRows
-		if len(chunk.TableMeta) > 0 {
-			for k, v := range chunk.TableMeta {
-				if k != "row_count" {
-					envelope[k] = v
-				}
+		for k, v := range chunk.TableMeta {
+			if k != "row_count" {
+				envelope[k] = v
 			}
 		}
 		envelope["hint"] = fmt.Sprintf(
-			"Table folded (%s, %d rows -> %d sample rows). Call result_slice(chunk_id=%q, offset=0, limit=20, columns=\"col1,col2\", grep=\"...\") to inspect specific rows/columns.",
+			"Table folded (%s, %d rows -> %d sample rows). Call result_slice(chunk_id=%q, offset=0, limit=40, columns=\"col1,col2\", grep=\"...\", full_content=true) to inspect exact rows/cells.",
 			formatKB(chunk.TotalBytes), len(chunk.Rows), len(sampleRows), chunk.ID,
 		)
 	} else {
-		previewText := strings.Join(chunk.Lines, "\n")
 		envelope["mode"] = "lines"
 		envelope["total_lines"] = len(chunk.Lines)
-		envelope["preview"] = buildPreviewHead(previewText, payloadPreviewMaxBytes)
+		envelope["preview"] = buildSandwichPreview(chunk.Lines, payloadPreviewMaxBytes)
 		envelope["hint"] = fmt.Sprintf(
-			"Payload folded (%s, %d lines -> lean preview). Call result_slice(chunk_id=%q, grep=..., offset=..., limit=...) to inspect specific lines.",
+			"Payload folded (%s, %d lines -> head+tail preview). Call result_slice(chunk_id=%q, grep=..., offset=..., limit=..., full_content=true) to inspect exact lines.",
 			formatKB(chunk.TotalBytes), len(chunk.Lines), chunk.ID,
 		)
 	}
 
 	foldedBytes, _ := json.Marshal(envelope)
-	origTok := estimateTokens(len(pretty))
-	newTok := estimateTokens(len(foldedBytes))
-	saved := origTok - newTok
+	saved := estimateTokens(len(rawPayload)) - estimateTokens(len(foldedBytes))
 	if saved < 0 {
 		saved = 0
 	}
@@ -278,11 +399,13 @@ func (s *Server) registerPhase2Tools() {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"chunk_id": prop("string", "Chunk ID returned by a folded response (e.g. chk_a1b2c3d4)"),
-				"grep":     prop("string", "Optional case-insensitive substring filter across rows/lines"),
-				"columns":  prop("string", "Optional comma-separated column names to project (for tabular SQL chunks)"),
-				"offset":   prop("integer", "Starting row/line index (0-based, default 0)"),
-				"limit":    prop("integer", "Max rows/lines to return (default 40, cap 200)"),
+				"chunk_id":     prop("string", "Chunk ID returned by a folded response (e.g. chk_a1b2c3d4)"),
+				"grep":         prop("string", "Optional case-insensitive substring filter across rows/lines"),
+				"columns":      prop("string", "Optional comma-separated column names to project (for tabular SQL chunks)"),
+				"offset":       prop("integer", "Starting row/line index (0-based, default 0)"),
+				"limit":        prop("integer", "Max rows/lines to return (default 40, cap 200)"),
+				"full_content": prop("boolean", "Disable 1.5KB cell/line preview truncation to read exact large fields (up to 32KB)"),
+				"byte_offset":  prop("integer", "Optional 0-based UTF-8 byte offset within oversized cells/lines when full_content=true"),
 			},
 			"required": []string{"chunk_id"},
 		},
@@ -308,6 +431,12 @@ func (s *Server) registerPhase2Tools() {
 			if limit > 200 {
 				limit = 200
 			}
+			fullContent, _ := c.Args["full_content"].(bool)
+			byteOffset := argInt(c.Args, "byte_offset", 0)
+			if byteOffset < 0 {
+				byteOffset = 0
+			}
+			cellCap, sliceBudget := resolveSliceBudgets(limit, fullContent)
 
 			// Mode A: Columnar Table Chunk -> exact row pagination + optional column projection + byte budget
 			if len(chunk.Columns) > 0 {
@@ -354,22 +483,27 @@ func (s *Server) registerPhase2Tools() {
 
 				outRows := make([][]any, 0, end-offset)
 				usedBytes := 0
-				truncatedByBudget := false
 				actualEnd := offset
+				truncatedByBudget := false
+				truncatedCells := 0
 				for i := offset; i < end; i++ {
 					src := chunk.Rows[matchedIdx[i]]
 					proj := make([]any, len(colIndices))
 					for j, ci := range colIndices {
 						if ci < len(src) {
-							if sVal, isStr := src[ci].(string); isStr && len(sVal) > maxSingleLineBytes {
-								proj[j] = truncateLineSafely(sVal, maxSingleLineBytes)
+							if sVal, isStr := src[ci].(string); isStr && (byteOffset > 0 || len(sVal) > cellCap) {
+								sliced, wasTrunc := sliceWindowUTF8(sVal, byteOffset, cellCap)
+								proj[j] = sliced
+								if wasTrunc {
+									truncatedCells++
+								}
 							} else {
 								proj[j] = src[ci]
 							}
 						}
 					}
 					rb, _ := json.Marshal(proj)
-					if usedBytes+len(rb) > maxSliceBytes && len(outRows) > 0 {
+					if usedBytes+len(rb) > sliceBudget && len(outRows) > 0 {
 						truncatedByBudget = true
 						break
 					}
@@ -393,6 +527,10 @@ func (s *Server) registerPhase2Tools() {
 				if truncatedByBudget {
 					data["truncated_by_budget"] = true
 					data["next_offset"] = actualEnd
+				}
+				if truncatedCells > 0 {
+					data["truncated_cells"] = truncatedCells
+					data["precision_hint"] = "Large cell values were preview-capped; pass full_content=true (and byte_offset if >32KB) with limit=1..3 for exact untruncated text."
 				}
 				return ToolResult{
 					Data:           data,
@@ -426,10 +564,16 @@ func (s *Server) registerPhase2Tools() {
 			var sb strings.Builder
 			returned := 0
 			actualEnd := offset
+			truncatedLines := 0
+			truncatedByBudget := false
 			for i := offset; i < end; i++ {
-				ln := truncateLineSafely(matched[i], maxSingleLineBytes)
-				if sb.Len()+len(ln)+1 > maxSliceBytes && returned > 0 {
+				ln, wasTrunc := sliceWindowUTF8(matched[i], byteOffset, cellCap)
+				if sb.Len()+len(ln)+1 > sliceBudget && returned > 0 {
+					truncatedByBudget = true
 					break
+				}
+				if wasTrunc {
+					truncatedLines++
 				}
 				if returned > 0 {
 					sb.WriteByte('\n')
@@ -439,18 +583,27 @@ func (s *Server) registerPhase2Tools() {
 				actualEnd = i + 1
 			}
 
+			data := map[string]any{
+				"chunk_id":       chunk.ID,
+				"source_tool":    chunk.Tool,
+				"mode":           "lines",
+				"total_lines":    len(chunk.Lines),
+				"matched_lines":  totalMatched,
+				"offset":         offset,
+				"returned_lines": returned,
+				"has_more":       actualEnd < totalMatched,
+				"content":        sb.String(),
+			}
+			if truncatedByBudget {
+				data["truncated_by_budget"] = true
+				data["next_offset"] = actualEnd
+			}
+			if truncatedLines > 0 {
+				data["truncated_lines"] = truncatedLines
+				data["precision_hint"] = "Long lines were preview-capped; pass full_content=true (and byte_offset if >32KB) with limit=1..3 for exact untruncated text."
+			}
 			return ToolResult{
-				Data: map[string]any{
-					"chunk_id":       chunk.ID,
-					"source_tool":    chunk.Tool,
-					"mode":           "lines",
-					"total_lines":    len(chunk.Lines),
-					"matched_lines":  totalMatched,
-					"offset":         offset,
-					"returned_lines": returned,
-					"has_more":       actualEnd < totalMatched,
-					"content":        sb.String(),
-				},
+				Data:           data,
 				Target:         chunk.ID,
 				PrivacySummary: fmt.Sprintf("slice %d/%d lines from %s", returned, totalMatched, chunk.Tool),
 			}, nil

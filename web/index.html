@@ -5,6 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Devgent Box</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('loreline-theme') || 'dark';
+          var isLight = t === 'light' || (t === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches);
+          if (isLight) document.documentElement.classList.add('light-theme');
+          var p = localStorage.getItem('loreline-palette');
+          if (p) document.documentElement.setAttribute('data-palette', p);
+          var s = localStorage.getItem('loreline-style');
+          if (s) document.documentElement.setAttribute('data-style', s);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="aether-canvas">
     <div id="root"></div>

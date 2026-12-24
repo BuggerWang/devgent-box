@@ -30,6 +30,7 @@ func (s *Server) registerExtensionRoutes() {
 	// Local Host Filesystem Picker (safe directory browse + optional native OS picker)
 	s.mux.HandleFunc("GET /api/fs/list", s.handleFSList)
 	s.mux.HandleFunc("POST /api/fs/pick-dir", s.handleFSPickDir)
+	s.mux.HandleFunc("POST /api/fs/pick-file", s.handleFSPickFile)
 
 	// Global Shared Search Engines Pool (Elasticsearch / Solr)
 	s.mux.HandleFunc("GET /api/search-engines", s.handleListSearchEngines)
@@ -47,6 +48,7 @@ func (s *Server) registerExtensionRoutes() {
 	s.mux.HandleFunc("POST /api/workspaces/{id}/ai-analyze", s.handleProjectAIAnalyze)
 	s.mux.HandleFunc("GET /api/settings/ai", s.handleGetAISettings)
 	s.mux.HandleFunc("PUT /api/settings/ai", s.handleSaveAISettings)
+	s.mux.HandleFunc("POST /api/settings/ai/models", s.handleFetchAIModels)
 	s.mux.HandleFunc("GET /api/workspaces/{id}/runbooks", s.handleListRunbooks)
 	s.mux.HandleFunc("POST /api/workspaces/{id}/runbooks", s.handleUpsertRunbook)
 	s.mux.HandleFunc("DELETE /api/runbooks/{id}", s.handleDeleteRunbook)
@@ -68,6 +70,9 @@ func (s *Server) registerExtensionRoutes() {
 
 	// CodeGraph (Tree-sitter + FTS5), Structured SCM Diff & Feature Implementation Plans
 	s.registerCodeAndPlanRoutes()
+
+	// Orthogonal Multi-Environment Mounts, Guardrail Policy Profiles & Host Toolchains
+	s.registerEnvironmentRoutes()
 }
 
 // --- Elasticsearch / Solr Handlers ---
@@ -105,6 +110,7 @@ func (s *Server) handleCreateSearchEngine(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -130,6 +136,7 @@ func (s *Server) handleUpdateSearchEngine(w http.ResponseWriter, r *http.Request
 	if s.search != nil {
 		s.search.Invalidate(id)
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -142,6 +149,7 @@ func (s *Server) handleDeleteSearchEngine(w http.ResponseWriter, r *http.Request
 	if s.search != nil {
 		s.search.Invalidate(id)
 	}
+	s.notifyMCPCatalogChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -270,6 +278,53 @@ func (s *Server) handleSaveAISettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.store.GetAISettings(false))
+}
+
+func (s *Server) handleFetchAIModels(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		BaseURL string `json:"base_url"`
+		APIKey  string `json:"api_key"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	saved := s.store.GetAISettings(true)
+	savedBase := store.NormalizeAIBaseURL(saved.BaseURL)
+	reqBase := store.NormalizeAIBaseURL(body.BaseURL)
+	if reqBase == "" {
+		reqBase = savedBase
+	}
+	if reqBase == "" {
+		writeErr(w, http.StatusBadRequest, "请先填写 Base URL")
+		return
+	}
+
+	apiKey := strings.TrimSpace(body.APIKey)
+	// Security guard: only reuse Vault-stored API key when probing the exact saved endpoint
+	if apiKey == "" && savedBase != "" && strings.EqualFold(reqBase, savedBase) {
+		apiKey = saved.APIKey
+	}
+
+	models, err := project.FetchOpenAIModels(r.Context(), reqBase, apiKey)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	cached := false
+	if savedBase != "" && strings.EqualFold(reqBase, savedBase) && len(models) > 0 {
+		if err := s.store.SaveAIModels(models); err == nil {
+			cached = true
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models": models,
+		"count":  len(models),
+		"cached": cached,
+	})
 }
 
 func (s *Server) handleProjectAIAnalyze(w http.ResponseWriter, r *http.Request) {
@@ -460,12 +515,38 @@ func (s *Server) handleServiceLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"lines": []any{}})
 		return
 	}
-	tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
+	q := r.URL.Query()
+	tail, _ := strconv.Atoi(q.Get("tail"))
+	mode := strings.ToLower(strings.TrimSpace(q.Get("mode")))
+	levelFilter := strings.ToLower(strings.TrimSpace(q.Get("level")))
+	grep := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	id := r.PathValue("id")
-	writeJSON(w, http.StatusOK, map[string]any{
+
+	resp := map[string]any{
 		"runtime": s.runner.Status(id),
-		"lines":   s.runner.Logs(id, tail),
-	})
+	}
+	if mode == "errors" {
+		resp["error_report"] = s.runner.ErrorClusters(id, 3, 12)
+		resp["lines"] = s.runner.Logs(id, 40)
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	lines := s.runner.Logs(id, tail)
+	if levelFilter != "" || grep != "" {
+		filtered := make([]runner.LogLine, 0, len(lines))
+		for _, l := range lines {
+			if levelFilter != "" && !strings.EqualFold(l.Level, levelFilter) {
+				continue
+			}
+			if grep != "" && !strings.Contains(strings.ToLower(l.Text), grep) && !strings.Contains(strings.ToLower(l.TraceID), grep) {
+				continue
+			}
+			filtered = append(filtered, l)
+		}
+		lines = filtered
+	}
+	resp["lines"] = lines
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- Custom Agent Client Adapters & Batch Link ---

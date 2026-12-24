@@ -16,20 +16,20 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/BuggerWang/devgent-box/internal/netutil"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
 	"github.com/BuggerWang/devgent-box/internal/telemetry"
 	"github.com/BuggerWang/devgent-box/internal/vault"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
 
 const (
-	sshPoolIdleTTL       = 3 * time.Minute
-	sshMaxConcPerHost    = 6
-	sshMaxRetainedJobs   = 100
+	sshPoolIdleTTL     = 3 * time.Minute
+	sshMaxConcPerHost  = 6
+	sshMaxRetainedJobs = 100
 )
 
 // TunnelDialer decouples downstream DB/Redis/Search connectors from SSH transport details.
@@ -176,20 +176,51 @@ func (m *Manager) reapIdleLoop() {
 	}
 }
 
-// InvalidateHost closes and evicts any pooled SSH connection for hostID (e.g. after edit, delete, or ephemeral token change).
+// InvalidateHost closes and evicts any pooled SSH connection for hostID (and any jump-host children).
 func (m *Manager) InvalidateHost(hostID string) {
+	_ = m.InvalidateHostCascade(hostID)
+}
+
+// InvalidateHostCascade evicts hostID plus any descendant SSH hosts whose JumpHostID
+// transitively chains through hostID, returning all affected host IDs so downstream
+// DB/Redis/Search tunnel pools can evict stale sockets atomically.
+func (m *Manager) InvalidateHostCascade(hostID string) []string {
 	if hostID == "" {
-		return
+		return nil
 	}
+	affected := map[string]bool{hostID: true}
+	if m.store != nil {
+		if hosts, err := m.store.ListSSHHosts(""); err == nil {
+			changed := true
+			for changed {
+				changed = false
+				for _, h := range hosts {
+					if h.JumpHostID != "" && affected[h.JumpHostID] && !affected[h.ID] {
+						affected[h.ID] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+
+	out := make([]string, 0, len(affected))
 	m.poolMu.Lock()
-	if entry, ok := m.pool[hostID]; ok {
-		_ = entry.handle.forceClose()
-		delete(m.pool, hostID)
+	for id := range affected {
+		out = append(out, id)
+		if entry, ok := m.pool[id]; ok {
+			_ = entry.handle.forceClose()
+			delete(m.pool, id)
+		}
 	}
 	m.poolMu.Unlock()
+
 	m.mu.Lock()
-	delete(m.metricLast, hostID)
+	for id := range affected {
+		delete(m.metricLast, id)
+	}
 	m.mu.Unlock()
+	return out
 }
 
 func (m *Manager) acquireSlot(ctx context.Context, hostKey string) (func(), error) {
@@ -419,6 +450,19 @@ func (m *Manager) dialChain(ctx context.Context, host *store.SSHHost, visited ma
 	return &ClientHandle{Client: ssh.NewClient(c, chans, reqs), closers: closers}, capturedFP, nil
 }
 
+// tunnelConn wraps an ssh.Client.Dial net.Conn (*ssh.chanConn) because
+// golang.org/x/crypto/ssh's chanConn.Set{,Read,Write}Deadline always returns
+// "ssh: tcpChan: deadline not supported", which causes database drivers
+// (MySQL go-sql-driver, Redis, pgx, ClickHouse, HTTP/ES, etc.) to immediately
+// fail with driver.ErrBadConn ("invalid connection") before the first packet.
+type tunnelConn struct {
+	net.Conn
+}
+
+func (c *tunnelConn) SetDeadline(_ time.Time) error      { return nil }
+func (c *tunnelConn) SetReadDeadline(_ time.Time) error  { return nil }
+func (c *tunnelConn) SetWriteDeadline(_ time.Time) error { return nil }
+
 // DialContext implements TunnelDialer so SQL DB, Redis & Search connectors reuse
 // pooled SSH jump hosts without repeating full SSH handshakes per query.
 func (m *Manager) DialContext(ctx context.Context, tunnelHostID, network, addr string) (net.Conn, error) {
@@ -443,7 +487,7 @@ func (m *Manager) DialContext(ctx context.Context, tunnelHostID, network, addr s
 			return nil, err
 		}
 	}
-	return conn, nil
+	return &tunnelConn{Conn: conn}, nil
 }
 
 func buildAuthMethods(h *store.SSHHost) ([]ssh.AuthMethod, io.Closer, error) {

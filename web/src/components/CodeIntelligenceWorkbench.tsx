@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
-  Copy,
   Database,
   GitCommitHorizontal,
+  ListTodo,
   Plus,
   Route,
   ShieldAlert,
@@ -21,7 +22,8 @@ import {
   type CodeTableImpactResult,
   type CodeTraceResult,
 } from '../lib/api';
-import { AetherSelect, AetherSwitch, useToast } from './Primitives';
+import { AetherSelect, AetherSwitch, EASE_OUT_EXPO, useToast } from './Primitives';
+import { AnimatedNumber, MorphCopyIcon } from './MotionCraft';
 
 export type WorkbenchMode = 'impact' | 'trace' | 'pack' | 'table';
 
@@ -38,11 +40,31 @@ const tierLabels: Record<string, { text: string; cls: string }> = {
   inferred: { text: '推断', cls: 'text-amber-400' },
 };
 
-const riskStyles: Record<string, { label: string; cls: string }> = {
-  critical: { label: '极高风险', cls: 'text-rose-400 border-rose-500/30 bg-rose-500/10' },
-  high: { label: '高风险', cls: 'text-amber-400 border-amber-500/30 bg-amber-500/10' },
-  medium: { label: '中风险', cls: 'text-sky-400 border-sky-500/30 bg-sky-500/10' },
-  low: { label: '低风险', cls: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' },
+const riskStyles: Record<string, { label: string; cls: string; stroke: string; glow: string }> = {
+  critical: {
+    label: '极高风险',
+    cls: 'text-rose-400 border-rose-500/30 bg-rose-500/10',
+    stroke: '#f43f5e',
+    glow: 'rgba(244,63,94,0.45)',
+  },
+  high: {
+    label: '高风险',
+    cls: 'text-amber-400 border-amber-500/30 bg-amber-500/10',
+    stroke: '#f59e0b',
+    glow: 'rgba(245,158,11,0.42)',
+  },
+  medium: {
+    label: '中风险',
+    cls: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
+    stroke: '#38bdf8',
+    glow: 'rgba(56,189,248,0.4)',
+  },
+  low: {
+    label: '低风险',
+    cls: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
+    stroke: '#10b981',
+    glow: 'rgba(16,185,129,0.4)',
+  },
 };
 
 const tableRoleLabels: Record<string, string> = {
@@ -99,7 +121,7 @@ export function ConstraintListPanel({
       setSummary('');
       setText('');
       setOpenAdd(false);
-      toast('已保存红线约束', 'ok');
+      toast('已保存约束', 'ok');
       onChanged();
     } catch (e: any) {
       toast(e?.message || '保存失败', 'err');
@@ -123,7 +145,7 @@ export function ConstraintListPanel({
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] font-semibold text-[var(--text-sub)] flex items-center gap-1.5">
           <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-          红线约束 ({constraints.length})
+          文件约束 ({constraints.length})
         </span>
         <button
           type="button"
@@ -131,7 +153,7 @@ export function ConstraintListPanel({
           className="text-[11.5px] text-[var(--accent-primary)] hover:underline flex items-center gap-1 cursor-pointer"
         >
           <Plus className="w-3 h-3" />
-          {openAdd ? '取消' : '记一条红线'}
+          {openAdd ? '取消' : '添加约束'}
         </button>
       </div>
 
@@ -140,14 +162,14 @@ export function ConstraintListPanel({
           <input
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
-            placeholder="简述职责（可选，如：订单存储层）"
+            placeholder="文件职责（可选）"
             className="w-full px-2.5 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-main)] outline-none focus:border-[var(--accent-border)]"
           />
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={2}
-            placeholder="绝对不能改坏的约束（如：禁止拼接原始 SQL；Redis 失败必须回退数据库）"
+            placeholder="约束内容"
             className="w-full px-2.5 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-main)] outline-none focus:border-[var(--accent-border)] resize-none"
           />
           <div className="flex justify-end">
@@ -164,7 +186,7 @@ export function ConstraintListPanel({
       )}
 
       {constraints.length === 0 && !openAdd ? (
-        <div className="text-[12px] text-[var(--text-muted)]">暂无绑定约束，可在改代码前记录关键不变量</div>
+        <div className="text-[12px] text-[var(--text-muted)]">暂无约束</div>
       ) : (
         <div className="space-y-1.5">
           {constraints.map((c) => (
@@ -229,6 +251,8 @@ export function CodeIntelligenceWorkbench({
   onConstraintChanged: () => void;
 }) {
   const toast = useToast();
+  const reduced = useReducedMotion();
+  const [copiedPack, setCopiedPack] = useState(false);
 
   // Impact state
   const [impact, setImpact] = useState<CodeImpactResult | null>(null);
@@ -246,6 +270,28 @@ export function CodeIntelligenceWorkbench({
   const [packSnippets, setPackSnippets] = useState(false);
   const [packRes, setPackRes] = useState<CodeContextPackResult | null>(null);
   const [packing, setPacking] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
+
+  const createTaskFromCode = async (title: string, goal: string, files: string[]) => {
+    const uniqFiles = Array.from(new Set(files.filter(Boolean))).slice(0, 15);
+    setCreatingTask(true);
+    try {
+      await api.createTask({
+        workspace_id: workspaceId,
+        repo_ids: [workspaceId],
+        title,
+        goal,
+        target_files: uniqFiles,
+        status: 'in_progress',
+        priority: 'medium',
+      });
+      toast(`已创建任务「${title}」（关联 ${uniqFiles.length} 个文件）`, 'ok');
+    } catch (e: any) {
+      toast(e?.message || '创建任务失败', 'err');
+    } finally {
+      setCreatingTask(false);
+    }
+  };
 
   // Table impact state
   const [tableInput, setTableInput] = useState('');
@@ -335,6 +381,8 @@ export function CodeIntelligenceWorkbench({
     if (!packRes) return;
     try {
       await navigator.clipboard.writeText(JSON.stringify(packRes, null, 2));
+      setCopiedPack(true);
+      setTimeout(() => setCopiedPack(false), 1500);
       toast(`已复制上下文包（约 ${packRes.estimated_tokens} tokens）`, 'ok');
     } catch {
       toast('复制失败，请检查浏览器剪贴板权限', 'err');
@@ -362,26 +410,78 @@ export function CodeIntelligenceWorkbench({
       return <div className="py-10 text-center text-[12.5px] text-[var(--text-muted)]">无法加载当前文件的影响分析</div>;
     }
     const rs = riskStyles[impact.risk_level] ?? riskStyles.low;
+    const scoreRatio = Math.max(0.02, Math.min(1, impact.risk_score / 100));
+    const gaugeR = 22;
+    const gaugeC = 2 * Math.PI * gaugeR;
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
-          <div>
-            <div className="text-[12px] text-[var(--text-muted)]">改前综合风险评估</div>
-            <div className="mt-0.5 flex items-baseline gap-2">
-              <span className="text-[22px] font-semibold font-mono-num text-[var(--text-main)]">
-                {impact.risk_score}
-              </span>
-              <span className="text-[11.5px] text-[var(--text-muted)] font-mono-num">/ 100</span>
-              <span className={`text-[11.5px] px-2 py-0.5 rounded border ${rs.cls}`}>{rs.label}</span>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
+              <svg viewBox="0 0 56 56" className="w-14 h-14 -rotate-90">
+                <circle
+                  cx="28"
+                  cy="28"
+                  r={gaugeR}
+                  fill="none"
+                  stroke="var(--border-subtle)"
+                  strokeWidth="4.5"
+                />
+                <motion.circle
+                  key={`${impact.resolved_path}-${impact.risk_score}`}
+                  cx="28"
+                  cy="28"
+                  r={gaugeR}
+                  fill="none"
+                  stroke={rs.stroke}
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                  strokeDasharray={gaugeC}
+                  initial={reduced ? { strokeDashoffset: gaugeC * (1 - scoreRatio) } : { strokeDashoffset: gaugeC }}
+                  animate={{ strokeDashoffset: gaugeC * (1 - scoreRatio) }}
+                  transition={{ duration: 0.65, ease: EASE_OUT_EXPO }}
+                  style={{ filter: `drop-shadow(0 0 5px ${rs.glow})` }}
+                />
+              </svg>
+              <div className="absolute inset-0 flex items-center justify-center">
+                <AnimatedNumber
+                  value={impact.risk_score}
+                  className="text-[15px] font-semibold font-mono-num text-[var(--text-main)]"
+                />
+              </div>
+            </div>
+            <div className="space-y-1 min-w-0">
+              <div className="text-[12px] text-[var(--text-muted)]">改前综合风险</div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className={`text-[11.5px] px-2 py-0.5 rounded border ${rs.cls}`}>{rs.label}</span>
+                <span className="text-[11px] text-[var(--text-muted)] font-mono-num">/ 100</span>
+              </div>
             </div>
           </div>
-          <div className="text-right text-[11.5px] font-mono-num text-[var(--text-sub)] space-y-0.5">
+          <div className="flex flex-col items-end gap-1.5 text-right text-[11.5px] font-mono-num text-[var(--text-sub)]">
             <div>
               直接 {impact.direct_callers} · 间接 {impact.indirect_callers}
             </div>
             <div>
               跨模块 {impact.affected_modules.length} · 测试 {impact.related_tests.length}
             </div>
+            <button
+              type="button"
+              disabled={creatingTask}
+              onClick={() => {
+                const base = selectedFilePath.split('/').pop() || selectedFilePath;
+                const files = [selectedFilePath, ...impact.impacted_files.slice(0, 10).map((f) => f.path)];
+                createTaskFromCode(
+                  `变更影响评估：${base}`,
+                  `涉及 ${impact.impacted_files.length} 个上游文件，风险分 ${impact.risk_score}/100`,
+                  files
+                );
+              }}
+              className="mt-0.5 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--accent-border)] text-[11.5px] font-sans text-[var(--text-sub)] hover:text-[var(--accent-primary)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <ListTodo className="w-3 h-3" />
+              创建任务
+            </button>
           </div>
         </div>
 
@@ -416,7 +516,7 @@ export function CodeIntelligenceWorkbench({
                     <div className="min-w-0">
                       <div className="font-code text-[12px] text-[var(--text-main)] truncate">{n.path}</div>
                       {n.via && (
-                        <div className="font-code text-[11px] text-[var(--text-muted)] truncate">经由 {n.via}</div>
+                        <div className="font-code text-[11.5px] text-[var(--text-muted)] truncate">经由 {n.via}</div>
                       )}
                     </div>
                     <div className="shrink-0 flex items-center gap-2 text-[11px] font-mono-num">
@@ -447,7 +547,7 @@ export function CodeIntelligenceWorkbench({
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] transition-colors flex items-center justify-between gap-2 text-left cursor-pointer"
                 >
                   <span className="font-code text-[11.5px] text-[var(--text-main)] truncate">{cc.path}</span>
-                  <span className="shrink-0 text-[11px] font-mono-num text-[var(--text-muted)]">
+                  <span className="shrink-0 text-[11.5px] font-mono-num text-[var(--text-muted)]">
                     同改 {cc.count} 次 · {!cc.static_edge ? '隐式耦合' : '静态关联'}
                   </span>
                 </button>
@@ -497,14 +597,14 @@ export function CodeIntelligenceWorkbench({
           <input
             value={traceSource}
             onChange={(e) => setTraceSource(e.target.value)}
-            placeholder="起点文件或符号（如 HandleLogin 或 internal/api/server.go）"
+            placeholder="起点文件或符号"
             className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-code text-[var(--text-main)] outline-none focus:border-[var(--accent-border)]"
           />
           <input
             value={traceTarget}
             onChange={(e) => setTraceTarget(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && runTrace()}
-            placeholder="终点文件或符号（如 GetProjectPlan 或 internal/store/store.go）"
+            placeholder="终点文件或符号"
             className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-code text-[var(--text-main)] outline-none focus:border-[var(--accent-border)]"
           />
           <div className="flex items-center justify-between gap-2">
@@ -541,21 +641,28 @@ export function CodeIntelligenceWorkbench({
                     : '未在 5 跳内发现依赖路径'}
               </span>
               {traceRes.resolved_source && traceRes.resolved_target && (
-                <span className="font-mono-num text-[11px] text-[var(--text-muted)]">最大深度 {traceRes.max_depth}</span>
+                <span className="font-mono-num text-[11.5px] text-[var(--text-muted)]">最大深度 {traceRes.max_depth}</span>
               )}
             </div>
 
             {traceRes.paths.map((p, idx) => (
-              <div key={idx} className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)]/40 space-y-2">
+              <motion.div
+                key={idx}
+                initial={reduced ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24, delay: Math.min(idx * 0.05, 0.25), ease: EASE_OUT_EXPO }}
+                className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)]/40 space-y-2"
+              >
                 <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
                   <span>路径 #{idx + 1} · {p.length} 跳</span>
                   <span>链路最低置信度 {Math.round(p.min_confidence * 100)}%</span>
                 </div>
-                <div className="space-y-1.5">
+                <div className="relative pl-3 space-y-2 before:content-[''] before:absolute before:left-[4px] before:top-1.5 before:bottom-1.5 before:w-px before:bg-[var(--border-bright)]">
                   {p.hops.map((h, hi) => {
                     const t = tierLabels[h.tier] ?? tierLabels.inferred;
                     return (
-                      <div key={hi} className="text-[11.5px] font-code space-y-0.5">
+                      <div key={hi} className="relative text-[11.5px] font-code space-y-0.5">
+                        <span className="absolute -left-[11.5px] top-[5px] w-2 h-2 rounded-full bg-[var(--accent-primary)] ring-2 ring-[var(--bg-surface-solid)]" />
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
@@ -573,7 +680,7 @@ export function CodeIntelligenceWorkbench({
                             {h.to}
                           </button>
                         </div>
-                        <div className="text-[10.5px] font-mono-num text-[var(--text-muted)] pl-2">
+                        <div className="text-[10.5px] font-mono-num text-[var(--text-muted)] pl-1">
                           {h.kinds.map((k) => evidenceLabels[k] ?? k).join(' + ')} ·{' '}
                           <span className={t.cls}>{Math.round(h.confidence * 100)}%</span>
                         </div>
@@ -581,7 +688,7 @@ export function CodeIntelligenceWorkbench({
                     );
                   })}
                 </div>
-              </div>
+              </motion.div>
             ))}
           </div>
         )}
@@ -597,7 +704,7 @@ export function CodeIntelligenceWorkbench({
             value={packQuery}
             onChange={(e) => setPackQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && runPack()}
-            placeholder="输入任务意图或符号（如：修复 Redis 浏览大字符串截断）"
+            placeholder="任务关键词或符号..."
             className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-main)] outline-none focus:border-[var(--accent-border)]"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
@@ -640,26 +747,76 @@ export function CodeIntelligenceWorkbench({
 
         {packRes && (
           <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
-            <div className="flex items-center justify-between gap-2 text-[12px]">
-              <div className="font-mono-num text-[var(--text-sub)]">
-                {packRes.mode === 'lightweight' ? '轻量行号模式' : '代码片段模式'} · {packRes.entries.length} 文件 · 约{' '}
-                <span className="text-[var(--text-main)] font-semibold">{packRes.estimated_tokens}</span> /{' '}
-                {packRes.token_budget} tok
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
+                <div className="font-mono-num text-[var(--text-sub)]">
+                  {packRes.mode === 'lightweight' ? '轻量行号模式' : '代码片段模式'} · {packRes.entries.length} 文件 · 约{' '}
+                  <span className="text-[var(--text-main)] font-semibold">
+                    <AnimatedNumber value={packRes.estimated_tokens} />
+                  </span>{' '}
+                  / {packRes.token_budget.toLocaleString()} tok
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={creatingTask}
+                    onClick={() =>
+                      createTaskFromCode(
+                        packQuery.trim() ? `开发任务：${packQuery.trim().slice(0, 32)}` : '代码上下文任务',
+                        packQuery.trim(),
+                        packRes.entries.map((e) => e.path)
+                      )
+                    }
+                    className="px-2 py-1 rounded-md border border-[var(--border-subtle)] hover:border-[var(--accent-border)] text-[11.5px] text-[var(--text-sub)] hover:text-[var(--accent-primary)] flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <ListTodo className="w-3 h-3" />
+                    创建任务
+                  </button>
+                  <button
+                    type="button"
+                    onClick={copyPackJSON}
+                    className="px-2 py-1 rounded-md border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[11.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
+                  >
+                    <MorphCopyIcon copied={copiedPack} className="w-3 h-3" />
+                    {copiedPack ? '已复制' : '复制 JSON'}
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={copyPackJSON}
-                className="px-2 py-1 rounded-md border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[11.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-              >
-                <Copy className="w-3 h-3" />
-                复制 JSON
-              </button>
+
+              {/* EvilCharts-style Token Budget Utilization Gauge */}
+              {(() => {
+                const ratio = packRes.token_budget > 0 ? Math.min(100, Math.round((packRes.estimated_tokens / packRes.token_budget) * 100)) : 0;
+                const barCls =
+                  ratio >= 92 ? 'bg-rose-500' : ratio >= 72 ? 'bg-amber-500' : 'bg-emerald-500';
+                return (
+                  <div className="flex items-center gap-2.5">
+                    <div className="relative flex-1 h-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)]/70 overflow-hidden">
+                      <motion.div
+                        key={`${packRes.estimated_tokens}-${packRes.token_budget}`}
+                        initial={reduced ? false : { scaleX: 0 }}
+                        animate={{ scaleX: 1 }}
+                        transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+                        style={{
+                          width: `${Math.max(3, ratio)}%`,
+                          transformOrigin: 'left',
+                          backgroundImage:
+                            'repeating-linear-gradient(45deg, rgba(255,255,255,0.16) 0, rgba(255,255,255,0.16) 4px, transparent 4px, transparent 8px)',
+                        }}
+                        className={`h-full rounded-full ${barCls}`}
+                      />
+                    </div>
+                    <span className="font-mono-num text-[11px] text-[var(--text-muted)] w-12 text-right shrink-0">
+                      <AnimatedNumber value={ratio} />% 预算
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {packRes.stale_constraints ? (
               <div className="text-[11.5px] text-amber-400 flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                包含 {packRes.stale_constraints} 条已漂移红线约束，建议先核对
+                包含 {packRes.stale_constraints} 条已过期约束，建议核对
               </div>
             ) : null}
 
@@ -705,7 +862,7 @@ export function CodeIntelligenceWorkbench({
           value={tableInput}
           onChange={(e) => setTableInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && runTableLookup()}
-          placeholder="输入数据库表名（如 orders、code_rules、public.users）"
+          placeholder="表名..."
           className="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-code text-[var(--text-main)] outline-none focus:border-[var(--accent-border)]"
         />
         <button

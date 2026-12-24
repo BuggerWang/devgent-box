@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -178,4 +180,151 @@ Keep services to 1-3 realistic dev launch commands and runbooks to 1-2 high-sign
 		return AIAnalysisResult{}, fmt.Errorf("parse AI JSON output: %w", err)
 	}
 	return out, nil
+}
+
+func isNonChatUtilityModel(id string) bool {
+	lower := strings.ToLower(id)
+	for _, kw := range []string{
+		"embedding", "embed", "rerank", "bge-", "text-moderation",
+		"omni-moderation", "whisper", "tts-", "dall-e", "gpt-image",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// FetchOpenAIModels queries an OpenAI-compatible GET /models endpoint (with automatic
+// fallback to /v1/models and Ollama /api/tags when /v1 is omitted) and returns sorted model IDs.
+func FetchOpenAIModels(ctx context.Context, baseURL, apiKey string) ([]string, error) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	for _, suffix := range []string{"/chat/completions", "/models"} {
+		if strings.HasSuffix(strings.ToLower(base), suffix) {
+			base = strings.TrimRight(base[:len(base)-len(suffix)], "/")
+		}
+	}
+	if base == "" {
+		return nil, errors.New("请先填写 Base URL")
+	}
+	parsedURL, err := url.Parse(base)
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+		return nil, errors.New("无效的 Base URL，请以 http:// 或 https:// 开头")
+	}
+
+	candidates := []string{base + "/models"}
+	if !strings.HasSuffix(strings.ToLower(base), "/v1") {
+		candidates = append(candidates, base+"/v1/models", base+"/api/tags")
+	}
+
+	cli := &http.Client{Timeout: 12 * time.Second}
+	var lastErr error
+
+	for i, endpoint := range candidates {
+		rctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		req, reqErr := http.NewRequestWithContext(rctx, http.MethodGet, endpoint, nil)
+		if reqErr != nil {
+			cancel()
+			lastErr = reqErr
+			continue
+		}
+		req.Header.Set("Accept", "application/json")
+		if strings.TrimSpace(apiKey) != "" {
+			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+		}
+
+		resp, doErr := cli.Do(req)
+		if doErr != nil {
+			cancel()
+			lastErr = fmt.Errorf("连接模型接口失败: %w", doErr)
+			break
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+		_ = resp.Body.Close()
+		cancel()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+
+		if resp.StatusCode >= 400 {
+			msg := strings.TrimSpace(string(body))
+			if len(msg) > 220 {
+				msg = msg[:220] + "..."
+			}
+			lastErr = fmt.Errorf("模型接口返回 HTTP %d: %s", resp.StatusCode, msg)
+			// Only try fallback paths on 404 Not Found
+			if resp.StatusCode == http.StatusNotFound && i+1 < len(candidates) {
+				continue
+			}
+			return nil, lastErr
+		}
+
+		models := parseModelListPayload(body)
+		if len(models) > 0 {
+			return models, nil
+		}
+		if i+1 < len(candidates) {
+			continue
+		}
+		return []string{}, nil
+	}
+
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errors.New("未获取到可用模型列表")
+}
+
+func parseModelListPayload(body []byte) []string {
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+
+	var rawIDs []string
+	if err := json.Unmarshal(body, &payload); err == nil {
+		for _, item := range payload.Data {
+			rawIDs = append(rawIDs, item.ID)
+		}
+		for _, item := range payload.Models {
+			if strings.TrimSpace(item.ID) != "" {
+				rawIDs = append(rawIDs, item.ID)
+			} else if strings.TrimSpace(item.Name) != "" {
+				rawIDs = append(rawIDs, item.Name)
+			}
+		}
+	}
+
+	seen := make(map[string]struct{}, len(rawIDs))
+	chatModels := make([]string, 0, len(rawIDs))
+	utilityModels := make([]string, 0)
+	for _, raw := range rawIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		if isNonChatUtilityModel(id) {
+			utilityModels = append(utilityModels, id)
+		} else {
+			chatModels = append(chatModels, id)
+		}
+	}
+
+	sort.Slice(chatModels, func(i, j int) bool {
+		return strings.ToLower(chatModels[i]) < strings.ToLower(chatModels[j])
+	})
+	sort.Slice(utilityModels, func(i, j int) bool {
+		return strings.ToLower(utilityModels[i]) < strings.ToLower(utilityModels[j])
+	})
+	return append(chatModels, utilityModels...)
 }

@@ -120,7 +120,7 @@ export function LiveActivityHUD({
                 <Activity className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                 <span className="text-[12.5px] font-semibold">实时执行 HUD</span>
               </div>
-              <div className="flex items-center gap-2 text-[11px] font-mono-num text-[var(--text-muted)]">
+              <div className="flex items-center gap-2 text-[11.5px] font-mono-num text-[var(--text-muted)]">
                 <span>{sessionCalls} 次调用</span>
                 <span>·</span>
                 <span>≈{fmtTok(sessionTokens)} tok</span>

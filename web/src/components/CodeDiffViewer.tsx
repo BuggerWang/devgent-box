@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
   ChevronRight,
   Columns2,
-  Copy,
   FileCode2,
   History,
   Network,
@@ -13,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { DiffFile, DiffHunk, DiffLine, StructuredDiff } from '../lib/api';
 import { useToast } from './Primitives';
+import { AnimatedNumber, MorphCopyIcon, SlidingPill } from './MotionCraft';
 
 interface WordSegment {
   text: string;
@@ -250,6 +249,7 @@ export function CodeDiffViewer({
   const toast = useToast();
   const [mode, setMode] = useState<'split' | 'unified'>(defaultMode);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [copiedPathKey, setCopiedPathKey] = useState('');
   const fileRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const files = diff?.files ?? [];
@@ -332,37 +332,49 @@ export function CodeDiffViewer({
 
         <div className="flex items-center gap-2 shrink-0">
           <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] text-[12px] font-mono-num">
-            <span className="text-[var(--text-sub)]">{diff.total_files} 文件</span>
-            <span className="text-emerald-500 font-semibold">+{diff.total_added}</span>
-            <span className="text-rose-500 font-semibold">-{diff.total_deleted}</span>
+            <span className="text-[var(--text-sub)]">
+              <AnimatedNumber value={diff.total_files} /> 文件
+            </span>
+            <span className="text-emerald-500 font-semibold">
+              +<AnimatedNumber value={diff.total_added} />
+            </span>
+            <span className="text-rose-500 font-semibold">
+              -<AnimatedNumber value={diff.total_deleted} />
+            </span>
           </div>
 
           <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--pill-bg)] border border-[var(--border-subtle)]">
             <button
               type="button"
               onClick={() => setMode('split')}
-              className={`px-2.5 py-1 rounded-md text-[12px] font-medium flex items-center gap-1 transition cursor-pointer ${
+              className={`relative px-2.5 py-1 rounded-md text-[12px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                 mode === 'split'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                  ? 'text-[var(--text-main)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
               }`}
               title="左右分栏对比"
             >
-              <Columns2 className="w-3.5 h-3.5" />
-              分栏
+              {mode === 'split' && (
+                <SlidingPill layoutId="diff-view-mode-pill" className="bg-[var(--bg-surface)] shadow-xs" />
+              )}
+              <Columns2 className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">分栏</span>
             </button>
             <button
               type="button"
               onClick={() => setMode('unified')}
-              className={`px-2.5 py-1 rounded-md text-[12px] font-medium flex items-center gap-1 transition cursor-pointer ${
+              className={`relative px-2.5 py-1 rounded-md text-[12px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                 mode === 'unified'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-main)] shadow-xs'
+                  ? 'text-[var(--text-main)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
               }`}
               title="单栏统一视图"
             >
-              <Rows2 className="w-3.5 h-3.5" />
-              统一
+              {mode === 'unified' && (
+                <SlidingPill layoutId="diff-view-mode-pill" className="bg-[var(--bg-surface)] shadow-xs" />
+              )}
+              <Rows2 className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">统一</span>
             </button>
           </div>
 
@@ -433,11 +445,11 @@ export function CodeDiffViewer({
                   onClick={() => setCollapsed((p) => ({ ...p, [key]: !p[key] }))}
                   className="min-w-0 flex-1 flex items-center gap-2 text-left cursor-pointer"
                 >
-                  {isCollapsed ? (
-                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                  )}
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+                      isCollapsed ? '' : 'rotate-90'
+                    }`}
+                  />
                   <span className={`font-code text-[10.5px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${st.cls}`}>
                     {st.code}
                   </span>
@@ -456,12 +468,12 @@ export function CodeDiffViewer({
                     )}
                   </span>
                   {file.untracked && (
-                    <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-500 shrink-0">
+                    <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-500 shrink-0">
                       未跟踪
                     </span>
                   )}
                   {file.binary && (
-                    <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] shrink-0">
+                    <span className="text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-muted)] shrink-0">
                       二进制
                     </span>
                   )}
@@ -475,12 +487,14 @@ export function CodeDiffViewer({
                     type="button"
                     onClick={() => {
                       navigator.clipboard?.writeText(key);
+                      setCopiedPathKey(key);
+                      setTimeout(() => setCopiedPathKey((cur) => (cur === key ? '' : cur)), 1400);
                       toast('已复制文件路径');
                     }}
                     className="p-1 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
                     title="复制路径"
                   >
-                    <Copy className="w-3.5 h-3.5" />
+                    <MorphCopyIcon copied={copiedPathKey === key} className="w-3.5 h-3.5" />
                   </button>
 
                   {onInspectFileGraph && file.status !== 'deleted' && (

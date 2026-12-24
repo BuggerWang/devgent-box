@@ -22,6 +22,7 @@ import (
 	sshconn "github.com/BuggerWang/devgent-box/internal/connectors/ssh"
 	"github.com/BuggerWang/devgent-box/internal/engine/codegraph"
 	"github.com/BuggerWang/devgent-box/internal/engine/envvault"
+	"github.com/BuggerWang/devgent-box/internal/engine/memory"
 	"github.com/BuggerWang/devgent-box/internal/engine/runner"
 	"github.com/BuggerWang/devgent-box/internal/engine/scm"
 	"github.com/BuggerWang/devgent-box/internal/mcp"
@@ -237,18 +238,55 @@ func runServe(args []string, hasConsole bool) {
 		fatal("Devgent Box 启动失败", fmt.Sprintf("init codegraph engine failed: %v", err))
 	}
 	defer cgDB.Close()
+	memEngine, memDB, err := memory.OpenStandalone(filepath.Join(cfg.DataDir, "memory.db"))
+	if err != nil {
+		fatal("Devgent Box 启动失败", fmt.Sprintf("init memory engine failed: %v", err))
+	}
+	defer memDB.Close()
+	memEngine.SetWorkspaceMatcher(func(workDir string) string {
+		cleanDir := filepath.Clean(strings.TrimSpace(workDir))
+		if cleanDir == "" || cleanDir == "." {
+			return ""
+		}
+		wss, err := st.ListWorkspaces()
+		if err != nil {
+			return ""
+		}
+		bestID := ""
+		bestLen := 0
+		for _, w := range wss {
+			wp := filepath.Clean(strings.TrimSpace(w.Path))
+			if wp == "" {
+				continue
+			}
+			if cleanDir == wp || strings.HasPrefix(cleanDir, wp+string(os.PathSeparator)) {
+				if len(wp) > bestLen {
+					bestLen = len(wp)
+					bestID = w.ID
+				}
+			}
+		}
+		return bestID
+	})
+	memSyncCtx, stopMemSync := context.WithCancel(context.Background())
+	defer stopMemSync()
+	memEngine.StartBackgroundSync(memSyncCtx, 45*time.Second)
+
 	envSvc := envvault.New(st)
 	mcpSrv := mcp.NewServer(st, sshMgr, dbMgr, envSvc, bus)
+	defer mcpSrv.Close()
 	mcpSrv.SetSearchManager(searchMgr)
 	mcpSrv.SetExtManager(extMgr)
 	mcpSrv.SetRunnerManager(runnerMgr)
 	mcpSrv.SetCodeGraphEngine(cgEngine)
+	mcpSrv.SetMemoryEngine(memEngine)
 	distFS, _ := webassets.DistFS()
 	apiSrv := api.NewServer(st, v, eph, sshMgr, dbMgr, envSvc, bus, mcpSrv, distFS)
 	apiSrv.SetSearchManager(searchMgr)
 	apiSrv.SetExtManager(extMgr)
 	apiSrv.SetRunnerManager(runnerMgr)
 	apiSrv.SetCodeGraphEngine(cgEngine)
+	apiSrv.SetMemoryEngine(memEngine)
 	apiSrv.SetAllowRemote(allowNonLocal)
 
 	httpSrv := &http.Server{

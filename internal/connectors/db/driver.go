@@ -290,6 +290,28 @@ func (m *Manager) InvalidateDB(dbID string) {
 	m.mu.Unlock()
 }
 
+// InvalidateByTunnelHosts closes all pooled DB/Redis/Mongo sockets dialed via any of hostIDs.
+func (m *Manager) InvalidateByTunnelHosts(hostIDs []string) {
+	if m.pools == nil || len(hostIDs) == 0 {
+		return
+	}
+	evictedDBs := m.pools.InvalidateByTunnelHosts(hostIDs)
+	if len(evictedDBs) == 0 {
+		return
+	}
+	m.mu.Lock()
+	for _, dbID := range evictedDBs {
+		prefix := dbID + ":"
+		for k := range m.dbMetricLast {
+			if k == dbID || strings.HasPrefix(k, prefix) {
+				delete(m.dbMetricLast, k)
+			}
+		}
+		delete(m.redisMetricLast, dbID)
+	}
+	m.mu.Unlock()
+}
+
 func (m *Manager) SetCache(c MetadataCache) {
 	m.cache = c
 }

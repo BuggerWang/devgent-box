@@ -25,10 +25,10 @@ import (
 )
 
 const (
-	searchPoolIdleTTL   = 5 * time.Minute
-	searchMaxConc       = 6
-	searchMaxBodyBytes  = 1 * 1024 * 1024 // 1MB response cap
-	searchHardMaxRows   = 100
+	searchPoolIdleTTL  = 5 * time.Minute
+	searchMaxConc      = 6
+	searchMaxBodyBytes = 1 * 1024 * 1024 // 1MB response cap
+	searchHardMaxRows  = 100
 )
 
 type TunnelDialer interface {
@@ -95,6 +95,7 @@ type QueryResult struct {
 type pooledHTTP struct {
 	client   *http.Client
 	id       string
+	tunnelID string
 	lastUsed time.Time
 }
 
@@ -139,6 +140,26 @@ func (m *Manager) Invalidate(engineID string) {
 	defer m.mu.Unlock()
 	for k, p := range m.pools {
 		if p.id == engineID {
+			p.client.CloseIdleConnections()
+			delete(m.pools, k)
+		}
+	}
+}
+
+func (m *Manager) InvalidateByTunnelHosts(hostIDs []string) {
+	if len(hostIDs) == 0 {
+		return
+	}
+	targets := make(map[string]bool, len(hostIDs))
+	for _, id := range hostIDs {
+		if id != "" {
+			targets[id] = true
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, p := range m.pools {
+		if targets[p.tunnelID] {
 			p.client.CloseIdleConnections()
 			delete(m.pools, k)
 		}
@@ -235,7 +256,7 @@ func (m *Manager) getClient(cfg *store.SearchEngine) (*http.Client, func()) {
 		cli.CloseIdleConnections()
 		return existing.client, func() {}
 	}
-	m.pools[sig] = &pooledHTTP{client: cli, id: cfg.ID, lastUsed: time.Now()}
+	m.pools[sig] = &pooledHTTP{client: cli, id: cfg.ID, tunnelID: cfg.TunnelHostID, lastUsed: time.Now()}
 	m.mu.Unlock()
 	return cli, func() {}
 }
