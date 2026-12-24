@@ -111,7 +111,13 @@ func EnrichSelfHealingError(toolName string, args map[string]any, err error, den
 	}
 	low := strings.ToLower(msg)
 	switch {
-	case denied && (strings.Contains(low, "read-only") || strings.Contains(low, "readonly") || strings.Contains(low, "只读") || strings.Contains(low, "blocked") || strings.Contains(low, "forbid") || strings.Contains(low, "guardrail") || strings.Contains(low, "护栏")):
+	case strings.Contains(low, "only insert / update / delete"):
+		return msg + "\n[HINT] db_execute accepts write SQL (INSERT/UPDATE/DELETE/CREATE/ALTER). Use db(action=\"query\") or db_query for SELECT."
+	case strings.Contains(low, "without a where clause"):
+		return msg + "\n[HINT] Add an explicit WHERE clause before retrying UPDATE/DELETE."
+	case strings.Contains(low, "multiple sql statements"):
+		return msg + "\n[HINT] Pass one statement per call for read queries, or pass statements[] for transactional write batches."
+	case denied && (strings.Contains(low, "read-only") || strings.Contains(low, "readonly") || strings.Contains(low, "只读") || strings.Contains(low, "guardrail") || strings.Contains(low, "护栏") || strings.Contains(low, "force_ro_tx") || strings.Contains(low, "forbid") || strings.Contains(low, "scope denies")):
 		return msg + "\n[HINT] Write/mutation is blocked by active environment or connector guardrails. Retry with a read-only query, pass env=\"local\" if a writable local sandbox exists, or ask the user to unlock write permission."
 	case denied && (strings.Contains(low, "confirm") || strings.Contains(low, "确认") || strings.Contains(low, "approval")):
 		return msg + "\n[HINT] This action requires interactive human confirmation in active environment policy. Present the exact command/SQL to the user instead of retrying automatically."

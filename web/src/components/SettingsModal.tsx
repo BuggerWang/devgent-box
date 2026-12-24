@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, type AISettings, type AuditStorageStats, type ModuleID, type ModulesSnapshot } from '../lib/api';
+import { useI18n, type Locale } from '../lib/i18n';
 import { TAB_LABELS } from '../modules/registry';
 import { useAmbientFXMode, type AmbientFXMode } from './AmbientEffect';
 import {
@@ -223,6 +224,7 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const toast = useToast();
+  const { locale, setLocale, t, tx } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [ambientFX, setAmbientFX] = useAmbientFXMode();
   const [modulesState, setModulesState] = useState<ModulesSnapshot | null>(moduleSnapshot ?? null);
@@ -470,17 +472,17 @@ export function SettingsModal({
   };
 
   const navItems: { id: SettingsTab; label: string; icon: typeof Palette }[] = [
-    { id: 'appearance', label: '外观', icon: Palette },
-    { id: 'modules', label: '功能模块', icon: Blocks },
-    { id: 'ai', label: 'AI 模型', icon: Sparkles },
-    { id: 'storage', label: '存储清理', icon: HardDrive },
-    { id: 'about', label: '关于与网关', icon: Info },
+    { id: 'appearance', label: t('settings.tab.appearance'), icon: Palette },
+    { id: 'modules', label: tx('功能模块', 'Modules'), icon: Blocks },
+    { id: 'ai', label: t('settings.tab.ai'), icon: Sparkles },
+    { id: 'storage', label: tx('存储清理', 'Storage'), icon: HardDrive },
+    { id: 'about', label: tx('关于与网关', 'About & Gateway'), icon: Info },
   ];
 
   return (
     <CenterModal
       open={open}
-      title="设置"
+      title={t('settings.title')}
       size="lg"
       onClose={onClose}
       footer={
@@ -488,19 +490,23 @@ export function SettingsModal({
           <div className="flex items-center justify-between gap-3 min-h-[36px]">
             <span className="text-[12px] text-[var(--text-muted)] truncate min-w-0">
               {aiSettings?.base_url
-                ? `${aiSettings.model || '已配置'}${(aiSettings.models?.length ?? 0) > 0 ? ` · ${aiSettings.models!.length} 个模型` : ''}`
+                ? `${aiSettings.model || tx('已配置', 'Configured')}${
+                    (aiSettings.models?.length ?? 0) > 0
+                      ? ` · ${aiSettings.models!.length} ${tx('个模型', 'models')}`
+                      : ''
+                  }`
                 : ''}
             </span>
             <div className="flex items-center gap-2 shrink-0">
-              <SecondaryButton onClick={onClose}>关闭</SecondaryButton>
+              <SecondaryButton onClick={onClose}>{t('shell.close')}</SecondaryButton>
               <PrimaryButton onClick={handleSaveAI} disabled={aiSaving}>
-                {aiSaving ? '保存中...' : '保存配置'}
+                {aiSaving ? tx('保存中...', 'Saving...') : tx('保存配置', 'Save Settings')}
               </PrimaryButton>
             </div>
           </div>
         ) : (
           <div className="flex items-center justify-end min-h-[36px]">
-            <SecondaryButton onClick={onClose}>关闭</SecondaryButton>
+            <SecondaryButton onClick={onClose}>{t('shell.close')}</SecondaryButton>
           </div>
         )
       }
@@ -546,14 +552,27 @@ export function SettingsModal({
           {tab === 'appearance' && (
             <>
               <div className="space-y-2.5">
-                <div className="text-[13px] font-semibold text-[var(--text-main)]">显示模式</div>
+                <div className="text-[13px] font-semibold text-[var(--text-main)]">{t('settings.language')}</div>
+                <SegmentedTabs<Locale>
+                  value={locale}
+                  onChange={setLocale}
+                  items={[
+                    { id: 'zh', label: '简体中文' },
+                    { id: 'en', label: 'English' },
+                  ]}
+                />
+                <div className="text-[12px] text-[var(--text-muted)]">{t('settings.languageHint')}</div>
+              </div>
+
+              <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
+                <div className="pt-3 text-[13px] font-semibold text-[var(--text-main)]">{t('settings.themeMode')}</div>
                 <SegmentedTabs
                   value={themeMode}
                   onChange={onChangeThemeMode}
                   items={[
-                    { id: 'dark', label: '暗色' },
-                    { id: 'light', label: '亮色' },
-                    { id: 'system', label: '跟随系统' },
+                    { id: 'dark', label: t('settings.theme.dark') },
+                    { id: 'light', label: t('settings.theme.light') },
+                    { id: 'system', label: t('settings.theme.system') },
                   ]}
                 />
                 <div className="flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
@@ -566,15 +585,21 @@ export function SettingsModal({
                   )}
                   <span>
                     {themeMode === 'system'
-                      ? `当前随系统自动切换为${resolvedLight ? '亮色' : '暗色'}`
-                      : `当前使用${resolvedLight ? '亮色' : '暗色'}模式`}
+                      ? tx(
+                          `当前随系统自动切换为${resolvedLight ? '亮色' : '暗色'}`,
+                          `Following system (${resolvedLight ? 'Light' : 'Dark'})`
+                        )
+                      : tx(
+                          `当前使用${resolvedLight ? '亮色' : '暗色'}模式`,
+                          `Using ${resolvedLight ? 'Light' : 'Dark'} mode`
+                        )}
                   </span>
                 </div>
               </div>
 
               <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
                 <div className="pt-3">
-                  <span className="text-[13px] font-semibold text-[var(--text-main)]">界面风格</span>
+                  <span className="text-[13px] font-semibold text-[var(--text-main)]">{t('settings.uiStyle')}</span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {UI_STYLES.map((st) => {

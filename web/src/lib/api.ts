@@ -1630,9 +1630,9 @@ export const api = {
     const q = qs.toString();
     return req<MemorySession[]>(`/api/memory/sessions${q ? `?${q}` : ''}`);
   },
-  memorySessionMessages: (sessionId: string, limit = 200, offset = 0) =>
+  memorySessionMessages: (sessionId: string, limit = 200, offset = 0, order: 'asc' | 'desc' = 'desc') =>
     req<{ session: MemorySession; messages: MemoryMessage[] }>(
-      `/api/memory/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}&offset=${offset}`
+      `/api/memory/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}&offset=${offset}&order=${order}`
     ),
   memoryToggleStar: (sessionId: string, starred: boolean) =>
     req<{ ok: boolean; starred: boolean }>(`/api/memory/sessions/${encodeURIComponent(sessionId)}/star`, {

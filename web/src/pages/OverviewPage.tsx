@@ -36,6 +36,7 @@ import { BrandMark } from '../components/BrandMark';
 import { AmbientDeckOverlay } from '../components/AmbientEffect';
 import { MCPAnalyticsView } from '../components/MCPAnalyticsView';
 import { AnimatedNumber, MorphCopyIcon, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
+import { useI18n } from '../lib/i18n';
 
 const CATEGORY_COLOR: Record<string, string> = {
   code: 'bg-indigo-500',
@@ -61,11 +62,11 @@ const CATEGORY_TO_TAB: Record<string, string> = {
   other: 'access',
 };
 
-const EXPOSURE_MODE_LABEL: Record<MCPExposureSummary['mode'], string> = {
-  compact: '领域聚合',
-  adaptive: '智能裁剪',
-  router: '极简路由',
-  full: '全量直出',
+const EXPOSURE_MODE_LABEL: Record<MCPExposureSummary['mode'], { zh: string; en: string }> = {
+  compact: { zh: '领域聚合', en: 'Compact' },
+  adaptive: { zh: '智能裁剪', en: 'Adaptive' },
+  router: { zh: '极简路由', en: 'Router' },
+  full: { zh: '全量直出', en: 'Full' },
 };
 
 function toolToTab(toolName: string): string {
@@ -493,6 +494,7 @@ export function OverviewPage({
   const [viewTab, setViewTab] = useState<'live' | 'analytics'>('live');
   const [data, setData] = useState<OverviewData | null>(null);
   const [liveLogs, setLiveLogs] = useState<AuditLog[]>([]);
+  const { locale, tx } = useI18n();
   const [runtimeAgents, setRuntimeAgents] = useState<AgentRuntimeSummary[]>([]);
   const [exposure, setExposure] = useState<MCPExposureSummary | null>(null);
   const [environments, setEnvironments] = useState<ResolvedEnvironment[]>([]);
@@ -643,7 +645,7 @@ export function OverviewPage({
   const latestWire = extractWireBadge(latest?.privacy_summary);
   const onlineAgents = runtimeAgents.filter((a) => a.online);
   const activeAgentLabel =
-    latest?.client_name || onlineAgents[0]?.client_name || runtimeAgents[0]?.client_name || '未接入';
+    latest?.client_name || onlineAgents[0]?.client_name || runtimeAgents[0]?.client_name || tx('未接入', 'Idle');
   const decisionIsDeny = latest?.status === 'deny';
   const decisionIsErr = latest?.status === 'error';
 
@@ -675,8 +677,8 @@ export function OverviewPage({
             value={viewTab}
             onChange={setViewTab}
             items={[
-              { id: 'live', label: '概览', icon: <Activity className="w-3.5 h-3.5" /> },
-              { id: 'analytics', label: '热力图与用量', icon: <BarChart3 className="w-3.5 h-3.5" /> },
+              { id: 'live', label: tx('概览', 'Overview'), icon: <Activity className="w-3.5 h-3.5" /> },
+              { id: 'analytics', label: tx('热力图与用量', 'Analytics'), icon: <BarChart3 className="w-3.5 h-3.5" /> },
             ]}
           />
         }
@@ -933,7 +935,7 @@ export function OverviewPage({
                     onClick={() => onNavigate('access')}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-[var(--border-bright)] bg-[var(--bg-subtle)]/65 text-[12.5px] text-[var(--text-sub)] hover:text-[var(--text-main)] hover:border-[var(--accent-primary)] transition-colors cursor-pointer shrink-0"
                   >
-                    <span>待命 · 接入客户端</span>
+                    <span>{tx('待命 · 接入客户端', 'Ready · Link Client')}</span>
                     <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                   </button>
                 )}
@@ -985,8 +987,8 @@ export function OverviewPage({
                     className="hover:text-[var(--text-main)] transition-colors cursor-pointer shrink-0 font-mono-num"
                   >
                     {onlineAgents.length > 0
-                      ? `${onlineAgents.length} 客户端在线`
-                      : `${runtimeAgents.length} 已接入客户端`}
+                      ? tx(`${onlineAgents.length} 客户端在线`, `${onlineAgents.length} online`)
+                      : tx(`${runtimeAgents.length} 已接入客户端`, `${runtimeAgents.length} linked`)}
                   </button>
                 </div>
               </div>
@@ -998,7 +1000,7 @@ export function OverviewPage({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)]/80 text-[12px] transition-colors cursor-pointer shrink-0"
                 >
                   <Zap className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                  <span className="font-medium text-[var(--text-main)]">{EXPOSURE_MODE_LABEL[exposure.mode]}</span>
+                  <span className="font-medium text-[var(--text-main)]">{EXPOSURE_MODE_LABEL[exposure.mode][locale]}</span>
                   <span className="font-mono-num text-[var(--text-muted)]">
                     {exposure.exposed_count}/{exposure.total_available}
                   </span>
@@ -1018,9 +1020,9 @@ export function OverviewPage({
           <div className="shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)] overflow-hidden">
             <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>MCP 调用（{range}）</span>
+                <span>{tx(`MCP 调用（${range}）`, `MCP Calls (${range})`)}</span>
                 <span className="font-mono-num text-emerald-500 font-medium">
-                  放行 <AnimatedNumber value={allowRate} />%
+                  {tx('放行', 'Allow')} <AnimatedNumber value={allowRate} />%
                 </span>
               </div>
               <div className="flex items-end justify-between gap-2">
@@ -1030,12 +1032,16 @@ export function OverviewPage({
                 <MicroSparkline buckets={ana?.buckets ?? []} stroke="var(--accent-primary)" id="calls" />
               </div>
               <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                <span>今日 <AnimatedNumber value={stats.total_today} /></span>
+                <span>
+                  {tx('今日', 'Today')} <AnimatedNumber value={stats.total_today} />
+                </span>
                 <span>
                   {(ana?.error_calls ?? 0) > 0 ? (
-                    <span className="text-amber-500">{ana?.error_calls} 异常</span>
+                    <span className="text-amber-500">
+                      {ana?.error_calls} {tx('异常', 'err')}
+                    </span>
                   ) : (
-                    '0 异常'
+                    tx('0 异常', '0 err')
                   )}
                 </span>
               </div>
@@ -1043,10 +1049,10 @@ export function OverviewPage({
 
             <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>上下文载荷</span>
+                <span>{tx('上下文载荷', 'Context Payload')}</span>
                 <span className="font-mono-num text-emerald-500 font-medium">
                   {savedPayloadTokens > 0
-                    ? `已省 ${fmtTokens(savedPayloadTokens)}`
+                    ? `${tx('已省', 'Saved')} ${fmtTokens(savedPayloadTokens)}`
                     : schemaSavePct > 0
                     ? `Schema -${schemaSavePct}%`
                     : `${((ana?.total_bytes ?? 0) / 1024).toFixed(1)} KB`}
@@ -1068,16 +1074,16 @@ export function OverviewPage({
                   onClick={() => setViewTab('analytics')}
                   className="font-sans text-[var(--accent-primary)] hover:underline cursor-pointer"
                 >
-                  明细 →
+                  {tx('明细 →', 'Details →')}
                 </button>
               </div>
             </SpotlightSurface>
 
             <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>P95 延迟</span>
+                <span>{tx('P95 延迟', 'P95 Latency')}</span>
                 <span className="font-mono-num text-sky-400 font-medium">
-                  缓存 {totalCacheOps > 0 ? `${cacheHitRate}%` : '—'}
+                  {tx('缓存', 'Cache')} {totalCacheOps > 0 ? `${cacheHitRate}%` : '—'}
                 </span>
               </div>
               <div className="flex items-end justify-between gap-2">
@@ -1085,7 +1091,7 @@ export function OverviewPage({
                   <AnimatedNumber value={ana?.p95_latency_ms ?? 0} />
                   <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">ms</span>
                 </div>
-                <div className="flex items-center gap-[3px] pb-1" title={`缓存命中率 ${cacheHitRate}%`}>
+                <div className="flex items-center gap-[3px] pb-1" title={`${tx('缓存命中率', 'Cache hit rate')} ${cacheHitRate}%`}>
                   {Array.from({ length: 8 }).map((_, idx) => {
                     const filled = totalCacheOps > 0 && idx < Math.round((cacheHitRate / 100) * 8);
                     return (
@@ -1100,26 +1106,32 @@ export function OverviewPage({
                 </div>
               </div>
               <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                <span>均值 <AnimatedNumber value={ana?.avg_latency_ms ?? 0} /> ms</span>
-                <span>命中 <AnimatedNumber value={cacheStats?.hits ?? 0} /></span>
+                <span>
+                  {tx('均值', 'Avg')} <AnimatedNumber value={ana?.avg_latency_ms ?? 0} /> ms
+                </span>
+                <span>
+                  {tx('命中', 'Hits')} <AnimatedNumber value={cacheStats?.hits ?? 0} />
+                </span>
               </div>
             </SpotlightSurface>
 
             <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>安全策略</span>
+                <span>{tx('安全策略', 'Policy & Safety')}</span>
                 <span
                   className={`font-mono-num font-medium ${
                     (ana?.deny_calls ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-500'
                   }`}
                 >
-                  {(ana?.deny_calls ?? 0) > 0 ? `${ana?.deny_calls} 拦截` : '0 拦截'}
+                  {(ana?.deny_calls ?? 0) > 0
+                    ? `${ana?.deny_calls} ${tx('拦截', 'denied')}`
+                    : tx('0 拦截', '0 denied')}
                 </span>
               </div>
               <div className="flex items-end justify-between gap-2">
                 <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
                   <AnimatedNumber value={ana?.masked_hits ?? 0} />
-                  <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">脱敏</span>
+                  <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">{tx('脱敏', 'masked')}</span>
                 </div>
                 <ShieldCheck
                   className={`w-5 h-5 shrink-0 mb-0.5 ${
@@ -1128,8 +1140,12 @@ export function OverviewPage({
                 />
               </div>
               <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                <span>只读环境 {lockedEnvCount}</span>
-                <span>令牌 {counts.active_tokens}</span>
+                <span>
+                  {tx('只读环境', 'RO Envs')} {lockedEnvCount}
+                </span>
+                <span>
+                  {tx('令牌', 'Tokens')} {counts.active_tokens}
+                </span>
               </div>
             </SpotlightSurface>
           </div>
@@ -1143,9 +1159,10 @@ export function OverviewPage({
               <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2.5">
                   <Activity className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span className="text-[14px] font-semibold text-[var(--text-main)]">调用趋势</span>
+                  <span className="text-[14px] font-semibold text-[var(--text-main)]">{tx('调用趋势', 'Call Trend')}</span>
                   <span className="font-mono-num text-[12px] text-[var(--text-muted)]">
-                    放行 {ana?.allow_calls ?? 0} · 拦截 {ana?.deny_calls ?? 0} · 异常 {ana?.error_calls ?? 0}
+                    {tx('放行', 'Allow')} {ana?.allow_calls ?? 0} · {tx('拦截', 'Deny')} {ana?.deny_calls ?? 0} ·{' '}
+                    {tx('异常', 'Err')} {ana?.error_calls ?? 0}
                   </span>
                 </div>
                 <button
@@ -1153,7 +1170,7 @@ export function OverviewPage({
                   onClick={() => setViewTab('analytics')}
                   className="text-[12px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
                 >
-                  热力图 →
+                  {tx('热力图 →', 'Heatmap →')}
                 </button>
               </div>
 
@@ -1166,18 +1183,18 @@ export function OverviewPage({
               <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/25 px-5 py-4 grid grid-cols-1 md:grid-cols-12 gap-5">
                 <div className="md:col-span-7 space-y-2.5">
                   <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span className="font-medium text-[var(--text-sub)]">高频工具</span>
+                    <span className="font-medium text-[var(--text-sub)]">{tx('高频工具', 'Top Tools')}</span>
                     <button
                       type="button"
                       onClick={() => setViewTab('analytics')}
                       className="hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
                     >
-                      排行 →
+                      {tx('排行 →', 'Rank →')}
                     </button>
                   </div>
 
                   {topTools.length === 0 ? (
-                    <div className="text-[12px] text-[var(--text-muted)] py-3">暂无数据</div>
+                    <div className="text-[12px] text-[var(--text-muted)] py-3">{tx('暂无数据', 'No data yet')}</div>
                   ) : (
                     <div className="space-y-2.5">
                       {topTools.map((t) => {
@@ -1216,18 +1233,18 @@ export function OverviewPage({
 
                 <div className="md:col-span-5 md:border-l md:border-[var(--border-subtle)] md:pl-5 space-y-2.5">
                   <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                    <span className="font-medium text-[var(--text-sub)]">客户端</span>
+                    <span className="font-medium text-[var(--text-sub)]">{tx('客户端', 'Clients')}</span>
                     <button
                       type="button"
                       onClick={() => onNavigate('access')}
                       className="hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
                     >
-                      接入 →
+                      {tx('接入 →', 'Link →')}
                     </button>
                   </div>
 
                   {runtimeAgents.length === 0 ? (
-                    <div className="text-[12px] text-[var(--text-muted)] py-3">暂无接入</div>
+                    <div className="text-[12px] text-[var(--text-muted)] py-3">{tx('暂无接入', 'No clients linked')}</div>
                   ) : (
                     <div className="space-y-1">
                       {runtimeAgents.slice(0, 4).map((ag) => (

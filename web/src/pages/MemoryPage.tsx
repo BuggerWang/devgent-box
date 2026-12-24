@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowDownWideNarrow,
   ArrowRightLeft,
+  ArrowUpNarrowWide,
   BookmarkPlus,
   Bot,
   Brain,
@@ -44,6 +46,7 @@ import {
   useToast,
 } from '../components/Primitives';
 import { AnimatedNumber, MorphCopyIcon, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
+import { useI18n } from '../lib/i18n';
 
 export type MemorySubTab = 'sessions' | 'entries';
 
@@ -83,11 +86,18 @@ const STATUS_META: Record<MemoryEntry['status'], { label: string; cls: string; r
   },
 };
 
-function fmtRelative(iso: string): string {
+function fmtRelative(iso: string, locale: 'zh' | 'en' = 'zh'): string {
   if (!iso) return '';
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso.slice(0, 10);
   const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (locale === 'en') {
+    if (diff < 60) return 'Just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}d ago`;
+    return iso.slice(0, 10);
+  }
   if (diff < 60) return '刚刚';
   if (diff < 3600) return `${Math.floor(diff / 60)}m 前`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h 前`;
@@ -125,6 +135,7 @@ export function MemoryPage({
   onNavigate: (target: string) => void;
 }) {
   const toast = useToast();
+  const { locale, t, tx } = useI18n();
   const [subTab, setSubTab] = useState<MemorySubTab>(initialSubTab);
   const [stats, setStats] = useState<MemoryStats | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -137,9 +148,10 @@ export function MemoryPage({
   const [searchHits, setSearchHits] = useState<MemorySearchHit[]>([]);
   const [searching, setSearching] = useState(false);
 
-  // Selected session detail
+  // Selected session detail (newest-first by default so latest turns appear at the top)
   const [activeSession, setActiveSession] = useState<MemorySession | null>(null);
   const [messages, setMessages] = useState<MemoryMessage[]>([]);
+  const [msgOrder, setMsgOrder] = useState<'desc' | 'asc'>('desc');
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState<number | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
@@ -208,11 +220,20 @@ export function MemoryPage({
   }, [statusFilter, kindFilter, entryQuery]);
 
   const openSession = useCallback(
-    async (sessionId: string, jumpToIdx: number | null = null) => {
+    async (sessionId: string, jumpToIdx: number | null = null, orderOverride?: 'desc' | 'asc') => {
+      const targetOrder = orderOverride ?? msgOrder;
       setLoadingMsgs(true);
       setHighlightIdx(jumpToIdx);
       try {
-        const res = await api.memorySessionMessages(sessionId, 300, 0);
+        let res = await api.memorySessionMessages(sessionId, 300, 0, targetOrder);
+        // When jumping to a search hit outside the latest/earliest 300 window, load a centered window around jumpToIdx
+        if (jumpToIdx !== null && !res.messages.some((m) => m.msg_index === jumpToIdx)) {
+          const offset = Math.max(0, jumpToIdx - 20);
+          res = await api.memorySessionMessages(sessionId, 300, offset, 'asc');
+          if (targetOrder === 'desc') {
+            res = { ...res, messages: [...res.messages].reverse() };
+          }
+        }
         setActiveSession(res.session);
         setMessages(res.messages);
         if (jumpToIdx !== null) {
@@ -221,13 +242,21 @@ export function MemoryPage({
           });
         }
       } catch (e: any) {
-        toast(e?.message || '读取会话失败', 'err');
+        toast(e?.message || tx('读取会话失败', 'Failed to load session'), 'err');
       } finally {
         setLoadingMsgs(false);
       }
     },
-    [toast]
+    [toast, msgOrder, tx]
   );
+
+  const handleToggleMsgOrder = () => {
+    const next: 'desc' | 'asc' = msgOrder === 'desc' ? 'asc' : 'desc';
+    setMsgOrder(next);
+    if (activeSession) {
+      void openSession(activeSession.id, null, next);
+    }
+  };
 
   useEffect(() => {
     loadStats();
@@ -461,13 +490,13 @@ export function MemoryPage({
             items={[
               {
                 id: 'sessions',
-                label: '会话记录',
+                label: t('memory.tab.sessions'),
                 icon: <MessageSquare className="w-3.5 h-3.5" />,
                 badge: stats ? stats.total_sessions : undefined,
               },
               {
                 id: 'entries',
-                label: '长期记忆',
+                label: t('memory.tab.entries'),
                 icon: <Brain className="w-3.5 h-3.5" />,
                 badge: stats ? stats.confirmed_count + stats.proposed_count : undefined,
               },
@@ -478,7 +507,8 @@ export function MemoryPage({
           <>
             {stats && (
               <span className="hidden xl:inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/75 text-[12px] font-mono-num text-[var(--text-muted)]">
-                <AnimatedNumber value={stats.total_sessions} /> 会话 · <AnimatedNumber value={stats.total_messages} /> 轮
+                <AnimatedNumber value={stats.total_sessions} /> {t('memory.sessionsUnit')} ·{' '}
+                <AnimatedNumber value={stats.total_messages} /> {t('memory.turnsUnit')}
                 {stats.proposed_count > 0 && (
                   <button
                     type="button"
@@ -488,28 +518,28 @@ export function MemoryPage({
                     }}
                     className="ml-1 px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-500 text-[11px] hover:bg-amber-500/25 transition-colors cursor-pointer"
                   >
-                    {stats.proposed_count} 待确认
+                    {stats.proposed_count} {t('memory.pendingCount')}
                   </button>
                 )}
               </span>
             )}
-            <TopbarButton onClick={() => setSourcesModalOpen(true)} title="查看本机已检测到的 Agent 采集来源">
+            <TopbarButton onClick={() => setSourcesModalOpen(true)} title={t('memory.sourcesTip')}>
               <Radar className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               <span>
-                来源 <AnimatedNumber value={detectedSourceCount} />/{stats?.sources?.length ?? 12}
+                {t('memory.sources')} <AnimatedNumber value={detectedSourceCount} />/{stats?.sources?.length ?? 12}
               </span>
             </TopbarButton>
-            <TopbarButton onClick={() => setImportModalOpen(true)} title="导入网页 AI 或 Markdown 历史对话">
+            <TopbarButton onClick={() => setImportModalOpen(true)} title={t('memory.importTip')}>
               <Upload className="w-3.5 h-3.5" />
-              <span>导入</span>
+              <span>{t('memory.import')}</span>
             </TopbarButton>
-            <TopbarButton onClick={handleSync} disabled={syncing} title="增量扫描本地各 Agent 会话目录">
+            <TopbarButton onClick={handleSync} disabled={syncing} title={t('memory.syncTip')}>
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>{syncing ? '同步中' : '同步'}</span>
+              <span>{syncing ? t('memory.syncing') : t('memory.sync')}</span>
             </TopbarButton>
             <TopbarButton primary onClick={() => openCreateEntryModal()}>
               <Plus className="w-3.5 h-3.5" />
-              <span>新建记忆</span>
+              <span>{t('memory.newEntry')}</span>
             </TopbarButton>
           </>
         }
@@ -534,7 +564,7 @@ export function MemoryPage({
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="FTS5 全文检索..."
+                    placeholder={t('memory.searchPlaceholder')}
                     className="field-input !pl-8 !pr-7 !py-1.5 !text-[12.5px]"
                   />
                   {searchQuery && (
@@ -563,7 +593,7 @@ export function MemoryPage({
                           className="bg-[var(--bg-surface-solid)] border border-[var(--pill-active-border)] shadow-xs"
                         />
                       )}
-                      <span className="relative z-10">全部</span>
+                      <span className="relative z-10">{t('memory.all')}</span>
                     </button>
                     {availableClients.map((cl) => {
                       const meta = CLIENT_META[cl];
@@ -595,7 +625,7 @@ export function MemoryPage({
                   <button
                     type="button"
                     onClick={() => setStarredOnly((v) => !v)}
-                    title="仅看星标会话"
+                    title={t('memory.starredOnly')}
                     className={`ml-auto p-1.5 rounded-lg border shrink-0 transition-colors cursor-pointer ${
                       starredOnly
                         ? 'text-amber-400 bg-amber-500/12 border-amber-500/30'
@@ -615,7 +645,7 @@ export function MemoryPage({
                       <div className="h-16 rounded-lg shimmer-skeleton" />
                     </div>
                   ) : searchHits.length === 0 ? (
-                    <div className="py-12 text-center text-[12.5px] text-[var(--text-muted)]">未命中相关对话片段</div>
+                    <div className="py-12 text-center text-[12.5px] text-[var(--text-muted)]">{t('memory.noHits')}</div>
                   ) : (
                     searchHits.map((hit) => {
                       const cMeta = CLIENT_META[hit.client];
@@ -641,7 +671,7 @@ export function MemoryPage({
                             </span>
                             <span className="text-[11px] font-code text-[var(--text-muted)] truncate">#{hit.msg_index}</span>
                             <span className="ml-auto text-[11px] text-[var(--text-muted)] shrink-0">
-                              {fmtRelative(hit.ts)}
+                              {fmtRelative(hit.ts, locale)}
                             </span>
                           </div>
                           <div className="text-[12.5px] font-medium text-[var(--text-main)] truncate">
@@ -657,9 +687,9 @@ export function MemoryPage({
                 ) : sessions.length === 0 ? (
                   <div className="py-12 px-4 text-center space-y-3">
                     <Brain className="w-7 h-7 mx-auto text-[var(--text-muted)]/60" />
-                    <div className="text-[13px] font-medium text-[var(--text-sub)]">尚未采集到本地会话</div>
+                    <div className="text-[13px] font-medium text-[var(--text-sub)]">{t('memory.noSessions')}</div>
                     <SecondaryButton onClick={handleSync} disabled={syncing} className="mx-auto">
-                      <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} /> 扫描本机来源
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} /> {t('memory.scanSources')}
                     </SecondaryButton>
                   </div>
                 ) : (
@@ -699,8 +729,11 @@ export function MemoryPage({
                           )}
                           <span className="ml-auto flex items-center gap-1.5 shrink-0 text-[11px] font-mono-num text-[var(--text-muted)]">
                             {s.starred && <Star className="w-3 h-3 text-amber-400 fill-amber-400" />}
-                            <span>{s.msg_count}轮</span>
-                            <span>{fmtRelative(s.updated_at)}</span>
+                            <span>
+                              {s.msg_count}
+                              {locale === 'en' ? 't' : '轮'}
+                            </span>
+                            <span>{fmtRelative(s.updated_at, locale)}</span>
                           </span>
                         </div>
                         <div className="text-[12.5px] font-medium text-[var(--text-main)] truncate">{s.title}</div>
@@ -750,8 +783,23 @@ export function MemoryPage({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        onClick={handleToggleMsgOrder}
+                        title={t('memory.orderTip')}
+                        className="h-[30px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+                      >
+                        {msgOrder === 'desc' ? (
+                          <ArrowDownWideNarrow className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                        ) : (
+                          <ArrowUpNarrowWide className="w-3.5 h-3.5" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {msgOrder === 'desc' ? t('memory.orderNewest') : t('memory.orderOldest')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleToggleStar(activeSession)}
-                        title={activeSession.starred ? '取消星标' : '星标置顶'}
+                        title={activeSession.starred ? t('memory.unstar') : t('memory.star')}
                         className="h-[30px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
                       >
                         <Star
@@ -764,7 +812,7 @@ export function MemoryPage({
                         className="!h-[30px] !px-2.5 !text-[12px]"
                       >
                         <ArrowRightLeft className="w-3.5 h-3.5" />
-                        {handoffLoading ? '生成中...' : '接力摘要'}
+                        {handoffLoading ? t('memory.handoffLoading') : t('memory.handoff')}
                       </SecondaryButton>
                       <PrimaryButton
                         onClick={() => handleConvertToTask(activeSession.id)}
@@ -772,7 +820,7 @@ export function MemoryPage({
                         className="!h-[30px] !px-2.5 !text-[12px]"
                       >
                         <ListTodo className="w-3.5 h-3.5" />
-                        转任务
+                        {t('memory.toTask')}
                       </PrimaryButton>
                     </div>
                   </div>
@@ -785,7 +833,7 @@ export function MemoryPage({
                         <div className="h-20 rounded-xl shimmer-skeleton" />
                       </div>
                     ) : messages.length === 0 ? (
-                      <div className="py-12 text-center text-[12.5px] text-[var(--text-muted)]">暂无可展示消息</div>
+                      <div className="py-12 text-center text-[12.5px] text-[var(--text-muted)]">{t('memory.noMessages')}</div>
                     ) : (
                       <AnimatePresence mode="wait">
                         <motion.div
@@ -828,7 +876,7 @@ export function MemoryPage({
                                     </span>
                                     <span className="font-code text-[10.5px] text-[var(--text-muted)]">#{m.msg_index}</span>
                                     {m.ts && (
-                                      <span className="text-[11px] text-[var(--text-muted)]">{fmtRelative(m.ts)}</span>
+                                      <span className="text-[11px] text-[var(--text-muted)]">{fmtRelative(m.ts, locale)}</span>
                                     )}
                                   </div>
                                   <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-1.5 transition-opacity">
@@ -842,7 +890,7 @@ export function MemoryPage({
                                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] text-[11px] text-[var(--text-sub)] hover:text-[var(--text-main)] transition cursor-pointer"
                                     >
                                       <MorphCopyIcon copied={isCopied} className="w-3 h-3" />
-                                      <span>{isCopied ? '已复制' : '复制'}</span>
+                                      <span>{isCopied ? t('shell.copied') : t('shell.copy')}</span>
                                     </button>
                                     <button
                                       type="button"
@@ -856,7 +904,7 @@ export function MemoryPage({
                                       }
                                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] bg-[var(--bg-surface-solid)] text-[11px] text-[var(--text-sub)] hover:text-[var(--accent-primary)] transition cursor-pointer"
                                     >
-                                      <BookmarkPlus className="w-3 h-3" /> 沉淀记忆
+                                      <BookmarkPlus className="w-3 h-3" /> {t('memory.saveMemory')}
                                     </button>
                                   </div>
                                 </div>

@@ -1,17 +1,26 @@
 package api
 
 import (
+	"testing"
+
 	"github.com/BuggerWang/devgent-box/internal/telemetry"
 )
 
-// notifyMCPCatalogChanged informs live connected MCP Agents (via GET /mcp SSE notifications/tools/list_changed)
-// and Web Console listeners whenever exposed assets, write-toggles, custom tools, or exposure modes change.
+// notifyMCPCatalogChanged informs live connected MCP Agents (via GET /mcp SSE notifications/tools/list_changed),
+// Web Console listeners, and (outside unit tests) refreshes linked clients' SKILL.md so asset trigger aliases stay current.
 func (s *Server) notifyMCPCatalogChanged() {
 	if s.mcpServer != nil {
 		s.mcpServer.NotifyToolsChanged()
 	}
 	if s.bus != nil {
 		s.bus.Publish(telemetry.Event{Type: "mcp_tools_changed", Payload: map[string]bool{"changed": true}})
+	}
+	if !testing.Testing() && s.linker != nil && s.store != nil {
+		skillMD := s.renderDynamicSkill()
+		customs := s.customAgentSpecs()
+		go func() {
+			_, _ = s.linker.SyncAllLinkedSkills(skillMD, customs)
+		}()
 	}
 }
 

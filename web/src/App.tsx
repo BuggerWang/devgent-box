@@ -9,6 +9,7 @@ import {
   FolderGit2,
   FolderOpen,
   KeyRound,
+  Languages,
   Layers,
   LayoutGrid,
   ListTodo,
@@ -23,6 +24,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { api, type ModulesSnapshot, type Workspace } from './lib/api';
+import { I18nProvider, useI18n, type I18nKey } from './lib/i18n';
 import { isModuleEnabled, isTabEnabled, type ShellTabID } from './modules/registry';
 import { SpotlightSurface } from './components/MotionCraft';
 import {
@@ -97,17 +99,17 @@ const VALID_TASK_FILTERS: TaskFilterView[] = ['active', 'all', 'completed', 'che
 const VALID_ACCESS_SUBS: AccessSubTab[] = ['clients', 'tokens', 'audit'];
 const VALID_EXT_SUBS: ExtSubTab[] = ['mcps', 'tools', 'playground'];
 
-const PAGE_TITLES: Record<TabID, string> = {
-  overview: '总览',
-  memory: '记忆',
-  databases: '数据库',
-  search: '检索',
-  servers: '服务器',
-  tasks: '任务',
-  projects: '代码库',
-  environments: '环境',
-  extensions: '扩展',
-  access: '接入',
+const PAGE_TITLE_KEYS: Record<TabID, I18nKey> = {
+  overview: 'nav.overview',
+  memory: 'nav.memory',
+  databases: 'nav.databases',
+  search: 'nav.search',
+  servers: 'nav.servers',
+  tasks: 'nav.tasks',
+  projects: 'nav.projects',
+  environments: 'nav.environments',
+  extensions: 'nav.extensions',
+  access: 'nav.access',
 };
 
 interface ParsedHashRoute {
@@ -139,6 +141,7 @@ function parseHashRoute(hash: string): ParsedHashRoute | null {
 
 function Shell() {
   const toast = useToast();
+  const { locale, toggleLocale, t, tx } = useI18n();
   const initialRoute = useMemo(() => (typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : null), []);
 
   const [tab, setTab] = useState<TabID>(initialRoute?.tab ?? 'overview');
@@ -391,7 +394,7 @@ function Shell() {
         items: [
           {
             id: 'overview' as TabID,
-            label: '总览',
+            label: t('nav.overview'),
             keywords: 'overview home dashboard telemetry 总览 统计 路由',
             icon: LayoutGrid,
             toneClass: 'text-sky-400',
@@ -399,7 +402,7 @@ function Shell() {
           },
           {
             id: 'memory' as TabID,
-            label: '记忆',
+            label: t('nav.memory'),
             keywords: 'memory session recall fts5 handoff claude codex antigravity pi 记忆 会话 历史 接力 决策',
             icon: Brain,
             toneClass: 'text-emerald-400',
@@ -408,11 +411,11 @@ function Shell() {
         ],
       },
       {
-        label: '资产池',
+        label: t('nav.group.assets'),
         items: [
           {
             id: 'databases' as TabID,
-            label: '数据库',
+            label: t('nav.databases'),
             keywords: 'db database sql postgres mysql clickhouse mssql oracle mongodb sqlite redis schema 数据库 缓存',
             icon: Database,
             toneClass: 'text-sky-400',
@@ -420,7 +423,7 @@ function Shell() {
           },
           {
             id: 'search' as TabID,
-            label: '检索',
+            label: t('nav.search'),
             keywords: 'search elasticsearch es solr index core mapping 检索 索引',
             icon: Search,
             toneClass: 'text-violet-400',
@@ -428,7 +431,7 @@ function Shell() {
           },
           {
             id: 'servers' as TabID,
-            label: '服务器',
+            label: t('nav.servers'),
             keywords: 'ssh server docker sftp pty terminal 服务器 容器 终端',
             icon: Server,
             toneClass: 'text-emerald-400',
@@ -438,11 +441,11 @@ function Shell() {
         ],
       },
       {
-        label: '工作区',
+        label: t('nav.group.workspace'),
         items: [
           {
             id: 'tasks' as TabID,
-            label: '任务',
+            label: t('nav.tasks'),
             keywords: 'task plan handoff checkpoint step 任务 计划 交接 步骤 进度',
             icon: ListTodo,
             toneClass: 'text-sky-400',
@@ -450,7 +453,7 @@ function Shell() {
           },
           {
             id: 'environments' as TabID,
-            label: '环境',
+            label: t('nav.environments'),
             keywords: 'environment runtime conda python jdk node go service secret env 环境 服务 变量 运行时 分支环境',
             icon: Layers,
             toneClass: 'text-teal-400',
@@ -458,7 +461,7 @@ function Shell() {
           },
           {
             id: 'projects' as TabID,
-            label: '代码库',
+            label: t('nav.projects'),
             keywords: 'repo project workspace git svn code graph rule 代码库 仓库 图谱 架构规则 文档',
             icon: FolderGit2,
             toneClass: 'text-indigo-400',
@@ -467,11 +470,11 @@ function Shell() {
         ],
       },
       {
-        label: '网关',
+        label: t('nav.group.gateway'),
         items: [
           {
             id: 'extensions' as TabID,
-            label: '扩展',
+            label: t('nav.extensions'),
             keywords: 'ext mcp upstream custom http cli tool playground 扩展 插件 自定义 工具 调试台',
             icon: Blocks,
             toneClass: 'text-amber-400',
@@ -479,7 +482,7 @@ function Shell() {
           },
           {
             id: 'access' as TabID,
-            label: '接入',
+            label: t('nav.access'),
             keywords: 'mcp token skill audit link agent 接入 审计',
             icon: ShieldCheck,
             toneClass: 'text-rose-400',
@@ -493,7 +496,7 @@ function Shell() {
         items: group.items.filter((it) => isTabEnabled(enabledModules, it.id)),
       }))
       .filter((group) => group.items.length > 0),
-    [workspaces.length, enabledModules, liveTerminalCount]
+    [workspaces.length, enabledModules, liveTerminalCount, t]
   );
 
   const cmdEntries = useMemo(() => {
@@ -501,7 +504,7 @@ function Shell() {
       g.items.map((it) => ({
         key: `nav:${it.id}`,
         label: it.label,
-        hint: '页面',
+        hint: tx('页面', 'Page'),
         keywords: it.keywords,
         icon: it.icon,
         toneClass: it.toneClass,
@@ -513,8 +516,8 @@ function Shell() {
         ? [
             {
               key: 'sub:codegraph',
-              label: '代码图谱与目录树',
-              hint: '代码库 · 代码',
+              label: tx('代码图谱与目录树', 'CodeGraph & File Tree'),
+              hint: tx('代码库 · 代码', 'Repos · Code'),
               keywords: 'code graph tree ast directory symbol 代码图谱 目录树 依赖',
               icon: Code2,
               toneClass: 'text-indigo-400',
@@ -526,8 +529,8 @@ function Shell() {
         ? [
             {
               key: 'sub:services',
-              label: '本地服务控制台',
-              hint: '环境 · 服务',
+              label: tx('本地服务控制台', 'Local Services Console'),
+              hint: tx('环境 · 服务', 'Envs · Services'),
               keywords: 'service process runner logs 本地服务 进程 日志',
               icon: Terminal,
               toneClass: 'text-emerald-400',
@@ -539,8 +542,8 @@ function Shell() {
         ? [
             {
               key: 'sub:vars',
-              label: '环境变量与密钥库',
-              hint: '环境 · 变量',
+              label: tx('环境变量与密钥库', 'Environment Vars & Vault'),
+              hint: tx('环境 · 变量', 'Envs · Vars'),
               keywords: 'env secret variable dotenv 环境变量 密钥',
               icon: KeyRound,
               toneClass: 'text-amber-400',
@@ -550,8 +553,8 @@ function Shell() {
         : []),
       {
         key: 'settings:modules',
-        label: '功能模块与角色模式',
-        hint: '设置 · 模块裁剪',
+        label: tx('功能模块与角色模式', 'Modules & Role Profiles'),
+        hint: tx('设置 · 模块裁剪', 'Settings · Modules'),
         keywords: 'module profile role assistant developer fullstack 模块 角色 按需 裁剪',
         icon: Blocks,
         toneClass: 'text-emerald-400',
@@ -561,7 +564,7 @@ function Shell() {
     const wsEntries = isModuleEnabled(enabledModules, 'code')
       ? workspaces.map((w) => ({
           key: `ws:${w.id}`,
-          label: `切换代码库：${w.name}`,
+          label: `${tx('切换代码库', 'Switch Repo')}: ${w.name}`,
           hint: w.path,
           keywords: `project workspace ${w.name.toLowerCase()} ${w.path.toLowerCase()}`,
           icon: FolderGit2,
@@ -573,7 +576,7 @@ function Shell() {
         }))
       : [];
     return [...pages, ...shortcuts, ...wsEntries];
-  }, [navGroups, workspaces, enabledModules]);
+  }, [navGroups, workspaces, enabledModules, tx]);
 
   const filteredCmds = useMemo(() => {
     const q = cmdQuery.trim().toLowerCase();
@@ -762,7 +765,7 @@ function Shell() {
           <AppTooltip
             content={
               sidebarCollapsed
-                ? `设置 · ${health?.status === 'ok' ? '运行中' : '离线'} ${
+                ? `${t('nav.settings')} · ${health?.status === 'ok' ? t('shell.running') : t('shell.offline')} ${
                     health?.version ? `v${health.version.replace(/^v/i, '')}` : ''
                   }`
                 : undefined
@@ -790,7 +793,7 @@ function Shell() {
                     />
                   )}
                 </span>
-                {!sidebarCollapsed && <span className="text-[13.5px]">设置</span>}
+                {!sidebarCollapsed && <span className="text-[13.5px]">{t('nav.settings')}</span>}
               </span>
               {!sidebarCollapsed && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-code text-[var(--text-muted)] shrink-0">
@@ -814,7 +817,7 @@ function Shell() {
           className="group/topbar h-[48px] shrink-0 px-3 sm:px-4 bg-[var(--bg-header)] flex items-center justify-between gap-2 z-10"
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1 h-full">
-            <AppTooltip content={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'} side="bottom">
+            <AppTooltip content={sidebarCollapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')} side="bottom">
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed((c) => !c)}
@@ -826,7 +829,7 @@ function Shell() {
 
             <div className="flex items-center gap-1.5 min-w-0 h-full">
               <h1 className="text-[15px] font-semibold tracking-tight text-[var(--text-main)] whitespace-nowrap">
-                {PAGE_TITLES[tab]}
+                {t(PAGE_TITLE_KEYS[tab])}
               </h1>
               {showWorkspaceCrumb && (
                 <span className="inline-flex items-center gap-1.5 group-data-[hide-crumb=true]/topbar:hidden shrink-0">
@@ -837,7 +840,7 @@ function Shell() {
                       if (tab !== 'projects') setTab('projects');
                       else setCmdOpen(true);
                     }}
-                    title={`当前工作区：${activeWs.path}`}
+                    title={`${t('shell.currentWorkspace')}: ${activeWs.path}`}
                     className="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-lg bg-[var(--bg-hover)] hover:bg-[var(--sidebar-active-bg)] text-[13px] font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer max-w-[170px]"
                   >
                     <FolderGit2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
@@ -859,14 +862,25 @@ function Shell() {
             >
               <span className="flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5" />
-                <span>快速跳转...</span>
+                <span>{t('shell.quickJump')}</span>
               </span>
               <kbd className="font-code text-[10.5px] px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
                 {shortcutLabel}
               </kbd>
             </button>
 
-            <AppTooltip content={isLight ? '切换暗色模式' : '切换亮色模式'} side="bottom">
+            <AppTooltip content={t('shell.switchLang')} side="bottom">
+              <button
+                type="button"
+                onClick={toggleLocale}
+                className="h-[30px] px-2 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/80 hover:bg-[var(--bg-surface-solid)] inline-flex items-center gap-1 text-[11.5px] font-code font-medium text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+              >
+                <Languages className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>{locale === 'zh' ? '中' : 'EN'}</span>
+              </button>
+            </AppTooltip>
+
+            <AppTooltip content={isLight ? t('shell.switchDark') : t('shell.switchLight')} side="bottom">
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -1000,7 +1014,7 @@ function Shell() {
                 <motion.div
                   role="dialog"
                   aria-modal="true"
-                  aria-label="快捷导航"
+                  aria-label={t('shell.cmdAria')}
                   initial={{ opacity: 0, scale: 0.97, y: -6 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.98, y: -4 }}
@@ -1013,7 +1027,7 @@ function Shell() {
                       ref={cmdInputRef}
                       value={cmdQuery}
                       onChange={(e) => setCmdQuery(e.target.value)}
-                      placeholder="搜索页面、任务、环境或切换代码库..."
+                      placeholder={t('shell.cmdPlaceholder')}
                       className="w-full bg-transparent text-[13.5px] text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)]"
                     />
                     <kbd className="text-[10.5px] font-mono-num px-1.5 py-0.5 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]">
@@ -1022,7 +1036,7 @@ function Shell() {
                   </div>
                   <div className="p-1.5 max-h-[340px] overflow-y-auto text-[13.5px] space-y-0.5">
                     {filteredCmds.length === 0 ? (
-                      <div className="py-6 text-center text-[12.5px] text-[var(--text-muted)]">无匹配页面或项目</div>
+                      <div className="py-6 text-center text-[12.5px] text-[var(--text-muted)]">{t('shell.cmdEmpty')}</div>
                     ) : (
                       filteredCmds.map((it, idx) => {
                         const Icon = it.icon;
@@ -1069,18 +1083,18 @@ function Shell() {
       {/* Add Project Workspace Centered Modal */}
       <CenterModal
         open={wsDrawerOpen}
-        title="添加代码库"
+        title={t('shell.addRepo')}
         onClose={() => setWsDrawerOpen(false)}
         footer={
           <div className="flex justify-end gap-2">
-            <SecondaryButton onClick={() => setWsDrawerOpen(false)}>取消</SecondaryButton>
-            <PrimaryButton onClick={createWs}>添加</PrimaryButton>
+            <SecondaryButton onClick={() => setWsDrawerOpen(false)}>{t('shell.cancel')}</SecondaryButton>
+            <PrimaryButton onClick={createWs}>{t('shell.create')}</PrimaryButton>
           </div>
         }
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">本地仓库路径</label>
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">{t('shell.repoPath')}</label>
             <div className="flex items-center gap-2">
               <input
                 value={newWsPath}
@@ -1089,16 +1103,16 @@ function Shell() {
                 className="field-input font-code flex-1"
               />
               <SecondaryButton onClick={() => setFolderPickerOpen(true)} className="shrink-0">
-                <FolderOpen className="w-4 h-4 text-indigo-400" /> 选择文件夹
+                <FolderOpen className="w-4 h-4 text-indigo-400" /> {t('shell.chooseFolder')}
               </SecondaryButton>
             </div>
           </div>
           <div>
-            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">显示名称</label>
+            <label className="block text-[12.5px] font-medium text-[var(--text-sub)] mb-1.5">{t('shell.repoName')}</label>
             <input
               value={newWsName}
               onChange={(e) => setNewWsName(e.target.value)}
-              placeholder="默认使用目录名"
+              placeholder={tx('默认使用目录名', 'Defaults to folder name')}
               className="field-input"
             />
           </div>
@@ -1188,8 +1202,10 @@ function Shell() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <Shell />
-    </ToastProvider>
+    <I18nProvider>
+      <ToastProvider>
+        <Shell />
+      </ToastProvider>
+    </I18nProvider>
   );
 }

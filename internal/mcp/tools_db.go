@@ -547,9 +547,6 @@ func (s *Server) registerDatabaseTools() {
 			rawSQL := argStr(c.Args, "sql")
 			statements := argStrSlice(c.Args, "statements")
 			schema := argStr(c.Args, "schema")
-			if len(statements) == 0 && rawSQL != "" {
-				statements = []string{rawSQL}
-			}
 			route, resolvedSchema, rErr := s.resolveSQLRoute(c, alias, database, schema)
 			cfg := route.Config
 			if rErr != nil {
@@ -558,6 +555,7 @@ func (s *Server) registerDatabaseTools() {
 				}
 				return ToolResult{Target: alias}, rErr
 			}
+			statements = policy.NormalizeWriteSQLBatch(cfg.Kind, rawSQL, statements)
 			if !c.Token.Scopes.AllowsDB(cfg.Alias) {
 				return ToolResult{Target: cfg.Alias, Denied: true}, fmt.Errorf("token scope denies database %q", cfg.Alias)
 			}

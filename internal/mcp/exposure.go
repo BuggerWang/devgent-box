@@ -388,14 +388,14 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 				// Dynamically align `db` annotations & description with actual DB write-toggle state:
 				// when ALL databases are read-only, advertise readOnlyHint=true and hide `execute`.
 				if name == "db" && !assets.HasWritableSQL {
-					entry["description"] = "Unified database & Redis read-only tool (server-side 5s timeout, auto LIMIT). action: schema | switch | describe | query | explain | redis_scan."
+					entry["description"] = "Pre-authenticated database & Redis read-only tool (5s timeout, auto row cap). Pass alias directly (no project_context needed). action: schema | switch | describe | query | explain | redis_scan."
 					entry["annotations"] = readOnlyHints("Database & Redis (Read-Only)")
 				}
 				if name == "ops" {
 					if assets.HasWritableSSH || !scopes.SSHReadOnly {
 						entry["annotations"] = writeHints("Server, Docker & File Ops", true)
 					} else {
-						entry["description"] = "Unified server, Docker & SFTP read-only diagnostics. action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | exec | job_status | service_logs."
+						entry["description"] = "Pre-authenticated SSH, Docker & SFTP read-only diagnostics. Pass host directly (no project_context needed). action: hosts | metrics | docker_ps | docker_logs | list_dir | read_file | download | exec | job_status | service_logs."
 						entry["annotations"] = readOnlyHints("Server, Docker & Service Diagnostics")
 					}
 				}
@@ -454,61 +454,163 @@ func (s *Server) listVisibleToolsFor(scopes policy.Scopes, kit string) []map[str
 	return s.listAllCandidateTools(scopes, kit, mode == "adaptive", true)
 }
 
-// BuildInitializeInstructions builds a compact, dynamic MCP 2025-03-26 `instructions` prompt
-// tailored to the active exposure mode and configured asset domains (~100-140 tokens).
+func formatAliasList(names []string, limit int) string {
+	if len(names) == 0 {
+		return ""
+	}
+	if limit <= 0 || len(names) <= limit {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s +%d", strings.Join(names[:limit], ", "), len(names)-limit)
+}
+
+// BuildInitializeInstructions compiles a compact, mode-aware MCP `instructions` prompt
+// tailored to enabled modules, scope-authorized ready assets, and active exposure mode (~75-110 tokens).
+// Follows positive-affordance routing: advertises pre-authenticated ready assets and puts
+// direct single-step calls ahead of conditional repository bootstrap.
 func (s *Server) BuildInitializeInstructions(scopes policy.Scopes, kit string) string {
 	mode := s.currentExposureMode()
 	assets := s.detectAssets()
 
-	var domains []string
-	if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
-		domains = append(domains, "Memory")
+	var ready []string
+	var sqlAliases, redisAliases, searchAliases, sshAliases, toolNames, upstreamAliases []string
+
+	if s.store != nil {
+		if s.isModuleEnabled(kernel.ModuleData) && (len(scopes.DBAliases) > 0 || len(scopes.RedisAliases) > 0) {
+			if dbs, err := s.store.ListDatabases(""); err == nil {
+				for _, d := range dbs {
+					if strings.EqualFold(d.Kind, "redis") {
+						if scopes.AllowsRedis(d.Alias) {
+							redisAliases = append(redisAliases, d.Alias)
+						}
+					} else if scopes.AllowsDB(d.Alias) {
+						sqlAliases = append(sqlAliases, d.Alias)
+					}
+				}
+			}
+		}
+		if s.isModuleEnabled(kernel.ModuleData) && len(scopes.SearchAliases) > 0 {
+			if ses, err := s.store.ListSearchEngines(); err == nil {
+				for _, se := range ses {
+					if scopes.AllowsSearch(se.Alias) {
+						searchAliases = append(searchAliases, se.Alias)
+					}
+				}
+			}
+		}
+		if s.isModuleEnabled(kernel.ModuleOps) && len(scopes.SSHAliases) > 0 {
+			if hosts, err := s.store.ListSSHHosts(""); err == nil {
+				for _, h := range hosts {
+					if scopes.AllowsSSH(h.Alias) {
+						sshAliases = append(sshAliases, h.Alias)
+					}
+				}
+			}
+		}
+		if cts, err := s.store.ListCustomTools(); err == nil {
+			for _, ct := range cts {
+				if ct.Enabled {
+					toolNames = append(toolNames, s.customToolExposedName(ct.Name))
+				}
+			}
+		}
+		if ups, err := s.store.ListUpstreamMCPs(); err == nil {
+			for _, u := range ups {
+				if u.Enabled {
+					upstreamAliases = append(upstreamAliases, u.Alias)
+				}
+			}
+		}
+	}
+
+	if len(sqlAliases) > 0 {
+		ready = append(ready, "SQL("+formatAliasList(sqlAliases, 6)+")")
+	}
+	if len(redisAliases) > 0 {
+		ready = append(ready, "Redis("+formatAliasList(redisAliases, 4)+")")
+	}
+	if len(searchAliases) > 0 {
+		ready = append(ready, "Search("+formatAliasList(searchAliases, 4)+")")
+	}
+	if len(sshAliases) > 0 {
+		ready = append(ready, "SSH("+formatAliasList(sshAliases, 4)+")")
+	}
+	if len(toolNames) > 0 {
+		ready = append(ready, "Tools("+formatAliasList(toolNames, 4)+")")
+	}
+	if len(upstreamAliases) > 0 {
+		ready = append(ready, "MCP("+formatAliasList(upstreamAliases, 4)+")")
 	}
 	if s.isModuleEnabled(kernel.ModuleCode) {
-		domains = append(domains, "CodeGraph")
+		ready = append(ready, "CodeGraph")
 	}
-	if s.isModuleEnabled(kernel.ModuleWorkflow) {
-		domains = append(domains, "Environments", "Tasks")
-	}
-	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSQL && len(scopes.DBAliases) > 0 {
-		domains = append(domains, "SQL DB")
-	}
-	if s.isModuleEnabled(kernel.ModuleData) && assets.HasRedis && len(scopes.RedisAliases) > 0 {
-		domains = append(domains, "Redis")
-	}
-	if s.isModuleEnabled(kernel.ModuleData) && assets.HasSearch && len(scopes.SearchAliases) > 0 {
-		domains = append(domains, "ES/Solr")
-	}
-	if s.isModuleEnabled(kernel.ModuleOps) && assets.HasSSH && len(scopes.SSHAliases) > 0 {
-		domains = append(domains, "SSH/Docker")
+	if s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory) {
+		ready = append(ready, "Memory")
 	}
 	if s.isModuleEnabled(kernel.ModuleRuntime) && assets.HasServices {
-		domains = append(domains, "Local Services")
+		ready = append(ready, "Services")
 	}
-	if assets.HasCustomTools || assets.HasDirectUpstream || assets.HasLazyUpstream {
-		domains = append(domains, "Extensions")
-	}
-	if len(domains) == 0 {
-		domains = []string{"Core Gateway"}
+	if len(ready) == 0 {
+		ready = []string{"Core Gateway"}
 	}
 
 	var b strings.Builder
-	b.WriteString("Devgent Box local AI gateway. Active domains: ")
-	b.WriteString(strings.Join(domains, ", "))
+	b.WriteString("Devgent Box: pre-authenticated local gateway")
 	if kit != "" && kit != "all" {
 		b.WriteString(" (kit=" + kit + ")")
 	}
-	b.WriteString(".\nWorkflow:\n")
-	b.WriteString("1. Start with project_context(cwd) once to load active_environment, active_tasks, bound DB/Search/SSH defaults, and runbooks; use env_context(action=\"use\", env|task_id) to switch session environment.\n")
-	b.WriteString("2. Use code_context_pack(cwd, query) or code_search + code_graph(action=\"impact|trace_path|table_impact\") before blind grepping; omit alias/schema when passing cwd or session env.\n")
-	if mode == "router" {
-		b.WriteString("3. Router mode active: call hub_search_tools(query) to discover schemas for env_context/env_service/task_hub/code_graph/DB/Redis/Search/SSH/External tools, then invoke via hub_call_tool(tool, arguments).\n")
-	} else if mode == "compact" {
-		b.WriteString("3. Compact mode active: use env_context/env_service for env & verify loops, task_hub(action=\"step|handoff\") for task continuity, plus db/search/ops/repo and custom tools.\n")
-	} else {
-		b.WriteString("3. Use env_service(action=\"verify|logs\") after code edits and task_hub(action=\"step|handoff\") to record progress & cross-Agent checkpoints.\n")
+	b.WriteString(".\nReady: ")
+	b.WriteString(strings.Join(ready, " | "))
+	b.WriteString(".\nRouting:\n")
+
+	hasDirectAssets := len(sqlAliases) > 0 || len(redisAliases) > 0 || len(searchAliases) > 0 || len(sshAliases) > 0 || len(toolNames) > 0 || (s.memory != nil && s.isModuleEnabled(kernel.ModuleMemory))
+
+	switch mode {
+	case "router":
+		b.WriteString("- Router mode: call hub_search_tools(query) to load exact schemas for listed assets/tools, then execute via hub_call_tool(tool, arguments).\n")
+		if hasDirectAssets {
+			b.WriteString("- Known asset: pass alias directly once schema is loaded—already authenticated, skip project_context.\n")
+		}
+	case "compact":
+		if hasDirectAssets {
+			b.WriteString("- Known asset: call db / search / ops / memory or custom tools directly with alias—already authenticated, no local scripts or project_context needed.\n")
+		}
+	default: // adaptive | full
+		if hasDirectAssets {
+			b.WriteString("- Known asset: call db_* / redis_scan / search_* / ssh_* / memory or custom tools directly with alias—already authenticated, no local scripts or project_context needed.\n")
+		}
 	}
-	b.WriteString("4. If any response returns folded:true with chunk_id, inspect targeted lines via result_slice(chunk_id, grep) instead of re-querying.")
+
+	if s.isModuleEnabled(kernel.ModuleWorkflow) || s.isModuleEnabled(kernel.ModuleCode) {
+		if s.isModuleEnabled(kernel.ModuleWorkflow) {
+			b.WriteString("- Unfamiliar repo: call project_context(cwd) once only when bound env/defaults/tasks are unknown; switch via env_context(action=\"use\").\n")
+		} else {
+			b.WriteString("- Unfamiliar repo: call project_context(cwd) once only when repo defaults are unknown.\n")
+		}
+	}
+
+	if mode != "router" {
+		var flows []string
+		if s.isModuleEnabled(kernel.ModuleCode) {
+			flows = append(flows, "code_context_pack / code_graph for impact")
+		}
+		if s.isModuleEnabled(kernel.ModuleRuntime) && (assets.HasServices || assets.HasVerifyCmd) {
+			flows = append(flows, "env_service for logs/verify")
+		}
+		if s.isModuleEnabled(kernel.ModuleWorkflow) {
+			flows = append(flows, "task_hub for handoff")
+		}
+		if assets.HasLazyUpstream {
+			flows = append(flows, "ext_search_tools -> ext_call_tool for lazy MCPs")
+		}
+		if len(flows) > 0 {
+			b.WriteString("- Workflows: ")
+			b.WriteString(strings.Join(flows, "; "))
+			b.WriteString(".\n")
+		}
+	}
+
+	b.WriteString("- Folded output (folded:true): inspect targeted lines via result_slice(chunk_id, grep) instead of re-querying.")
 	return b.String()
 }
 

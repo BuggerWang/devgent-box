@@ -114,7 +114,8 @@ func (s *Server) handleMemorySessionMessages(w http.ResponseWriter, r *http.Requ
 	id := r.PathValue("id")
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	sess, msgs, err := s.memory.GetSessionMessages(id, limit, offset)
+	newestFirst := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("order")), "desc")
+	sess, msgs, err := s.memory.GetSessionMessagesOrdered(id, limit, offset, newestFirst)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

@@ -454,8 +454,13 @@ func (e *Engine) ListSessions(workspaceID, client, query string, starredOnly boo
 	return out, nil
 }
 
-// GetSessionMessages loads a session header plus its messages (with optional range).
+// GetSessionMessages loads a session header plus its messages in ascending turn order.
 func (e *Engine) GetSessionMessages(sessionID string, limit, offset int) (*SessionSummary, []MessageRow, error) {
+	return e.GetSessionMessagesOrdered(sessionID, limit, offset, false)
+}
+
+// GetSessionMessagesOrdered loads a session header plus its messages, ordered newest-first when newestFirst is true.
+func (e *Engine) GetSessionMessagesOrdered(sessionID string, limit, offset int, newestFirst bool) (*SessionSummary, []MessageRow, error) {
 	var s SessionSummary
 	var star int
 	err := e.db.QueryRow(`
@@ -476,11 +481,15 @@ func (e *Engine) GetSessionMessages(sessionID string, limit, offset int) (*Sessi
 	if offset < 0 {
 		offset = 0
 	}
+	orderSQL := "ASC"
+	if newestFirst {
+		orderSQL = "DESC"
+	}
 	rows, err := e.db.Query(`
 		SELECT id, session_id, msg_index, role, content, ts
 		FROM memory_messages
 		WHERE session_id = ?
-		ORDER BY msg_index ASC
+		ORDER BY msg_index `+orderSQL+`
 		LIMIT ? OFFSET ?
 	`, sessionID, limit, offset)
 	if err != nil {
