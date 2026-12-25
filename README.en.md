@@ -306,6 +306,10 @@ web/                       React + TypeScript console embedded in the final bina
 
 Devgent Box is under active development. Issues and pull requests are welcome in [GitHub Issues](https://github.com/BuggerWang/devgent-box/issues).
 
+## Community
+
+Devgent Box supports the open-source sharing spirit of the [LINUX DO](https://linux.do/) community. Feedback and discussions are welcome.
+
 ## License
 
 MIT License. See [LICENSE](./LICENSE).
