@@ -152,6 +152,12 @@ func runServe(args []string, hasConsole bool) {
 	fs.BoolVar(&noOpen, "no-open", false, "Do not automatically open the Web console on startup")
 	fs.BoolVar(&forceOpen, "open", false, "Automatically open the Web console in browser on startup")
 	_ = fs.Parse(args)
+	repoExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "repo" {
+			repoExplicit = true
+		}
+	})
 
 	useTray := defaultTrayMode() && !noTray
 	uiURL := formatUIURL(cfg.Addr)
@@ -190,33 +196,49 @@ func runServe(args []string, hasConsole bool) {
 	}
 	defer st.Close()
 
-	// Bootstrap default workspace + initial scoped token on first run
+	// Bootstrap default workspace (only when inside a real VCS repo or --repo was explicitly passed)
+	// and ensure an initial read-only MCP token exists on first run.
 	workspaces, _ := st.ListWorkspaces()
+	bootstrapWsID := "global"
+	var bootstrapWs *store.Workspace
 	if len(workspaces) == 0 && cfg.DefaultRepo != "" {
 		absRepo, _ := filepath.Abs(cfg.DefaultRepo)
-		ws, err := st.CreateWorkspace(store.Workspace{
-			Name:    filepath.Base(absRepo),
-			Path:    absRepo,
-			VCSKind: scm.DetectVCS(absRepo),
-		})
-		if err == nil {
-			_, rawTok, tErr := st.CreateToken("default-agent-readonly", ws.ID, policy.Scopes{
-				RepoRead:     true,
-				DBAliases:    []string{"*"},
-				DBReadOnly:   true,
-				RedisAliases: []string{"*"},
-				SSHAliases:   []string{"*"},
-				SSHReadOnly:  true,
-				DockerRead:   true,
-				EnvSchema:    true,
-			})
-			if tErr == nil {
-				fmt.Println("----------------------------------------------------------------")
-				fmt.Printf("First-run bootstrap workspace: %s (%s)\n", ws.Name, ws.Path)
-				fmt.Printf("Initial Read-Only MCP Token  : %s\n", rawTok)
-				fmt.Println("(Save this token now; you can also issue or revoke tokens in UI)")
-				fmt.Println("----------------------------------------------------------------")
+		vcsKind := scm.DetectVCS(absRepo)
+		if repoExplicit || vcsKind != "none" {
+			if ws, err := st.CreateWorkspace(store.Workspace{
+				Name:    filepath.Base(absRepo),
+				Path:    absRepo,
+				VCSKind: vcsKind,
+			}); err == nil {
+				bootstrapWsID = ws.ID
+				bootstrapWs = &ws
 			}
+		}
+	} else if len(workspaces) > 0 {
+		bootstrapWsID = workspaces[0].ID
+	}
+	existingTokens, _ := st.ListTokens("")
+	if len(existingTokens) == 0 {
+		_, rawTok, tErr := st.CreateToken("default-agent-readonly", bootstrapWsID, policy.Scopes{
+			RepoRead:       true,
+			DBAliases:      []string{"*"},
+			DBReadOnly:     true,
+			RedisAliases:   []string{"*"},
+			SearchAliases:  []string{"*"},
+			SearchReadOnly: true,
+			SSHAliases:     []string{"*"},
+			SSHReadOnly:    true,
+			DockerRead:     true,
+			EnvSchema:      true,
+		})
+		if tErr == nil {
+			fmt.Println("----------------------------------------------------------------")
+			if bootstrapWs != nil {
+				fmt.Printf("First-run bootstrap workspace: %s (%s)\n", bootstrapWs.Name, bootstrapWs.Path)
+			}
+			fmt.Printf("Initial Read-Only MCP Token  : %s\n", rawTok)
+			fmt.Println("(Save this token now; you can also issue or revoke tokens in UI)")
+			fmt.Println("----------------------------------------------------------------")
 		}
 	}
 
@@ -479,19 +501,21 @@ func runLink(args []string) {
 		}
 		defer st.Close()
 		wss, _ := st.ListWorkspaces()
-		if len(wss) == 0 {
-			fmt.Fprintln(os.Stderr, "no workspaces configured yet; run `devgent-box serve` first")
-			os.Exit(1)
+		wsID := "global"
+		if len(wss) > 0 {
+			wsID = wss[0].ID
 		}
-		_, raw, err := st.CreateToken("cli-"+clientID, wss[0].ID, policy.Scopes{
-			RepoRead:     true,
-			DBAliases:    []string{"*"},
-			DBReadOnly:   true,
-			RedisAliases: []string{"*"},
-			SSHAliases:   []string{"*"},
-			SSHReadOnly:  true,
-			DockerRead:   true,
-			EnvSchema:    true,
+		_, raw, err := st.CreateToken("cli-"+clientID, wsID, policy.Scopes{
+			RepoRead:       true,
+			DBAliases:      []string{"*"},
+			DBReadOnly:     true,
+			RedisAliases:   []string{"*"},
+			SearchAliases:  []string{"*"},
+			SearchReadOnly: true,
+			SSHAliases:     []string{"*"},
+			SSHReadOnly:    true,
+			DockerRead:     true,
+			EnvSchema:      true,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "issue token failed: %v\n", err)

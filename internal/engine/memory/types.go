@@ -135,6 +135,8 @@ type SyncReport struct {
 	ScannedFiles   int            `json:"scanned_files"`
 	UpdatedFiles   int            `json:"updated_files"`
 	SkippedFiles   int            `json:"skipped_files"`
+	FailedFiles    int            `json:"failed_files,omitempty"`
+	Errors         []string       `json:"errors,omitempty"`
 	NewTurns       int            `json:"new_turns"`
 	ByClient       map[string]int `json:"by_client"`
 	DurationMs     int64          `json:"duration_ms"`

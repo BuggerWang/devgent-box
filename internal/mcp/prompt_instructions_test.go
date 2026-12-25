@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
+	sshconn "github.com/BuggerWang/devgent-box/internal/connectors/ssh"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
 )
@@ -95,5 +97,69 @@ func TestEnrichSelfHealingError_SyntaxVsReadOnly(t *testing.T) {
 	roOut := EnrichSelfHealingError("db_execute", nil, roErr, true)
 	if !strings.Contains(roOut, "active environment or connector guardrails") {
 		t.Fatalf("expected read-only guardrail hint, got: %s", roOut)
+	}
+}
+
+func TestRepoDiffRequiresHashAndProjectHostMetricsFocus(t *testing.T) {
+	srv, _, ws := openPhase2TestServer(t)
+	res := srv.InvokePlayground(context.Background(), ws.ID, "repo_diff", map[string]any{})
+	if res.OK || !strings.Contains(res.Error, `missing required argument "hash"`) {
+		t.Fatalf("expected clear missing hash error, got ok=%v err=%q", res.OK, res.Error)
+	}
+
+	sample := sshconn.HostMetricPoint{
+		Timestamp:   "2026-12-25T01:00:00Z",
+		Hostname:    "prod-1",
+		CPUPercent:  35.5,
+		MemPercent:  62.0,
+		DiskPercent: 78.2,
+		Disks:       []sshconn.DiskMount{{Mount: "/"}},
+		Ports:       []sshconn.ListeningPort{{Port: "5432", Process: "postgres"}},
+		TopProcs:    []sshconn.ProcessEntry{{Command: "postgres", RSSMB: 512}},
+	}
+	projected, ok := projectHostMetrics(sample, "disk,ports").(map[string]any)
+	if !ok {
+		t.Fatalf("expected projected map, got %T", projected)
+	}
+	if _, hasDisks := projected["disks"]; !hasDisks {
+		t.Fatalf("expected disks in focused metrics: %#v", projected)
+	}
+	if _, hasPorts := projected["ports"]; !hasPorts {
+		t.Fatalf("expected ports in focused metrics: %#v", projected)
+	}
+	if _, hasProcs := projected["top_procs"]; hasProcs {
+		t.Fatalf("did not expect top_procs when focus=disk,ports: %#v", projected)
+	}
+}
+
+func TestResolveCallEnvironment_NoCrossWorkspaceLeak(t *testing.T) {
+	srv, st, ws1 := openPhase2TestServer(t)
+	ws2Dir := t.TempDir()
+	ws2, err := st.CreateWorkspace(store.Workspace{Name: "other-repo", Path: ws2Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create an active environment bound exclusively to ws1
+	if _, err := st.CreateEnvironment(store.Environment{
+		WorkspaceID: ws1.ID,
+		Slug:        "ws1-dev",
+		Name:        "WS1 Dev",
+		IsActive:    true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Calling env_context(get) with cwd=ws2Dir must NOT leak ws1-dev!
+	resolvedWS, resolvedEnv, err := srv.resolveCallEnvironment(ToolCallContext{
+		Workspace: &ws2,
+		Args:      map[string]any{"cwd": ws2Dir},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resolvedWS == nil || resolvedWS.ID != ws2.ID {
+		t.Fatalf("expected ws2, got %+v", resolvedWS)
+	}
+	if resolvedEnv != nil {
+		t.Fatalf("expected nil environment for unbound ws2, leaked foreign env: %+v", resolvedEnv)
 	}
 }

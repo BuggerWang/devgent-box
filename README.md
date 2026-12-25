@@ -171,21 +171,25 @@ Agent 不需要每次都接收完整 Schema 或完整结果。
 
 ## 快速开始
 
-### 方式一，下载发布版本
+### 方式一，预编译二进制（快速启动）
 
-从 [Releases](https://github.com/BuggerWang/devgent-box/releases/latest) 下载当前平台的二进制文件。当前发布包含 Linux、macOS 和 Windows 产物。
+预编译二进制适合在 Linux / Windows 上快速体验，可从 [Releases](https://github.com/BuggerWang/devgent-box/releases/latest) 下载当前平台的产物：
+
+- **Linux**：赋予执行权限后启动
+- **Windows**：下载 `devgent-box-windows-amd64.exe` 后可直接双击启动（默认最小化到系统托盘并自动打开控制台），或在终端运行 `serve`
+- **macOS**：由于预编译产物未做 Apple 公证签名，**更推荐采用下方「方式二：源码脚本构建」**；若需临时体验预编译二进制，先执行 `xattr -dr com.apple.quarantine ./devgent-box-darwin-*` 解除隔离
 
 ```bash
-# macOS / Linux
-chmod +x devgent-box-*
+# Linux 快速启动
+chmod +x devgent-box-linux-amd64
 ./devgent-box-linux-amd64 serve
 ```
 
 启动后打开 `http://127.0.0.1:7420`，在 **接入** 页面连接你的 Agent 客户端。
 
-### 方式二，从源码编译
+### 方式二，从源码脚本构建（macOS 推荐）
 
-需要 Go 1.27+ 和 pnpm 9+。
+需要 Go 1.27+ 和 pnpm 9+。macOS 本地编译可避免 Gatekeeper 签名拦截，同时便于跟随最新更新：
 
 ```bash
 git clone https://github.com/BuggerWang/devgent-box.git

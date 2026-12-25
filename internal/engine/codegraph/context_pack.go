@@ -621,7 +621,84 @@ func (e *Engine) BuildContextPack(ctx context.Context, workspaceID, repoPath str
 	}
 
 	out.StaleConstraints = staleCount
-	finalBytes, _ := json.Marshal(out)
-	out.EstimatedTokens = estimateTokens(string(finalBytes))
+	enforceContextPackHardBudget(&out)
 	return out, nil
+}
+
+// enforceContextPackHardBudget guarantees out.EstimatedTokens stays within out.TokenBudget
+// by progressively shedding lowest-priority optional fields while preserving the core matched files.
+func enforceContextPackHardBudget(out *ContextPackResult) {
+	if out == nil {
+		return
+	}
+	measure := func() int {
+		b, _ := json.Marshal(out)
+		return estimateTokens(string(b))
+	}
+	tok := measure()
+	if out.TokenBudget <= 0 || tok <= out.TokenBudget {
+		out.EstimatedTokens = tok
+		return
+	}
+	out.TruncatedByBudget = true
+
+	// Stage 1: drop non-essential discovery extras
+	if len(out.SuggestedKeywords) > 0 || len(out.MatchedRules) > 0 {
+		out.SuggestedKeywords = nil
+		out.MatchedRules = nil
+		if tok = measure(); tok <= out.TokenBudget {
+			out.EstimatedTokens = tok
+			return
+		}
+	}
+	// Stage 2: drop paths, co-changes, and related tests
+	if len(out.CoChangedFiles) > 0 || len(out.Paths) > 0 {
+		out.CoChangedFiles = nil
+		out.Paths = nil
+		if tok = measure(); tok <= out.TokenBudget {
+			out.EstimatedTokens = tok
+			return
+		}
+	}
+	if len(out.RelatedTests) > 0 {
+		out.RelatedTests = nil
+		if tok = measure(); tok <= out.TokenBudget {
+			out.EstimatedTokens = tok
+			return
+		}
+	}
+	// Stage 3: shed code snippets from tail entries first
+	for i := len(out.Entries) - 1; i >= 0 && tok > out.TokenBudget; i-- {
+		if len(out.Entries[i].Snippets) > 0 {
+			out.Entries[i].Snippets = nil
+			tok = measure()
+		}
+	}
+	if tok <= out.TokenBudget {
+		out.EstimatedTokens = tok
+		return
+	}
+	// Stage 4: compact symbol lists & secondary reasons
+	for i := len(out.Entries) - 1; i >= 0 && tok > out.TokenBudget; i-- {
+		if len(out.Entries[i].KeySymbols) > 2 {
+			out.Entries[i].KeySymbols = out.Entries[i].KeySymbols[:2]
+			tok = measure()
+		}
+	}
+	for i := len(out.Entries) - 1; i >= 0 && tok > out.TokenBudget; i-- {
+		if len(out.Entries[i].KeySymbols) > 0 || len(out.Entries[i].Constraints) > 0 || len(out.Entries[i].WhyIncluded) > 1 {
+			out.Entries[i].KeySymbols = nil
+			out.Entries[i].Constraints = nil
+			if len(out.Entries[i].WhyIncluded) > 1 {
+				out.Entries[i].WhyIncluded = out.Entries[i].WhyIncluded[:1]
+			}
+			tok = measure()
+		}
+	}
+	// Stage 5: drop lowest-ranked tail entries, keeping at least the top entry
+	for len(out.Entries) > 1 && tok > out.TokenBudget {
+		out.Entries = out.Entries[:len(out.Entries)-1]
+		tok = measure()
+	}
+	out.EstimatedTokens = tok
 }

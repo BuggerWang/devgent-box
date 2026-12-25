@@ -560,7 +560,10 @@ func (s *Server) registerWorkspaceAndRepoTools() {
 			if err != nil {
 				return ToolResult{}, err
 			}
-			hash := argStr(c.Args, "hash")
+			hash := strings.TrimSpace(argStr(c.Args, "hash"))
+			if hash == "" {
+				return ToolResult{Target: ws.Name}, errors.New(`missing required argument "hash" for repo diff (call repo(action="history") or repo_history first to get a commit SHA/revision)`)
+			}
 			diff, err := scm.GetCommitDiff(ctx, ws.Path, hash)
 			if err != nil {
 				return ToolResult{Target: hash}, err

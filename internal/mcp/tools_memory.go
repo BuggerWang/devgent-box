@@ -16,13 +16,13 @@ func (s *Server) SetMemoryEngine(eng *memory.Engine) {
 func (s *Server) registerMemoryTools() {
 	s.register(ToolSpec{
 		Name:        "memory",
-		Description: "Local cross-Agent memory & session recall (Claude Code, Codex, Antigravity, Pi, Gemini CLI). action: recall (token-budgeted confirmed decisions + FTS5 snippets with automatic session dedup) | propose (save a traceable decision/fact/rule) | handoff_draft (compress session turns into a relay summary) | sessions (list recent local conversations).",
+		Description: "Local cross-Agent memory & session continuation (Claude Code, Codex, Antigravity, Cursor, Pi, Gemini CLI). action: resume (token-budgeted continuation brief for any session_id / codex:// URI / cwd) | recall (confirmed decisions + FTS5 snippets) | propose (save decision/fact/rule) | handoff_draft | sessions.",
 		InputSchema: objSchemaReq(map[string]any{
-			"action":         prop("string", "recall | propose | handoff_draft | sessions"),
+			"action":         prop("string", "resume | recall | propose | handoff_draft | sessions"),
 			"query":          prop("string", "Search query or topic (for recall / sessions)"),
-			"cwd":            prop("string", "Optional project directory to scope recall/sessions"),
-			"client":         prop("string", "Optional client filter: antigravity | codex | claude_code | pi | gemini_cli"),
-			"token_budget":   prop("integer", "Max approximate tokens for recall/handoff (default 1500)"),
+			"cwd":            prop("string", "Optional project directory to scope resume/recall/sessions"),
+			"client":         prop("string", "Optional client filter: antigravity | codex | claude_code | cursor | pi | gemini_cli"),
+			"token_budget":   prop("integer", "Max approximate tokens for resume/recall/handoff (default 1800 for resume, 1500 for recall)"),
 			"process_id":     prop("string", "Optional dedup key (defaults to current MCP session ID to avoid repeating recalled items)"),
 			"include_all":    prop("boolean", "Include proposed/to_verify entries in recall (default false)"),
 			"title":          prop("string", "Short decision/memory title (for propose)"),
@@ -32,7 +32,7 @@ func (s *Server) registerMemoryTools() {
 			"source_session": prop("string", "Optional source session_id anchor (for propose)"),
 			"source_msg_idx": prop("integer", "Optional source message index anchor (for propose)"),
 			"supersedes_id":  prop("string", "Optional older memory ID replaced by this decision (for propose)"),
-			"session_id":     prop("string", "Target session ID (for handoff_draft)"),
+			"session_id":     prop("string", "Target session ID, external UUID/prefix, or codex://threads/... URI (for resume / handoff_draft)"),
 			"from_idx":       prop("integer", "Start message index (for handoff_draft, default -1 = recent)"),
 			"to_idx":         prop("integer", "End message index (for handoff_draft, default -1 = recent)"),
 			"limit":          prop("integer", "Max sessions to return (for sessions, default 12)"),
@@ -60,6 +60,24 @@ func (s *Server) registerMemoryTools() {
 
 			action := strings.ToLower(strings.TrimSpace(argStr(c.Args, "action")))
 			switch action {
+			case "resume", "continue":
+				sid := strings.TrimSpace(argStr(c.Args, "session_id"))
+				brief, err := s.memory.BuildResumeBrief(
+					sid,
+					wsID,
+					cwd,
+					argStr(c.Args, "client"),
+					argInt(c.Args, "token_budget", 1800),
+				)
+				if err != nil {
+					return ToolResult{}, err
+				}
+				return ToolResult{
+					Data:           brief,
+					Target:         "memory:resume:" + brief.SessionID,
+					PrivacySummary: fmt.Sprintf("resume %s (%s · %s · ~%d tok)", brief.Client, brief.SessionID, brief.IncludedRange, brief.EstTokens),
+				}, nil
+
 			case "recall", "search", "get":
 				q := strings.TrimSpace(argStr(c.Args, "query"))
 				procID := strings.TrimSpace(argStr(c.Args, "process_id"))
@@ -141,7 +159,7 @@ func (s *Server) registerMemoryTools() {
 				}, nil
 
 			default:
-				return ToolResult{}, fmt.Errorf("unsupported memory action %q (use recall|propose|handoff_draft|sessions)", action)
+				return ToolResult{}, fmt.Errorf("unsupported memory action %q (use resume|recall|propose|handoff_draft|sessions)", action)
 			}
 		},
 	})

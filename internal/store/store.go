@@ -1291,7 +1291,7 @@ func (s *Store) DeleteEnvVar(id string) error {
 // --- Tokens ---
 
 func (s *Store) CreateToken(name, workspaceID string, scopes policy.Scopes) (TokenRecord, string, error) {
-	raw, err := vault.RandomToken("lh_tok_")
+	raw, err := vault.RandomToken("dgb_tok_")
 	if err != nil {
 		return TokenRecord{}, "", err
 	}
@@ -1319,8 +1319,8 @@ func (s *Store) CreateToken(name, workspaceID string, scopes policy.Scopes) (Tok
 func (s *Store) ListTokens(workspaceID string) ([]TokenRecord, error) {
 	query := `SELECT id, name, token_prefix, workspace_id, scopes_json, revoked, last_used_at, created_at FROM tokens`
 	var args []any
-	if workspaceID != "" {
-		query += ` WHERE workspace_id = ?`
+	if workspaceID != "" && workspaceID != "global" {
+		query += ` WHERE workspace_id = ? OR workspace_id = '' OR workspace_id = 'global'`
 		args = append(args, workspaceID)
 	}
 	query += ` ORDER BY created_at DESC`
@@ -1488,6 +1488,9 @@ func (s *Store) ListAudits(workspaceID string, limit int) ([]AuditLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	if workspaceID == "global" {
+		workspaceID = ""
+	}
 	query := `SELECT id, ts, token_name, client_name, client_version, workspace_id, tool_name, target, status, latency_ms, response_bytes, est_tokens, saved_tokens, privacy_summary, decision_json, args_preview, response_preview FROM audit_logs`
 	var args []any
 	if workspaceID != "" {
@@ -1524,6 +1527,9 @@ type AuditStats struct {
 }
 
 func (s *Store) GetAuditStats(workspaceID string) (AuditStats, error) {
+	if workspaceID == "global" {
+		workspaceID = ""
+	}
 	todayPrefix := time.Now().UTC().Format("2006-01-02")
 	var st AuditStats
 	var avg sql.NullFloat64

@@ -60,6 +60,7 @@ import {
 import { EnvironmentResourcesGrid } from '../components/EnvironmentResourcesGrid';
 import { BundleTransferModal, PortRadarModal } from '../components/StackOpsModals';
 import { EnvPage } from './EnvPage';
+import { useI18n } from '../lib/i18n';
 
 export type EnvSubView = 'resources' | 'services' | 'vars';
 
@@ -79,6 +80,7 @@ export function EnvironmentsPage({
   onNavigate: (target: string) => void;
 }) {
   const toast = useToast();
+  const { tx } = useI18n();
   const [view, setView] = useState<EnvSubView>(initialView);
   useEffect(() => {
     setView(initialView);
@@ -765,8 +767,8 @@ export function EnvironmentsPage({
                   items={switcherItems}
                   activeId={currentEnv?.id || ''}
                   onSelect={(id) => setSelectedEnvId(id)}
-                  searchPlaceholder="搜索环境名称或标识..."
-                  addLabel="新建环境"
+                  searchPlaceholder={tx('搜索环境名称或标识...', 'Search environment name or slug...')}
+                  addLabel={tx('新建环境', 'New Environment')}
                   onAdd={openCreateEnvironment}
                 />
               </>
@@ -777,19 +779,19 @@ export function EnvironmentsPage({
               items={[
                 {
                   id: 'resources',
-                  label: '资源',
+                  label: tx('资源', 'Resources'),
                   icon: <Layers className="w-3.5 h-3.5" />,
                   badge: currentEnv?.mounts?.length || undefined,
                 },
                 {
                   id: 'services',
-                  label: '服务',
+                  label: tx('服务', 'Services'),
                   icon: <Play className="w-3.5 h-3.5" />,
                   badge: runningSvcCount > 0 ? `${runningSvcCount}/${services.length}` : services.length || undefined,
                 },
                 {
                   id: 'vars',
-                  label: '变量',
+                  label: tx('变量', 'Variables'),
                   icon: <KeyRound className="w-3.5 h-3.5" />,
                   badge: envVarCount > 0 ? envVarCount : undefined,
                 },
@@ -801,25 +803,25 @@ export function EnvironmentsPage({
           <>
             {currentEnv && (
               <>
-                <TopbarButton onClick={() => setShowPortRadar(true)} title="扫描本机监听端口并检测冲突">
+                <TopbarButton onClick={() => setShowPortRadar(true)} title={tx('扫描本机监听端口并检测冲突', 'Scan local ports and detect conflicts')}>
                   <Radar className="w-3.5 h-3.5" />
-                  <span>端口雷达</span>
+                  <span>{tx('端口雷达', 'Port Radar')}</span>
                 </TopbarButton>
                 {primaryWs && (
-                  <TopbarButton onClick={() => setShowBundleModal(true)} title="导出或导入脱敏 .devgent.json 配置包">
+                  <TopbarButton onClick={() => setShowBundleModal(true)} title={tx('导出或导入脱敏 .devgent.json 配置包', 'Export or import sanitized .devgent.json bundle')}>
                     <Package className="w-3.5 h-3.5" />
-                    <span>配置包</span>
+                    <span>{tx('配置包', 'Bundle')}</span>
                   </TopbarButton>
                 )}
-                <TopbarButton onClick={handleCheckHealth} disabled={checkingHealth} title="并发实测当前环境所有挂载资源的连通性与延迟">
+                <TopbarButton onClick={handleCheckHealth} disabled={checkingHealth} title={tx('并发实测当前环境所有挂载资源的连通性与延迟', 'Probe connectivity and latency across mounted resources')}>
                   {checkingHealth ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
-                  <span>检测连接</span>
+                  <span>{tx('检测连接', 'Health Check')}</span>
                 </TopbarButton>
                 <TopbarButton
                   onClick={() => {
                     setBranchForm({
                       slug: `${currentEnv.slug}-branch`,
-                      name: `${currentEnv.name} · 分支`,
+                      name: `${currentEnv.name} · ${tx('分支', 'Branch')}`,
                       branch: '',
                       isolate_ports: true,
                       isolate_prefix: true,
@@ -829,15 +831,15 @@ export function EnvironmentsPage({
                     });
                     setShowBranchModal(true);
                   }}
-                  title="基于当前环境一键派生隔离端口与缓存前缀的分支环境"
+                  title={tx('基于当前环境一键派生隔离端口与缓存前缀的分支环境', 'Fork an isolated branch environment with offset ports & prefixes')}
                 >
                   <GitFork className="w-3.5 h-3.5" />
-                  <span>创建分支环境</span>
+                  <span>{tx('创建分支环境', 'Fork Branch Env')}</span>
                 </TopbarButton>
                 <button
                   type="button"
                   onClick={handleToggleReadOnlyLock}
-                  title="一键冻结当前环境的所有写入与服务变更操作"
+                  title={tx('一键冻结当前环境的所有写入与服务变更操作', 'Freeze all writes and service mutations in this environment')}
                   className={`btn-press h-[30px] px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                     currentEnv.read_only_locked
                       ? 'border-amber-500/40 bg-amber-500/12 text-amber-500'
@@ -845,13 +847,13 @@ export function EnvironmentsPage({
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  <span>{currentEnv.read_only_locked ? '只读保护中' : '只读保护'}</span>
+                  <span>{currentEnv.read_only_locked ? tx('只读保护中', 'Read-Only Locked') : tx('只读保护', 'Read-Only Lock')}</span>
                 </button>
               </>
             )}
             <TopbarButton primary onClick={openCreateEnvironment}>
               <Plus className="w-3.5 h-3.5" />
-              <span>新建环境</span>
+              <span>{tx('新建环境', 'New Env')}</span>
             </TopbarButton>
           </>
         }

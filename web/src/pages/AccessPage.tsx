@@ -1,4 +1,5 @@
 import { RadioStrategyStrip, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { useI18n } from '../lib/i18n';
 import { useRef, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -74,6 +75,7 @@ export function AccessPage({
   initialSubTab?: AccessSubTab;
   onNavigate?: (target: string) => void;
 }) {
+  const { tx } = useI18n();
   const toast = useToast();
   const [subTab, setSubTab] = useState<AccessSubTab>(initialSubTab ?? 'clients');
   const [diagOpen, setDiagOpen] = useState(false);
@@ -334,9 +336,9 @@ export function AccessPage({
             value={subTab}
             onChange={setSubTab}
             items={[
-              { id: 'clients', label: '客户端与策略', badge: linkedCount || undefined, icon: <Link2 className="w-3.5 h-3.5" /> },
-              { id: 'tokens', label: '访问令牌', badge: activeTokenCount || undefined, icon: <KeyRound className="w-3.5 h-3.5" /> },
-              { id: 'audit', label: '审计日志', badge: audits.length || undefined, icon: <Activity className="w-3.5 h-3.5" /> },
+              { id: 'clients', label: tx('客户端与策略', 'Clients & Strategy'), badge: linkedCount || undefined, icon: <Link2 className="w-3.5 h-3.5" /> },
+              { id: 'tokens', label: tx('访问令牌', 'Access Tokens'), badge: activeTokenCount || undefined, icon: <KeyRound className="w-3.5 h-3.5" /> },
+              { id: 'audit', label: tx('审计日志', 'Audit Log'), badge: audits.length || undefined, icon: <Activity className="w-3.5 h-3.5" /> },
             ]}
           />
         }
@@ -345,10 +347,10 @@ export function AccessPage({
             {onlineAgentCount > 0 && (
               <span className="hidden sm:inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/8 text-[11.5px] font-mono-num text-emerald-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                {onlineAgentCount} Agent 在线
+                {onlineAgentCount} {tx('Agent 在线', 'Online')}
               </span>
             )}
-            <AppTooltip content="测试本机网关连通性与 Token 鉴权" side="bottom">
+            <AppTooltip content={tx('测试本机网关连通性与 Token 鉴权', 'Test local gateway connectivity and auth')} side="bottom">
               <TopbarButton
                 onClick={() => {
                   checkGateway();
@@ -356,7 +358,7 @@ export function AccessPage({
                 }}
               >
                 <span className={`w-2 h-2 rounded-full ${gateway.includes('可达') ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-                <span>连接诊断</span>
+                <span>{tx('连接诊断', 'Diagnostics')}</span>
               </TopbarButton>
             </AppTooltip>
           </>
@@ -372,10 +374,10 @@ export function AccessPage({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <Sparkles className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span className="text-[14.5px] font-semibold">MCP 暴露策略</span>
+                  <span className="text-[14.5px] font-semibold">{tx('MCP 暴露策略', 'MCP Exposure Strategy')}</span>
                   {exposure.saved_schema_tokens > 0 && exposure.full_schema_tokens > 0 && (
                     <span className="text-[11.5px] font-mono-num px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-medium">
-                      省 <AnimatedNumber value={Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)} />% Schema Token
+                      {tx('省', 'Saved')} <AnimatedNumber value={Math.round((exposure.saved_schema_tokens / exposure.full_schema_tokens) * 100)} />% Schema Token
                     </span>
                   )}
                 </div>
@@ -1059,7 +1061,7 @@ export function AccessPage({
                 type="password"
                 autoComplete="off"
                 aria-label="待验证的 MCP Token"
-                placeholder={freshToken ? '默认验证刚签发的 Token' : 'lh_tok_...'}
+                placeholder={freshToken ? '默认验证刚签发的 Token' : 'dgb_tok_...'}
                 value={credential}
                 onChange={(event) => {
                   setCredential(event.target.value);

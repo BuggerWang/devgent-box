@@ -33,6 +33,7 @@ import {
   type TaskRecord,
   type Workspace,
 } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import {
   AetherSelect,
   AppTooltip,
@@ -89,6 +90,7 @@ export function TasksPage({
   onNavigate: (target: string) => void;
 }) {
   const toast = useToast();
+  const { tx } = useI18n();
   const [filter, setFilter] = useState<TaskFilterView>(initialFilter);
   useEffect(() => {
     setFilter(initialFilter);
@@ -472,25 +474,25 @@ export function TasksPage({
             items={[
               {
                 id: 'active',
-                label: '进行中',
+                label: tx('进行中', 'Active'),
                 icon: <ListTodo className="w-3.5 h-3.5" />,
                 badge: activeCount || undefined,
               },
               {
                 id: 'all',
-                label: '全部',
+                label: tx('全部', 'All'),
                 icon: <Layers className="w-3.5 h-3.5" />,
                 badge: tasks.length || undefined,
               },
               {
                 id: 'completed',
-                label: '已完成',
+                label: tx('已完成', 'Done'),
                 icon: <CheckCircle2 className="w-3.5 h-3.5" />,
                 badge: completedCount || undefined,
               },
               {
                 id: 'checkpoints',
-                label: '独立交接',
+                label: tx('独立交接', 'Handoffs'),
                 icon: <History className="w-3.5 h-3.5" />,
                 badge: standaloneCheckpoints.filter((c) => c.status === 'open').length || undefined,
               },
@@ -502,11 +504,11 @@ export function TasksPage({
             {environments.length > 0 && (
               <AetherSelect
                 size="sm"
-                ariaLabel="按环境筛选"
+                ariaLabel={tx('按环境筛选', 'Filter by environment')}
                 value={envFilter}
                 onChange={setEnvFilter}
                 options={[
-                  { value: '', label: '全部环境' },
+                  { value: '', label: tx('全部环境', 'All Envs') },
                   ...environments.map((e) => ({ value: e.id, label: e.name })),
                 ]}
               />
@@ -514,11 +516,11 @@ export function TasksPage({
             {workspaces.length > 1 && (
               <AetherSelect
                 size="sm"
-                ariaLabel="按代码库筛选"
+                ariaLabel={tx('按代码库筛选', 'Filter by repository')}
                 value={repoFilter}
                 onChange={setRepoFilter}
                 options={[
-                  { value: '', label: '全部代码库' },
+                  { value: '', label: tx('全部代码库', 'All Repos') },
                   ...workspaces.map((w) => ({ value: w.id, label: w.name })),
                 ]}
               />
@@ -537,11 +539,11 @@ export function TasksPage({
               }}
             >
               <History className="w-3.5 h-3.5" />
-              <span>记录交接</span>
+              <span>{tx('记录交接', 'Log Handoff')}</span>
             </TopbarButton>
             <TopbarButton primary onClick={openCreateTask}>
               <Plus className="w-3.5 h-3.5" />
-              <span>新建任务</span>
+              <span>{tx('新建任务', 'New Task')}</span>
             </TopbarButton>
           </>
         }

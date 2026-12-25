@@ -21,6 +21,7 @@ func (s *Server) registerMemoryRoutes() {
 	s.mux.HandleFunc("POST /api/memory/import", s.handleMemoryImport)
 	s.mux.HandleFunc("GET /api/memory/sessions", s.handleMemorySessions)
 	s.mux.HandleFunc("GET /api/memory/sessions/{id}/messages", s.handleMemorySessionMessages)
+	s.mux.HandleFunc("POST /api/memory/sessions/{id}/export", s.handleMemoryExportSession)
 	s.mux.HandleFunc("PATCH /api/memory/sessions/{id}/star", s.handleMemoryToggleStar)
 	s.mux.HandleFunc("GET /api/memory/search", s.handleMemorySearch)
 	s.mux.HandleFunc("GET /api/memory/entries", s.handleMemoryListEntries)
@@ -128,6 +129,35 @@ func (s *Server) handleMemorySessionMessages(w http.ResponseWriter, r *http.Requ
 		"session":  sess,
 		"messages": msgs,
 	})
+}
+
+func (s *Server) handleMemoryExportSession(w http.ResponseWriter, r *http.Request) {
+	if s.memory == nil {
+		writeErr(w, http.StatusServiceUnavailable, "memory engine unavailable")
+		return
+	}
+	var in struct {
+		Target    string `json:"target"`
+		WorkDir   string `json:"work_dir"`
+		MaxTurns  int    `json:"max_turns"`
+		MaxTokens int    `json:"max_tokens"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	res, err := s.memory.ExportSessionToAgent(memory.ExportRequest{
+		SessionID: r.PathValue("id"),
+		Target:    in.Target,
+		WorkDir:   in.WorkDir,
+		MaxTurns:  in.MaxTurns,
+		MaxTokens: in.MaxTokens,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleMemoryToggleStar(w http.ResponseWriter, r *http.Request) {

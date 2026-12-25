@@ -110,6 +110,9 @@ func (s *Store) ListAuditsFiltered(workspaceID, toolName, clientName, dateYYYYMM
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	if workspaceID == "global" {
+		workspaceID = ""
+	}
 	toolName = strings.TrimSpace(toolName)
 	clientName = strings.TrimSpace(clientName)
 	dateYYYYMMDD = strings.TrimSpace(dateYYYYMMDD)

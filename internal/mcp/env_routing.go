@@ -12,6 +12,25 @@ import (
 	"github.com/BuggerWang/devgent-box/internal/store"
 )
 
+// envBelongsToOtherWorkspace reports whether env is explicitly scoped to a different repository workspace.
+func envBelongsToOtherWorkspace(env *store.ResolvedEnvironment, wsID string) bool {
+	if env == nil || wsID == "" {
+		return false
+	}
+	if store.EnvironmentMatchesWorkspace(env, wsID) {
+		return false
+	}
+	if env.WorkspaceID != "" && env.WorkspaceID != wsID {
+		return true
+	}
+	for _, m := range env.Mounts {
+		if m.Enabled && m.SlotKind == "code_repo" && m.TargetID != "" && m.TargetID != wsID {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveCallEnvironment resolves the target workspace and active (or explicitly requested `env`) ResolvedEnvironment.
 func (s *Server) resolveCallEnvironment(c ToolCallContext) (*store.Workspace, *store.ResolvedEnvironment, error) {
 	ws := s.resolveWorkspace(c)
@@ -25,9 +44,12 @@ func (s *Server) resolveCallEnvironment(c ToolCallContext) (*store.Workspace, *s
 		if err == nil && resolved != nil {
 			return ws, resolved, nil
 		}
-		// Try global / cross-repo environment lookup
+		// Try global / cross-repo environment lookup.
+		// When no explicit/session env was requested, never leak an environment bound to a different repository.
 		if gEnv, gErr := s.store.ResolveGlobalEnvironment(envArg, ws.ID); gErr == nil && gEnv != nil {
-			return ws, gEnv, nil
+			if envArg != "" || !envBelongsToOtherWorkspace(gEnv, ws.ID) {
+				return ws, gEnv, nil
+			}
 		}
 		if explicitEnv {
 			return ws, nil, err

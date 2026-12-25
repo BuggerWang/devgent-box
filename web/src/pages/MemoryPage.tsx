@@ -17,6 +17,7 @@ import {
   Radar,
   RefreshCw,
   Search,
+  Send,
   Sparkles,
   Star,
   Upload,
@@ -26,6 +27,7 @@ import {
 import {
   api,
   type MemoryEntry,
+  type MemoryExportResult,
   type MemoryHandoffDraft,
   type MemoryMessage,
   type MemorySearchHit,
@@ -157,11 +159,20 @@ export function MemoryPage({
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const msgRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
-  // Handoff modal
+  // Handoff modal & native Agent exporter modal
   const [handoffDraft, setHandoffDraft] = useState<MemoryHandoffDraft | null>(null);
   const [handoffLoading, setHandoffLoading] = useState(false);
   const [copiedHandoff, setCopiedHandoff] = useState(false);
   const [convertingTask, setConvertingTask] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportForm, setExportForm] = useState<{ target: 'codex' | 'claude_code'; work_dir: string; max_turns: number }>({
+    target: 'codex',
+    work_dir: '',
+    max_turns: 24,
+  });
+  const [exporting, setExporting] = useState(false);
+  const [exportResult, setExportResult] = useState<MemoryExportResult | null>(null);
+  const [copiedResumeCmd, setCopiedResumeCmd] = useState(false);
 
   // Curated memory entries
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
@@ -300,10 +311,21 @@ export function MemoryPage({
       setStats(res.stats);
       await loadSessions();
       const rep = res.report;
+      const failSuffix =
+        rep.failed_files && rep.failed_files > 0
+          ? tx(`，${rep.failed_files} 个文件解析失败`, `, ${rep.failed_files} failed`)
+          : '';
       toast(
         rep.new_turns > 0
-          ? `同步完成：扫描 ${rep.scanned_files} 文件，新增 ${rep.new_turns} 轮 (${rep.duration_ms}ms)`
-          : `已最新：扫描 ${rep.scanned_files} 文件 (${rep.duration_ms}ms)`
+          ? tx(
+              `同步完成：扫描 ${rep.scanned_files} 文件，新增 ${rep.new_turns} 轮${failSuffix} (${rep.duration_ms}ms)`,
+              `Synced: ${rep.scanned_files} files, +${rep.new_turns} turns${failSuffix} (${rep.duration_ms}ms)`
+            )
+          : tx(
+              `已最新：扫描 ${rep.scanned_files} 文件${failSuffix} (${rep.duration_ms}ms)`,
+              `Up to date: ${rep.scanned_files} files${failSuffix} (${rep.duration_ms}ms)`
+            ),
+        rep.failed_files && rep.failed_files > 0 ? 'info' : 'ok'
       );
     } catch (e: any) {
       toast(e?.message || '同步失败', 'err');
@@ -408,6 +430,41 @@ export function MemoryPage({
       await Promise.all([loadEntries(), loadStats()]);
     } catch (e: any) {
       toast(e?.message || '删除失败', 'err');
+    }
+  };
+
+  const openExportModal = (sess: MemorySession) => {
+    setExportResult(null);
+    setCopiedResumeCmd(false);
+    setExportForm({
+      target: sess.client === 'codex' ? 'claude_code' : 'codex',
+      work_dir: sess.work_dir || '',
+      max_turns: 24,
+    });
+    setExportModalOpen(true);
+  };
+
+  const handleRunExport = async () => {
+    if (!activeSession || exporting) return;
+    setExporting(true);
+    try {
+      const res = await api.memoryExportSession(activeSession.id, {
+        target: exportForm.target,
+        work_dir: exportForm.work_dir.trim() || undefined,
+        max_turns: exportForm.max_turns,
+        max_tokens: 6000,
+      });
+      setExportResult(res);
+      toast(
+        tx(
+          `已写入 ${res.target_name} 原生历史（${res.exported_turns} 轮）`,
+          `Exported ${res.exported_turns} turns to ${res.target_name}`
+        )
+      );
+    } catch (e: any) {
+      toast(e?.message || tx('导出失败', 'Export failed'), 'err');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -806,6 +863,13 @@ export function MemoryPage({
                           className={`w-3.5 h-3.5 ${activeSession.starred ? 'text-amber-400 fill-amber-400' : ''}`}
                         />
                       </button>
+                      <SecondaryButton
+                        onClick={() => openExportModal(activeSession)}
+                        className="!h-[30px] !px-2.5 !text-[12px]"
+                      >
+                        <Send className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                        {tx('转到 Agent', 'Send to Agent')}
+                      </SecondaryButton>
                       <SecondaryButton
                         onClick={() => handleBuildHandoff(activeSession)}
                         disabled={handoffLoading}
@@ -1359,6 +1423,104 @@ export function MemoryPage({
               className="field-input resize-y font-code text-[12.5px] leading-relaxed"
             />
           </div>
+        </div>
+      </CenterModal>
+
+      {/* Native Cross-Agent Export Modal (Codex / Claude Code JSONL) */}
+      <CenterModal
+        open={exportModalOpen && Boolean(activeSession)}
+        title={tx('转到目标 Agent 原生会话历史', 'Export to Native Agent History')}
+        subtitle={activeSession ? `${activeSession.title} (${activeSession.msg_count}${locale === 'en' ? 't' : '轮'})` : undefined}
+        size="lg"
+        onClose={() => setExportModalOpen(false)}
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] text-[var(--text-muted)] truncate">
+              {tx('按 Token 预算裁剪为标准干净消息，原子写入目标目录', 'Trimmed to clean standard turns and atomically written')}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <SecondaryButton onClick={() => setExportModalOpen(false)}>{t('shell.close')}</SecondaryButton>
+              <PrimaryButton onClick={handleRunExport} disabled={exporting}>
+                <Send className="w-3.5 h-3.5" />
+                {exporting
+                  ? tx('写入中...', 'Exporting...')
+                  : exportResult
+                  ? tx('重新生成', 'Re-export')
+                  : tx('一键写入会话', 'Export Session')}
+              </PrimaryButton>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label={tx('目标 Agent 客户端', 'Target Agent Client')}>
+              <SegmentedTabs<'codex' | 'claude_code'>
+                value={exportForm.target}
+                onChange={(v) => {
+                  setExportForm((f) => ({ ...f, target: v }));
+                  setExportResult(null);
+                }}
+                items={[
+                  { id: 'codex', label: 'Codex' },
+                  { id: 'claude_code', label: 'Claude Code' },
+                ]}
+              />
+            </FormField>
+            <FormField label={tx('携带最近轮次', 'Recent Turns')}>
+              <SegmentedTabs<'16' | '24' | '48'>
+                value={String(exportForm.max_turns) as '16' | '24' | '48'}
+                onChange={(v) => setExportForm((f) => ({ ...f, max_turns: Number(v) }))}
+                items={[
+                  { id: '16', label: tx('16 轮 (精简)', '16 (Lean)') },
+                  { id: '24', label: tx('24 轮 (推荐)', '24 (Balanced)') },
+                  { id: '48', label: tx('48 轮 (深度)', '48 (Deep)') },
+                ]}
+              />
+            </FormField>
+          </div>
+
+          <FormField label={tx('绑定项目目录 (WorkDir)', 'Target Project Directory (WorkDir)')}>
+            <input
+              value={exportForm.work_dir}
+              onChange={(e) => setExportForm((f) => ({ ...f, work_dir: e.target.value }))}
+              placeholder="/path/to/project"
+              className="field-input font-code text-[12.5px]"
+            />
+          </FormField>
+
+          {exportResult && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                <span className="font-medium text-emerald-500">
+                  {tx(
+                    `已写入 ${exportResult.target_name}（${exportResult.exported_turns}/${exportResult.total_turns} 轮 · ≈ ${exportResult.est_tokens} tok）`,
+                    `Written to ${exportResult.target_name} (${exportResult.exported_turns}/${exportResult.total_turns} turns · ~${exportResult.est_tokens} tok)`
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(exportResult.resume_command).catch(() => {});
+                    setCopiedResumeCmd(true);
+                    toast(tx('恢复命令已复制', 'Resume command copied'));
+                    setTimeout(() => setCopiedResumeCmd(false), 1800);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-[var(--bg-surface-solid)] text-[11.5px] text-emerald-500 hover:bg-emerald-500/10 cursor-pointer"
+                >
+                  <MorphCopyIcon copied={copiedResumeCmd} className="w-3 h-3" />
+                  <span>{copiedResumeCmd ? t('shell.copied') : tx('复制启动命令', 'Copy Resume Cmd')}</span>
+                </button>
+              </div>
+              <pre className="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[12px] font-code text-[var(--text-main)] overflow-x-auto select-text">
+                {exportResult.resume_command}
+              </pre>
+              <div className="text-[11px] font-code text-[var(--text-muted)] break-all">
+                {tx('生成文件：', 'File: ')}
+                {exportResult.file_path}
+              </div>
+            </div>
+          )}
         </div>
       </CenterModal>
 

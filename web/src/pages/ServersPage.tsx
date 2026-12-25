@@ -62,6 +62,7 @@ import { RecordDetailModal } from '../components/RecordDetailModal';
 import { RemoteDirPicker } from '../components/ResourcePickers';
 import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { useI18n } from '../lib/i18n';
 import { AnimatedNumber, SlidingPill, SpotlightSurface } from '../components/MotionCraft';
 
 const EMPTY_SSH_FORM = {
@@ -150,6 +151,7 @@ export function ServersPage({
   isActive?: boolean;
   onActiveTerminalsChange?: (count: number) => void;
 }) {
+  const { tx } = useI18n();
   const toast = useToast();
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [activeId, setActiveId] = useState(lastActiveServerId);
@@ -694,8 +696,8 @@ export function ServersPage({
                     activeId={active?.id ?? ''}
                     onSelect={setActiveId}
                     onAdd={openCreate}
-                    addLabel="添加服务器"
-                    searchPlaceholder="搜索主机别名、IP、用户或备注..."
+                    addLabel={tx('添加服务器', 'Add Server')}
+                    searchPlaceholder={tx('搜索主机别名、IP、用户或备注...', 'Filter servers by alias, host, or user...')}
                     pinnedIds={pinnedServerIds}
                     onTogglePin={togglePinServer}
                   />
@@ -704,16 +706,16 @@ export function ServersPage({
                       value={tab}
                       onChange={setTab}
                       items={[
-                        { id: 'monitor', label: '监控', icon: <Activity className="w-3.5 h-3.5" /> },
-                        { id: 'docker', label: '容器', icon: <Box className="w-3.5 h-3.5" /> },
+                        { id: 'monitor', label: tx('监控', 'Monitor'), icon: <Activity className="w-3.5 h-3.5" /> },
+                        { id: 'docker', label: tx('容器', 'Docker'), icon: <Box className="w-3.5 h-3.5" /> },
                         {
                           id: 'pty',
-                          label: '终端',
+                          label: tx('终端', 'Terminal'),
                           badge: termSessions.length > 0 ? termSessions.length : undefined,
                           icon: <Terminal className="w-3.5 h-3.5" />,
                         },
-                        { id: 'sftp', label: '文件', icon: <FolderOpen className="w-3.5 h-3.5" /> },
-                        { id: 'memo', label: '运维笔记', icon: <BookOpen className="w-3.5 h-3.5" /> },
+                        { id: 'sftp', label: tx('文件', 'Files'), icon: <FolderOpen className="w-3.5 h-3.5" /> },
+                        { id: 'memo', label: tx('运维笔记', 'Notes'), icon: <BookOpen className="w-3.5 h-3.5" /> },
                       ]}
                     />
                   )}
@@ -725,43 +727,43 @@ export function ServersPage({
                     <button
                       type="button"
                       onClick={() => openEdit(active)}
-                      title={`${active.username}@${active.host}${active.port && active.port !== 22 ? `:${active.port}` : ''} · 点击调整读写策略`}
+                      title={`${active.username}@${active.host}${active.port && active.port !== 22 ? `:${active.port}` : ''} · ${tx('点击调整读写策略', 'Click to edit read/write policy')}`}
                       className={`h-[30px] w-[68px] justify-center inline-flex items-center rounded-lg border text-[12px] font-medium cursor-pointer transition ${
                         active.read_only === false
                           ? 'border-amber-500/40 bg-amber-500/12 text-amber-400'
                           : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
                       }`}
                     >
-                      {active.read_only === false ? '可写' : '只读'}
+                      {active.read_only === false ? tx('可写', 'RW') : tx('只读', 'RO')}
                     </button>
                     {active.web_url && (
                       <a
                         href={active.web_url}
                         target="_blank"
                         rel="noreferrer"
-                        title="打开外部 Web 堡垒机"
+                        title={tx('打开外部 Web 堡垒机', 'Open external bastion')}
                         className="btn-press h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[12px] text-[var(--accent-cyan)] inline-flex items-center gap-1"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span className="hidden 2xl:inline">堡垒机</span>
+                        <span className="hidden 2xl:inline">{tx('堡垒机', 'Bastion')}</span>
                       </a>
                     )}
                     <TopbarButton
                       onClick={() => setEphOpen(true)}
                       className={ephStatus.active ? 'border-amber-500/45 bg-amber-500/12 text-amber-400' : ''}
-                      title="临时运维授权令牌"
+                      title={tx('临时运维授权令牌', 'Ephemeral ops credentials')}
                     >
                       <Clock className="w-3.5 h-3.5" />
                       <span className="hidden xl:inline">
-                        {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时令牌'}
+                        {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : tx('临时令牌', 'Ephemeral')}
                       </span>
                     </TopbarButton>
                     {tab === 'monitor' && (
-                      <TopbarButton onClick={() => fetchMetrics(active, true)} disabled={probing} title="立即刷新探针指标">
+                      <TopbarButton onClick={() => fetchMetrics(active, true)} disabled={probing} title={tx('立即刷新探针指标', 'Refresh live metrics')}>
                         <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${probing ? 'animate-spin' : ''}`} />
                       </TopbarButton>
                     )}
-                    <TopbarButton onClick={() => openEdit(active)} title="编辑服务器配置">
+                    <TopbarButton onClick={() => openEdit(active)} title={tx('编辑服务器配置', 'Edit server')}>
                       <Pencil className="w-3.5 h-3.5" />
                     </TopbarButton>
                     <ConfirmAction
@@ -771,12 +773,12 @@ export function ServersPage({
                         serverViewCache.delete(active.id);
                         setTermSessions((prev) => prev.filter((s) => s.hostId !== active.id));
                         reload();
-                        toast(`已删除 ${active.alias}`);
+                        toast(tx(`已删除 ${active.alias}`, `Deleted ${active.alias}`));
                       }}
                     />
-                    <TopbarButton primary onClick={openCreate} title="添加服务器">
+                    <TopbarButton primary onClick={openCreate} title={tx('添加服务器', 'Add server')}>
                       <Plus className="w-3.5 h-3.5" />
-                      <span>新增</span>
+                      <span>{tx('新增', 'Add')}</span>
                     </TopbarButton>
                   </>
                 ) : (

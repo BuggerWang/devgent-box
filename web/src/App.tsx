@@ -782,7 +782,7 @@ function Shell() {
                   : 'justify-between px-2.5 py-1.5 hover:bg-[var(--bg-hover)]'
               } text-[var(--text-sub)] hover:text-[var(--text-main)]`}
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-2.5 shrink-0">
                 <span className="relative flex items-center justify-center shrink-0">
                   <Settings className="w-[15.5px] h-[15.5px] text-[var(--text-muted)] group-hover:text-[var(--text-main)] group-hover:rotate-45 transition-all duration-300" />
                   {sidebarCollapsed && (
@@ -793,16 +793,23 @@ function Shell() {
                     />
                   )}
                 </span>
-                {!sidebarCollapsed && <span className="text-[13.5px]">{t('nav.settings')}</span>}
+                {!sidebarCollapsed && <span className="text-[13.5px] whitespace-nowrap">{t('nav.settings')}</span>}
               </span>
               {!sidebarCollapsed && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-code text-[var(--text-muted)] shrink-0">
+                <span
+                  title={health?.version ? `v${health.version.replace(/^v/i, '')}` : 'v2.1.0'}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-code text-[var(--text-muted)] min-w-0 max-w-[96px] ml-2"
+                >
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       health?.status === 'ok' ? 'bg-emerald-500' : 'bg-zinc-500'
                     }`}
                   />
-                  <span>{health?.version ? `v${health.version.replace(/^v/i, '')}` : 'v0.1.0'}</span>
+                  <span className="truncate">
+                    {health?.version
+                      ? `v${health.version.replace(/^v/i, '').replace(/-\d+-g[0-9a-f]+(-dirty)?$/i, '-dev')}`
+                      : 'v2.1.0'}
+                  </span>
                 </span>
               )}
             </button>
@@ -981,9 +988,9 @@ function Shell() {
                         initialSubTab={extSubTab}
                       />
                     )}
-                    {tab === 'access' && activeWs && (
+                    {tab === 'access' && (
                       <AccessPage
-                        workspaceId={activeWs.id}
+                        workspaceId={activeWs?.id ?? 'global'}
                         initialSubTab={accessSubTab}
                         onNavigate={handleNavigate}
                       />
