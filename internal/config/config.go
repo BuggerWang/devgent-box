@@ -60,4 +60,4 @@ func (c *Config) EnsureDirs() error {
 }
 
 // Version is overridden by the release binary at startup.
-var Version = "0.1.0"
+var Version = "2.1.0-dev"

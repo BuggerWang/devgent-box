@@ -1086,10 +1086,10 @@ export function SettingsModal({
                           type="button"
                           disabled={modulesSaving}
                           onClick={() => applyModuleProfile(p.id)}
-                          className="w-full h-full p-2.5 text-left space-y-1 cursor-pointer disabled:opacity-60"
+                          className="w-full h-full p-3 text-left space-y-1.5 cursor-pointer disabled:opacity-60"
                         >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[12.5px] font-semibold text-[var(--text-main)] truncate">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12.5px] font-semibold text-[var(--text-main)] whitespace-nowrap shrink-0">
                               {p.name}
                             </span>
                             {active ? (
@@ -1097,10 +1097,10 @@ export function SettingsModal({
                                 <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
                               </motion.span>
                             ) : (
-                              <span className="text-[10.5px] text-[var(--text-muted)] shrink-0">{p.tagline}</span>
+                              <span className="text-[10.5px] text-[var(--text-muted)] truncate">{p.tagline}</span>
                             )}
                           </div>
-                          <p className="text-[11.5px] leading-snug text-[var(--text-muted)]">{p.description}</p>
+                          <p className="text-[11.5px] leading-relaxed text-[var(--text-muted)]">{p.description}</p>
                         </button>
                       </SpotlightSurface>
                     );

@@ -1,4 +1,5 @@
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { useI18n } from '../lib/i18n';
 import { AnimatedNumber, SlidingPill } from '../components/MotionCraft';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -86,6 +87,7 @@ const emptyForm = (): EngineForm => ({
 const searchPreviewCache = new LRUCache<string, { result: SearchQueryResult; page: number; size: number; cachedAt: number }>(60);
 
 export function SearchPage() {
+  const { tx } = useI18n();
   const toast = useToast();
   const [engines, setEngines] = useState<SearchEngine[]>([]);
   const [servers, setServers] = useState<SSHHost[]>([]);
@@ -372,8 +374,8 @@ export function SearchPage() {
                 activeId={selected?.id ?? ''}
                 onSelect={setSelectedId}
                 onAdd={openCreate}
-                addLabel="新增检索集群"
-                searchPlaceholder="搜索检索集群名称、地址或备注..."
+                addLabel={tx('新增检索集群', 'Add Search Cluster')}
+                searchPlaceholder={tx('搜索检索集群名称、地址或备注...', 'Filter clusters by alias, host, or note...')}
                 pinnedIds={pinnedEngineIds}
                 onTogglePin={togglePinEngine}
               />
@@ -382,8 +384,8 @@ export function SearchPage() {
                   value={subTab}
                   onChange={setSubTab}
                   items={[
-                    { id: 'query', label: '检索工作台', icon: <Search className="w-3.5 h-3.5" /> },
-                    { id: 'mapping', label: '字段结构', icon: <Layers className="w-3.5 h-3.5" /> },
+                    { id: 'query', label: tx('检索工作台', 'Query Studio'), icon: <Search className="w-3.5 h-3.5" /> },
+                    { id: 'mapping', label: tx('字段结构', 'Mapping'), icon: <Layers className="w-3.5 h-3.5" /> },
                   ]}
                 />
               )}
@@ -394,25 +396,25 @@ export function SearchPage() {
           <>
             {selected && (
               <>
-                <TopbarButton onClick={() => loadIndices(selected)} title="刷新索引列表">
+                <TopbarButton onClick={() => loadIndices(selected)} title={tx('刷新索引列表', 'Refresh indices')}>
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingIndices ? 'animate-spin' : ''}`} />
                 </TopbarButton>
-                <TopbarButton onClick={() => openEdit(selected)} title="编辑集群配置">
+                <TopbarButton onClick={() => openEdit(selected)} title={tx('编辑集群配置', 'Edit cluster')}>
                   <Edit3 className="w-3.5 h-3.5" />
                 </TopbarButton>
                 <ConfirmAction
                   className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
                   onConfirm={async () => {
                     await api.deleteSearchEngine(selected.id);
-                    toast('已删除检索集群');
+                    toast(tx('已删除检索集群', 'Search cluster deleted'));
                     await loadEngines();
                   }}
                 />
               </>
             )}
-            <TopbarButton primary onClick={openCreate} title="新增检索集群">
+            <TopbarButton primary onClick={openCreate} title={tx('新增检索集群', 'Add search cluster')}>
               <Plus className="w-3.5 h-3.5" />
-              <span>新增集群</span>
+              <span>{tx('新增集群', 'Add Cluster')}</span>
             </TopbarButton>
           </>
         }

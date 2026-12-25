@@ -171,21 +171,25 @@ This model supports a server investigation without a code project, a database in
 
 ## Quick start
 
-### Option 1. Download a release
+### Option 1. Prebuilt binary (Quick start)
 
-Download a binary for your platform from [Releases](https://github.com/BuggerWang/devgent-box/releases/latest). Current releases include Linux, macOS, and Windows builds.
+Prebuilt binaries are intended for quick startup on Linux and Windows. Download a build from [Releases](https://github.com/BuggerWang/devgent-box/releases/latest):
+
+- **Linux**: make executable and run `serve`
+- **Windows**: double-click `devgent-box-windows-amd64.exe` directly (launches into the system tray and opens the console), or run `serve` from a terminal
+- **macOS**: prebuilt binaries are not Apple-notarized, so **building from source via Option 2 is recommended**. If you still want to try the prebuilt binary, remove the quarantine flag first with `xattr -dr com.apple.quarantine ./devgent-box-darwin-*`
 
 ```bash
-# macOS / Linux
-chmod +x devgent-box-*
+# Linux quick start
+chmod +x devgent-box-linux-amd64
 ./devgent-box-linux-amd64 serve
 ```
 
 Open `http://127.0.0.1:7420`, then connect your agent from the **Access** page.
 
-### Option 2. Build from source
+### Option 2. Build from source (Recommended for macOS)
 
-Requires Go 1.27+ and pnpm 9+.
+Requires Go 1.27+ and pnpm 9+. Building locally on macOS avoids Gatekeeper unsigned-binary warnings and stays up to date with the latest fixes:
 
 ```bash
 git clone https://github.com/BuggerWang/devgent-box.git

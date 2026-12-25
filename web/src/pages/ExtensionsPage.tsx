@@ -1,4 +1,5 @@
 import { TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { useI18n } from '../lib/i18n';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Blocks,
@@ -153,6 +154,7 @@ export function ExtensionsPage({
   activeWorkspace: Workspace | null;
   initialSubTab?: ExtSubTab;
 }) {
+  const { tx } = useI18n();
   const toast = useToast();
   const [subTab, setSubTab] = useState<SubTab>(initialSubTab ?? 'mcps');
 
@@ -528,9 +530,9 @@ export function ExtensionsPage({
             value={subTab}
             onChange={setSubTab}
             items={[
-              { id: 'mcps', label: '外部 MCP', badge: mcps.length, icon: <Blocks className="w-3.5 h-3.5" /> },
-              { id: 'tools', label: '自定义工具', badge: customTools.length, icon: <Wrench className="w-3.5 h-3.5" /> },
-              { id: 'playground', label: '调试台', badge: pgTools.length, icon: <Play className="w-3.5 h-3.5" /> },
+              { id: 'mcps', label: tx('外部 MCP', 'Upstream MCPs'), badge: mcps.length, icon: <Blocks className="w-3.5 h-3.5" /> },
+              { id: 'tools', label: tx('自定义工具', 'Custom Tools'), badge: customTools.length, icon: <Wrench className="w-3.5 h-3.5" /> },
+              { id: 'playground', label: tx('调试台', 'Playground'), badge: pgTools.length, icon: <Play className="w-3.5 h-3.5" /> },
             ]}
           />
         }
@@ -538,17 +540,17 @@ export function ExtensionsPage({
           <>
             {subTab === 'mcps' && (
               <TopbarButton primary onClick={openCreateMCP}>
-                <Plus className="w-3.5 h-3.5" /> 添加外部 MCP
+                <Plus className="w-3.5 h-3.5" /> {tx('添加外部 MCP', 'Add MCP')}
               </TopbarButton>
             )}
             {subTab === 'tools' && (
               <TopbarButton primary onClick={() => openCreateTool()}>
-                <Plus className="w-3.5 h-3.5" /> 新建工具
+                <Plus className="w-3.5 h-3.5" /> {tx('新建工具', 'New Tool')}
               </TopbarButton>
             )}
             {subTab === 'playground' && (
               <TopbarButton onClick={loadAll}>
-                <RefreshCw className="w-3.5 h-3.5" /> 刷新工具
+                <RefreshCw className="w-3.5 h-3.5" /> {tx('刷新工具', 'Refresh')}
               </TopbarButton>
             )}
           </>

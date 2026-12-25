@@ -6,8 +6,17 @@ import {
   ArrowUpRight,
   BarChart3,
   Bot,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  FolderGit2,
   Layers,
+  ListChecks,
+  Search as SearchIcon,
+  Server as ServerIcon,
   ShieldCheck,
+  Sliders,
   Zap,
 } from 'lucide-react';
 import {
@@ -70,12 +79,16 @@ const EXPOSURE_MODE_LABEL: Record<MCPExposureSummary['mode'], { zh: string; en: 
 };
 
 function toolToTab(toolName: string): string {
-  if (toolName.startsWith('repo_') || toolName.startsWith('code_') || toolName.startsWith('project_')) return 'code';
+  if (toolName.startsWith('repo_') || toolName.startsWith('code_') || toolName.startsWith('project_') || toolName === 'repo') {
+    return 'code';
+  }
   if (toolName.startsWith('db_') || toolName.startsWith('redis_') || toolName === 'db') return 'databases';
   if (toolName.startsWith('search_') || toolName === 'search') return 'search';
   if (toolName.startsWith('ssh_') || toolName.startsWith('docker_') || toolName === 'ops') return 'servers';
   if (toolName.startsWith('env_')) return 'environments';
-  if (toolName.startsWith('task_')) return 'tasks';
+  if (toolName.startsWith('task_') || toolName === 'task_hub') return 'tasks';
+  if (toolName.startsWith('memory_') || toolName === 'memory') return 'memory';
+  if (toolName.startsWith('ext_') || toolName.startsWith('upstream_')) return 'extensions';
   return 'access';
 }
 
@@ -85,11 +98,11 @@ function fmtTokens(n: number): string {
   return `${n}`;
 }
 
-function fmtRelativeTime(ts: string): string {
+function fmtRelativeTime(ts: string, locale: 'zh' | 'en'): string {
   const t = Date.parse(ts);
   if (Number.isNaN(t)) return ts.slice(11, 16);
   const diffSec = Math.max(0, Math.floor((Date.now() - t) / 1000));
-  if (diffSec < 45) return '刚刚';
+  if (diffSec < 45) return locale === 'zh' ? '刚刚' : 'now';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
   return `${Math.floor(diffSec / 86400)}d`;
@@ -108,6 +121,51 @@ function extractWireBadge(summary?: string): { label: string; cls: string } | nu
     return { label: 'FOLD', cls: 'bg-amber-500/12 text-amber-500 border-amber-500/25' };
   }
   return null;
+}
+
+interface ActivityGroup {
+  key: string;
+  items: AuditLog[];
+  lead: AuditLog;
+  totalTokens: number;
+  totalSaved: number;
+  avgLatencyMs: number;
+}
+
+/**
+ * Folds consecutive allowed calls from the same client + tool within a 3-minute window
+ * while keeping denied/error events ungrouped and immediately visible.
+ */
+function groupActivityLogs(logs: AuditLog[]): ActivityGroup[] {
+  const groups: ActivityGroup[] = [];
+  for (const log of logs) {
+    const prev = groups[groups.length - 1];
+    const canFold =
+      prev &&
+      log.status === 'allow' &&
+      prev.lead.status === 'allow' &&
+      (log.client_name || log.token_name) === (prev.lead.client_name || prev.lead.token_name) &&
+      log.tool_name === prev.lead.tool_name &&
+      Math.abs((Date.parse(prev.items[prev.items.length - 1].ts) || 0) - (Date.parse(log.ts) || 0)) <= 180_000;
+
+    if (canFold) {
+      prev.items.push(log);
+      prev.totalTokens += log.est_tokens ?? 0;
+      prev.totalSaved += log.saved_tokens ?? 0;
+      const sumLat = prev.items.reduce((acc, it) => acc + it.latency_ms, 0);
+      prev.avgLatencyMs = Math.round(sumLat / prev.items.length);
+    } else {
+      groups.push({
+        key: `grp-${log.id}`,
+        items: [log],
+        lead: log,
+        totalTokens: log.est_tokens ?? 0,
+        totalSaved: log.saved_tokens ?? 0,
+        avgLatencyMs: log.latency_ms,
+      });
+    }
+  }
+  return groups;
 }
 
 /**
@@ -141,7 +199,6 @@ function OpticalBeam({
           </linearGradient>
         </defs>
 
-        {/* Top arc: Request (Agent -> Core -> Tool) */}
         <path
           d="M2 12 Q 90 2, 178 12"
           fill="none"
@@ -160,7 +217,6 @@ function OpticalBeam({
           className={`magic-beam-fwd ${delayed ? 'magic-beam-delayed' : ''}`}
         />
 
-        {/* Bottom arc: Response (Tool -> Core -> Agent) */}
         <path
           d="M2 16 Q 90 26, 178 16"
           fill="none"
@@ -244,10 +300,19 @@ function MicroSparkline({
 }
 
 /**
- * EvilCharts-inspired smooth spline area chart with subtle diagonal hatch texture,
- * luminous curve draw-in, and pointer-following floating telemetry pill.
+ * Smooth spline area chart with diagonal hatch texture, draw-in motion,
+ * pointer-following telemetry pill, and click-to-drill-down callback.
  */
-function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; rangeKey: string }) {
+function SmoothTrendChart({
+  buckets,
+  rangeKey,
+  onPointClick,
+}: {
+  buckets: AnalyticsBucket[];
+  rangeKey: string;
+  onPointClick?: () => void;
+}) {
+  const { tx } = useI18n();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const reduced = useReducedMotion();
 
@@ -265,7 +330,7 @@ function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; r
   const maxVal = Math.max(...safeBuckets.map((b) => b.total), 1);
   const hasAny = safeBuckets.some((b) => b.total > 0);
   const w = 640;
-  const h = 196;
+  const h = 186;
   const padL = 8;
   const padR = 8;
   const padT = 18;
@@ -279,7 +344,6 @@ function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; r
     return { x, y, b };
   });
 
-  // Monotone-like smooth cubic bezier path
   const curvePath = useMemo(() => {
     if (pts.length === 0) return '';
     if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
@@ -305,9 +369,8 @@ function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; r
   const midIdx = Math.floor(safeBuckets.length / 2);
 
   return (
-    <div className="flex-1 min-h-[180px] flex flex-col justify-between gap-2.5">
-      <div className="relative flex-1 min-h-[144px]" onMouseLeave={() => setHoverIdx(null)}>
-        {/* Pointer-following floating telemetry pill */}
+    <div className="flex-1 min-h-[152px] flex flex-col justify-between gap-2">
+      <div className="relative flex-1 min-h-[124px]" onMouseLeave={() => setHoverIdx(null)}>
         <AnimatePresence>
           {hovered && (
             <motion.div
@@ -323,18 +386,24 @@ function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; r
               className="pointer-events-none absolute top-0 z-20 inline-flex items-center gap-2.5 px-2.5 py-1 rounded-lg border border-[var(--border-bright)] bg-[var(--bg-surface-solid)]/95 backdrop-blur-md shadow-md font-mono-num text-[11.5px] whitespace-nowrap transition-[left] duration-150 ease-out"
             >
               <span className="text-[var(--text-main)] font-medium">{hovered.b.label}</span>
-              <span className="text-emerald-500">放行 {hovered.b.allow}</span>
-              {hovered.b.deny > 0 && <span className="text-rose-400">拦截 {hovered.b.deny}</span>}
-              {hovered.b.error > 0 && <span className="text-amber-500">异常 {hovered.b.error}</span>}
+              <span className="text-emerald-500">
+                {tx('放行', 'Allow')} {hovered.b.allow}
+              </span>
+              {hovered.b.deny > 0 && (
+                <span className="text-rose-400">
+                  {tx('拦截', 'Deny')} {hovered.b.deny}
+                </span>
+              )}
+              {hovered.b.error > 0 && (
+                <span className="text-amber-500">
+                  {tx('异常', 'Err')} {hovered.b.error}
+                </span>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
 
-        <svg
-          viewBox={`0 0 ${w} ${h}`}
-          preserveAspectRatio="none"
-          className="w-full h-full overflow-hidden"
-        >
+        <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full h-full overflow-hidden">
           <defs>
             <linearGradient id="overview-trend-area" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity={hasAny ? 0.22 : 0.04} />
@@ -443,11 +512,11 @@ function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; r
               fill="transparent"
               className="cursor-pointer"
               onMouseEnter={() => setHoverIdx(idx)}
+              onClick={onPointClick}
             />
           ))}
         </svg>
 
-        {/* Geometrically true circular markers unaffected by SVG aspect stretching */}
         {pts.map((p, idx) => {
           const isHovered = hoverIdx === idx;
           if (!(p.b.total > 0 || isHovered)) return null;
@@ -473,7 +542,6 @@ function SmoothTrendChart({ buckets, rangeKey }: { buckets: AnalyticsBucket[]; r
         })}
       </div>
 
-      {/* Clean X-Axis */}
       <div className="shrink-0 flex items-center justify-between text-[11px] font-mono-num text-[var(--text-muted)] px-1">
         <span>{safeBuckets[0]?.label}</span>
         <span>{safeBuckets[midIdx]?.label}</span>
@@ -491,25 +559,31 @@ export function OverviewPage({
   onNavigate: (tab: string) => void;
 }) {
   const toast = useToast();
+  const { locale, tx } = useI18n();
   const [viewTab, setViewTab] = useState<'live' | 'analytics'>('live');
+  const [scope, setScope] = useState<'global' | 'workspace'>('global');
   const [data, setData] = useState<OverviewData | null>(null);
   const [liveLogs, setLiveLogs] = useState<AuditLog[]>([]);
-  const { locale, tx } = useI18n();
   const [runtimeAgents, setRuntimeAgents] = useState<AgentRuntimeSummary[]>([]);
   const [exposure, setExposure] = useState<MCPExposureSummary | null>(null);
   const [environments, setEnvironments] = useState<ResolvedEnvironment[]>([]);
 
   const [range, setRange] = useState<'24h' | '7d' | '30d'>('24h');
   const [logFilter, setLogFilter] = useState<'all' | 'deny' | 'error'>('all');
+  const [streamMode, setStreamMode] = useState<'grouped' | 'raw'>('grouped');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [rankTab, setRankTab] = useState<'tools' | 'targets'>('tools');
   const [analyticsRes, setAnalyticsRes] = useState<AnalyticsResponse | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<AuditLog | null>(null);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
 
+  // Effective workspace scope: empty string means gateway-wide aggregation (works seamlessly with 0 workspaces)
+  const effectiveWsId = scope === 'workspace' && workspaceId ? workspaceId : '';
+
   const loadOverview = useCallback(async () => {
     const [ov, agents, exp, envs] = await Promise.all([
-      api.overview(workspaceId).catch(() => null),
-      api.agentRuntime(workspaceId).catch(() => []),
+      api.overview(effectiveWsId).catch(() => null),
+      api.agentRuntime(effectiveWsId).catch(() => []),
       api.getMCPExposure().catch(() => null),
       api.listGlobalEnvironments().catch(() => []),
     ]);
@@ -520,12 +594,11 @@ export function OverviewPage({
     setRuntimeAgents(agents ?? []);
     setExposure(exp);
     setEnvironments(envs ?? []);
-  }, [workspaceId]);
+  }, [effectiveWsId]);
 
   const [freshLogIds, setFreshLogIds] = useState<Set<number>>(() => new Set());
 
   useEffect(() => {
-    if (!workspaceId) return;
     let alive = true;
     loadOverview();
 
@@ -535,6 +608,10 @@ export function OverviewPage({
         const parsed = JSON.parse((e as MessageEvent).data);
         const rec = parsed.payload as AuditLog;
         if (!rec) return;
+        // Respect workspace scope when filtering live SSE events
+        if (effectiveWsId && rec.workspace_id && rec.workspace_id !== 'global' && rec.workspace_id !== effectiveWsId) {
+          return;
+        }
         setLiveLogs((prev) => [rec, ...prev].slice(0, 30));
         setFreshLogIds((prev) => {
           const next = new Set(prev);
@@ -562,26 +639,25 @@ export function OverviewPage({
               }
             : prev
         );
-        api.agentRuntime(workspaceId).then((a) => alive && setRuntimeAgents(a)).catch(() => {});
+        api.agentRuntime(effectiveWsId).then((a) => alive && setRuntimeAgents(a)).catch(() => {});
       } catch {
         // ignore malformed SSE frame
       }
     });
     es.addEventListener('agent_connected', () => {
-      api.agentRuntime(workspaceId).then((a) => alive && setRuntimeAgents(a)).catch(() => {});
+      api.agentRuntime(effectiveWsId).then((a) => alive && setRuntimeAgents(a)).catch(() => {});
     });
 
     return () => {
       alive = false;
       es.close();
     };
-  }, [workspaceId, loadOverview]);
+  }, [effectiveWsId, loadOverview]);
 
   useEffect(() => {
-    if (!workspaceId) return;
     let alive = true;
     api
-      .analytics(workspaceId, range)
+      .analytics(effectiveWsId, range)
       .then((res) => {
         if (alive) setAnalyticsRes(res);
       })
@@ -589,7 +665,7 @@ export function OverviewPage({
     return () => {
       alive = false;
     };
-  }, [workspaceId, range, liveLogs.length]);
+  }, [effectiveWsId, range, liveLogs.length]);
 
   const mcpEndpoint = `${window.location.origin}/mcp`;
 
@@ -597,10 +673,10 @@ export function OverviewPage({
     try {
       await navigator.clipboard.writeText(mcpEndpoint);
       setCopiedEndpoint(true);
-      toast('已复制 MCP 地址');
+      toast(tx('已复制 MCP 地址', 'MCP endpoint copied'));
       setTimeout(() => setCopiedEndpoint(false), 1600);
     } catch {
-      toast('复制失败', 'err');
+      toast(tx('复制失败', 'Copy failed'), 'err');
     }
   };
 
@@ -615,14 +691,17 @@ export function OverviewPage({
     return liveLogs.filter((l) => l.status === logFilter);
   }, [liveLogs, logFilter]);
 
+  const groupedLogs = useMemo(() => groupActivityLogs(filteredLogs.slice(0, 28)), [filteredLogs]);
+
   if (!data) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col gap-4">
-        <SkeletonBlock className="h-[68px]" />
+      <div className="flex-1 min-h-0 flex flex-col gap-3.5">
+        <SkeletonBlock className="h-[64px]" />
         <SkeletonBlock className="h-[108px]" />
+        <SkeletonBlock className="h-[42px]" />
         <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <SkeletonBlock className="xl:col-span-7 h-full min-h-[380px]" />
-          <SkeletonBlock className="xl:col-span-5 h-full min-h-[380px]" />
+          <SkeletonBlock className="xl:col-span-7 h-full min-h-[340px]" />
+          <SkeletonBlock className="xl:col-span-5 h-full min-h-[340px]" />
         </div>
       </div>
     );
@@ -669,8 +748,139 @@ export function OverviewPage({
   const topTools = (ana?.top_tools ?? []).slice(0, 4);
   const maxToolCalls = Math.max(1, topTools[0]?.count ?? 1);
 
+  const quickNavPills = [
+    {
+      id: 'databases',
+      label: tx('数据库', 'Databases'),
+      count: counts.sql + counts.redis,
+      icon: Database,
+      tone: 'text-sky-400',
+      target: 'databases',
+    },
+    {
+      id: 'search',
+      label: tx('检索集群', 'Search'),
+      count: counts.search ?? 0,
+      icon: SearchIcon,
+      tone: 'text-cyan-400',
+      target: 'search',
+    },
+    {
+      id: 'servers',
+      label: tx('服务器', 'Servers'),
+      count: counts.ssh,
+      icon: ServerIcon,
+      tone: 'text-emerald-400',
+      target: 'servers',
+    },
+    {
+      id: 'environments',
+      label: tx('环境', 'Envs'),
+      count: environments.length,
+      icon: Sliders,
+      tone: 'text-amber-400',
+      target: 'environments',
+    },
+    {
+      id: 'projects',
+      label: tx('代码库', 'Repos'),
+      count: counts.workspaces ?? 0,
+      icon: FolderGit2,
+      tone: 'text-indigo-400',
+      target: 'projects',
+    },
+    {
+      id: 'memory',
+      label: tx('记忆会话', 'Memory'),
+      count: null as number | null,
+      icon: Brain,
+      tone: 'text-teal-400',
+      target: 'memory',
+    },
+    {
+      id: 'tasks',
+      label: tx('任务交接', 'Tasks'),
+      count: null as number | null,
+      icon: ListChecks,
+      tone: 'text-violet-400',
+      target: 'tasks',
+    },
+  ];
+
+  const renderSingleLogRow = (log: AuditLog, nested = false) => {
+    const wire = extractWireBadge(log.privacy_summary);
+    const isFresh = freshLogIds.has(log.id);
+    return (
+      <motion.button
+        key={log.id}
+        layout="position"
+        type="button"
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, height: 0 }}
+        transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+        onClick={() => setSelectedAudit(log)}
+        className={`w-full text-left hover:bg-[var(--bg-hover)]/75 transition-colors duration-200 cursor-pointer space-y-1 ${
+          nested ? 'pl-9 pr-5 py-2 bg-[var(--bg-subtle)]/35' : 'px-5 py-2.5'
+        } ${isFresh ? 'bg-emerald-500/[0.07]' : ''}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                log.status === 'allow'
+                  ? 'bg-emerald-500'
+                  : log.status === 'deny'
+                  ? 'bg-rose-500'
+                  : 'bg-amber-500'
+              }`}
+            />
+            <span
+              className={`font-code text-[12.5px] font-medium truncate ${
+                log.status === 'deny' ? 'text-rose-400' : 'text-[var(--text-main)]'
+              }`}
+            >
+              {log.tool_name}
+            </span>
+            {wire && (
+              <span className={`px-1 py-0.2 rounded border font-code text-[9.5px] font-semibold shrink-0 ${wire.cls}`}>
+                {wire.label}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0 font-mono-num text-[11.5px]">
+            {log.est_tokens ? <span className="text-[var(--text-muted)]">{fmtTokens(log.est_tokens)} tok</span> : null}
+            {(log.saved_tokens ?? 0) > 0 ? (
+              <span className="text-emerald-500">-{fmtTokens(log.saved_tokens!)}</span>
+            ) : null}
+            <span
+              className={
+                log.status === 'deny'
+                  ? 'text-rose-400'
+                  : log.latency_ms > 800
+                  ? 'text-amber-500'
+                  : 'text-[var(--text-sub)]'
+              }
+            >
+              {log.latency_ms}ms
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pl-3.5 text-[11.5px] text-[var(--text-muted)]">
+          <span className="font-code truncate">{log.target || log.privacy_summary || '—'}</span>
+          <span className="shrink-0 font-mono-num flex items-center gap-1.5">
+            {log.client_name && <span className="max-w-[96px] truncate opacity-80">{log.client_name}</span>}
+            <span>·</span>
+            <span>{fmtRelativeTime(log.ts, locale)}</span>
+          </span>
+        </div>
+      </motion.button>
+    );
+  };
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-hidden">
       <TopbarSlot
         context={
           <UnderlineTabs
@@ -683,26 +893,51 @@ export function OverviewPage({
           />
         }
         actions={
-          <div className="inline-flex items-center h-[30px] p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/80 text-[12px] font-mono-num">
-            {([
-              { id: '24h', label: '24h' },
-              { id: '7d', label: '7d' },
-              { id: '30d', label: '30d' },
-            ] as const).map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setRange(r.id)}
-                className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                  range === r.id
-                    ? 'text-[var(--accent-primary)] font-semibold'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                }`}
-              >
-                {range === r.id && <SlidingPill layoutId="overview-range-pill" className="bg-[var(--accent-soft)]" />}
-                <span className="relative z-10">{r.label}</span>
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            {workspaceId && (
+              <div className="inline-flex items-center h-[30px] p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/80 text-[12px]">
+                {([
+                  { id: 'global', label: tx('全局', 'All') },
+                  { id: 'workspace', label: tx('当前项目', 'Repo') },
+                ] as const).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setScope(s.id)}
+                    className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                      scope === s.id
+                        ? 'text-[var(--accent-primary)] font-semibold'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                    }`}
+                  >
+                    {scope === s.id && <SlidingPill layoutId="overview-scope-pill" className="bg-[var(--accent-soft)]" />}
+                    <span className="relative z-10">{s.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="inline-flex items-center h-[30px] p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)]/80 text-[12px] font-mono-num">
+              {([
+                { id: '24h', label: '24h' },
+                { id: '7d', label: '7d' },
+                { id: '30d', label: '30d' },
+              ] as const).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setRange(r.id)}
+                  className={`relative px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                    range === r.id
+                      ? 'text-[var(--accent-primary)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                  }`}
+                >
+                  {range === r.id && <SlidingPill layoutId="overview-range-pill" className="bg-[var(--accent-soft)]" />}
+                  <span className="relative z-10">{r.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
         }
       />
@@ -714,16 +949,20 @@ export function OverviewPage({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Activity className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span className="text-[14.5px] font-semibold">调用趋势（{range}）</span>
+                  <span className="text-[14.5px] font-semibold">
+                    {tx(`调用趋势（${range}）`, `Call Trend (${range})`)}
+                  </span>
                 </div>
                 <span className="text-[12px] font-mono-num text-[var(--text-muted)]">
-                  共 {(ana?.total_calls ?? 0).toLocaleString()} 次 · 均值 {ana?.avg_latency_ms ?? 0}ms
+                  {tx('共', 'Total')} {(ana?.total_calls ?? 0).toLocaleString()} · {tx('均值', 'Avg')}{' '}
+                  {ana?.avg_latency_ms ?? 0}ms
                 </span>
               </div>
               <StackedActivityChart buckets={ana?.buckets ?? []} height={164} />
               <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[12px] font-mono-num text-[var(--text-muted)]">
                 <span>
-                  放行 {ana?.allow_calls ?? 0} · 拦截 {ana?.deny_calls ?? 0} · 异常 {ana?.error_calls ?? 0}
+                  {tx('放行', 'Allow')} {ana?.allow_calls ?? 0} · {tx('拦截', 'Deny')} {ana?.deny_calls ?? 0} ·{' '}
+                  {tx('异常', 'Err')} {ana?.error_calls ?? 0}
                 </span>
                 <span>P95 {ana?.p95_latency_ms ?? 0}ms</span>
               </div>
@@ -732,19 +971,21 @@ export function OverviewPage({
             <GlassCard className="lg:col-span-5 p-5 flex flex-col justify-between gap-4">
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[14.5px] font-semibold">热点排行</span>
+                  <span className="text-[14.5px] font-semibold">{tx('热点排行', 'Hotspots')}</span>
                   <SegmentedTabs
                     value={rankTab}
                     onChange={setRankTab}
                     items={[
-                      { id: 'tools', label: '工具' },
-                      { id: 'targets', label: '目标' },
+                      { id: 'tools', label: tx('工具', 'Tools') },
+                      { id: 'targets', label: tx('目标', 'Targets') },
                     ]}
                   />
                 </div>
                 {rankTab === 'tools' ? (
                   (ana?.top_tools ?? []).length === 0 ? (
-                    <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">暂无数据</div>
+                    <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">
+                      {tx('暂无数据', 'No data yet')}
+                    </div>
                   ) : (
                     <div className="space-y-1.5">
                       {(ana?.top_tools ?? []).slice(0, 6).map((t) => {
@@ -754,7 +995,7 @@ export function OverviewPage({
                           <button
                             key={t.tool_name}
                             type="button"
-                            onClick={() => onNavigate(CATEGORY_TO_TAB[t.category] ?? 'access')}
+                            onClick={() => onNavigate(toolToTab(t.tool_name))}
                             className="w-full text-left px-2 py-1.5 -mx-2 rounded-lg hover:bg-[var(--bg-hover)] space-y-1 transition-colors cursor-pointer group"
                           >
                             <div className="flex items-center justify-between text-[12.5px] font-mono-num">
@@ -762,7 +1003,7 @@ export function OverviewPage({
                                 {t.tool_name}
                               </span>
                               <span className="text-[var(--text-muted)] group-hover:text-[var(--text-main)]">
-                                {t.count} 次 · {t.avg_latency_ms}ms
+                                {t.count} · {t.avg_latency_ms}ms
                               </span>
                             </div>
                             <div className="h-1 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
@@ -781,7 +1022,9 @@ export function OverviewPage({
                     </div>
                   )
                 ) : (ana?.top_targets ?? []).length === 0 ? (
-                  <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">暂无数据</div>
+                  <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">
+                    {tx('暂无数据', 'No data yet')}
+                  </div>
                 ) : (
                   <div className="space-y-1.5">
                     {(ana?.top_targets ?? []).slice(0, 6).map((t) => {
@@ -798,7 +1041,7 @@ export function OverviewPage({
                             <span className={`truncate font-code font-medium ${CATEGORY_TEXT[t.category] ?? ''}`}>
                               {t.target}
                             </span>
-                            <span className="text-[var(--text-muted)] shrink-0">{t.count} 次</span>
+                            <span className="text-[var(--text-muted)] shrink-0">{t.count}</span>
                           </div>
                           <div className="h-1 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                             <div
@@ -818,7 +1061,7 @@ export function OverviewPage({
                     <button
                       key={tk.token_name}
                       type="button"
-                      onClick={() => onNavigate('access')}
+                      onClick={() => onNavigate('access:tokens')}
                       className="px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-bright)] text-[var(--text-sub)] cursor-pointer transition-colors"
                     >
                       {tk.token_name} <span className="text-[var(--text-main)] ml-1">{tk.count}</span>
@@ -834,29 +1077,27 @@ export function OverviewPage({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-[14.5px] font-semibold">
                   <Layers className="w-4 h-4 text-sky-400" />
-                  <span>工具载荷分布（{range}）</span>
+                  <span>{tx(`工具载荷分布（${range}）`, `Payload Footprint (${range})`)}</span>
                 </div>
-                <span className="text-[12px] font-mono-num text-[var(--text-muted)]">Token 占比</span>
+                <span className="text-[12px] font-mono-num text-[var(--text-muted)]">
+                  {tx('Token 占比', 'Token share')}
+                </span>
               </div>
-              <PayloadTreemap
-                items={treemapItems}
-                onSelect={(it) => onNavigate(CATEGORY_TO_TAB[it.category] ?? 'access')}
-              />
+              <PayloadTreemap items={treemapItems} onSelect={(it) => onNavigate(toolToTab(it.id))} />
             </GlassCard>
           )}
 
-          <MCPAnalyticsView workspaceId={workspaceId} />
+          <MCPAnalyticsView workspaceId={effectiveWsId} />
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-y-auto xl:overflow-hidden pr-0.5">
+        <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto xl:overflow-hidden pr-0.5">
           {/* =================================================================
               LAYER 1: 7:5 Aligned Dual Header Deck (Pipeline + Gateway Status)
               ================================================================= */}
-          <div className="shrink-0 grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-            {/* Left 7 cols: Elastic Optical Flow Pipeline (aligned with Trend card below) */}
+          <div className="shrink-0 grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch">
             <div className="xl:col-span-7 relative telemetry-deck rounded-2xl border border-[var(--border-subtle)] shadow-[var(--card-shadow)] overflow-hidden flex items-center">
               <AmbientDeckOverlay />
-              <div className="relative z-10 w-full px-4 py-3 flex items-center gap-1.5 min-w-0 flex-wrap sm:flex-nowrap">
+              <div className="relative z-10 w-full px-4 py-2.5 flex items-center gap-1.5 min-w-0 flex-wrap sm:flex-nowrap">
                 <button
                   type="button"
                   onClick={() => onNavigate('access')}
@@ -878,12 +1119,17 @@ export function OverviewPage({
 
                 <OpticalBeam color={beam1Color} id="in" />
 
-                <div className="cyber-core-node inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--bg-surface-solid)] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('extensions')}
+                  title={tx('查看扩展工具池与外部 MCP', 'Open Extensions & Upstream MCP Pool')}
+                  className="cyber-core-node inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--accent-border)] hover:border-[var(--accent-primary)] bg-[var(--bg-surface-solid)] transition-colors cursor-pointer shrink-0"
+                >
                   <BrandMark size={18} />
                   <span className="text-[12.5px] font-semibold tracking-tight text-[var(--text-main)]">
                     Devgent Core
                   </span>
-                </div>
+                </button>
 
                 <OpticalBeam color={beam2Color} delayed id="out" />
 
@@ -942,14 +1188,13 @@ export function OverviewPage({
               </div>
             </div>
 
-            {/* Right 5 cols: Gateway Endpoint, Active Env & Exposure Strategy (aligned with Live Stream below) */}
             <div className="xl:col-span-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] px-4 py-2.5 flex items-center justify-between gap-3 min-w-0">
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
                     onClick={copyEndpoint}
-                    title="复制 MCP 地址"
+                    title={tx('复制 MCP 地址', 'Copy MCP endpoint')}
                     className="inline-flex items-center gap-1.5 font-code text-[12.5px] font-medium text-[var(--text-main)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer truncate"
                   >
                     <span className="truncate">{window.location.host}/mcp</span>
@@ -1015,18 +1260,33 @@ export function OverviewPage({
           </div>
 
           {/* =================================================================
-              LAYER 2: Unified 4-Column Hairline Telemetry Rail
+              LAYER 2: Unified 4-Column Interactive Telemetry Rail (All Clickable)
               ================================================================= */}
           <div className="shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)] overflow-hidden">
-            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
+            {/* KPI 1: Calls -> Audit Log */}
+            <SpotlightSurface
+              role="button"
+              tabIndex={0}
+              onClick={() => onNavigate('access:audit')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onNavigate('access:audit');
+                }
+              }}
+              className="group px-5 py-3.5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)]/45 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+            >
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>{tx(`MCP 调用（${range}）`, `MCP Calls (${range})`)}</span>
+                <span className="inline-flex items-center gap-1 group-hover:text-[var(--text-main)] transition-colors">
+                  <span>{tx(`MCP 调用（${range}）`, `MCP Calls (${range})`)}</span>
+                  <ArrowUpRight className="w-3 h-3 opacity-0 -translate-y-0.5 group-hover:opacity-80 group-hover:translate-y-0 transition-all text-[var(--accent-primary)]" />
+                </span>
                 <span className="font-mono-num text-emerald-500 font-medium">
                   {tx('放行', 'Allow')} <AnimatedNumber value={allowRate} />%
                 </span>
               </div>
               <div className="flex items-end justify-between gap-2">
-                <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
+                <div className="text-[26px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
                   <AnimatedNumber value={totalRangeCalls} />
                 </div>
                 <MicroSparkline buckets={ana?.buckets ?? []} stroke="var(--accent-primary)" id="calls" />
@@ -1035,21 +1295,47 @@ export function OverviewPage({
                 <span>
                   {tx('今日', 'Today')} <AnimatedNumber value={stats.total_today} />
                 </span>
-                <span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if ((ana?.error_calls ?? 0) > 0) {
+                      setLogFilter('error');
+                    } else {
+                      onNavigate('access:audit');
+                    }
+                  }}
+                  className="hover:underline cursor-pointer"
+                >
                   {(ana?.error_calls ?? 0) > 0 ? (
-                    <span className="text-amber-500">
+                    <span className="text-amber-500 font-medium">
                       {ana?.error_calls} {tx('异常', 'err')}
                     </span>
                   ) : (
                     tx('0 异常', '0 err')
                   )}
-                </span>
+                </button>
               </div>
             </SpotlightSurface>
 
-            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
+            {/* KPI 2: Payload & Token Savings -> Analytics */}
+            <SpotlightSurface
+              role="button"
+              tabIndex={0}
+              onClick={() => setViewTab('analytics')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setViewTab('analytics');
+                }
+              }}
+              className="group px-5 py-3.5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)]/45 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+            >
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>{tx('上下文载荷', 'Context Payload')}</span>
+                <span className="inline-flex items-center gap-1 group-hover:text-[var(--text-main)] transition-colors">
+                  <span>{tx('上下文载荷', 'Context Payload')}</span>
+                  <ArrowUpRight className="w-3 h-3 opacity-0 -translate-y-0.5 group-hover:opacity-80 group-hover:translate-y-0 transition-all text-[var(--accent-primary)]" />
+                </span>
                 <span className="font-mono-num text-emerald-500 font-medium">
                   {savedPayloadTokens > 0
                     ? `${tx('已省', 'Saved')} ${fmtTokens(savedPayloadTokens)}`
@@ -1059,39 +1345,62 @@ export function OverviewPage({
                 </span>
               </div>
               <div className="flex items-end justify-between gap-2">
-                <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
+                <div className="text-[26px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
                   <AnimatedNumber value={ana?.total_est_tokens ?? 0} format={fmtTokens} />
-                  <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">tok</span>
+                  <span className="text-[12.5px] font-normal text-[var(--text-muted)] ml-1">tok</span>
                 </div>
-                <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 font-code text-[10.5px] text-emerald-500">
+                <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 font-code text-[10px] text-emerald-500">
                   TOON · 304
                 </span>
               </div>
               <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                <span>Schema {exposure ? fmtTokens(exposure.est_schema_tokens) : '—'}</span>
                 <button
                   type="button"
-                  onClick={() => setViewTab('analytics')}
-                  className="font-sans text-[var(--accent-primary)] hover:underline cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNavigate('access');
+                  }}
+                  className="hover:text-[var(--text-main)] transition-colors cursor-pointer"
                 >
-                  {tx('明细 →', 'Details →')}
+                  Schema {exposure ? fmtTokens(exposure.est_schema_tokens) : '—'}
                 </button>
+                <span className="font-sans text-[var(--accent-primary)] group-hover:underline">
+                  {tx('明细 →', 'Details →')}
+                </span>
               </div>
             </SpotlightSurface>
 
-            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
+            {/* KPI 3: Latency & Cache -> Analytics */}
+            <SpotlightSurface
+              role="button"
+              tabIndex={0}
+              onClick={() => setViewTab('analytics')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setViewTab('analytics');
+                }
+              }}
+              className="group px-5 py-3.5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)]/45 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+            >
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>{tx('P95 延迟', 'P95 Latency')}</span>
+                <span className="inline-flex items-center gap-1 group-hover:text-[var(--text-main)] transition-colors">
+                  <span>{tx('P95 延迟', 'P95 Latency')}</span>
+                  <ArrowUpRight className="w-3 h-3 opacity-0 -translate-y-0.5 group-hover:opacity-80 group-hover:translate-y-0 transition-all text-[var(--accent-primary)]" />
+                </span>
                 <span className="font-mono-num text-sky-400 font-medium">
                   {tx('缓存', 'Cache')} {totalCacheOps > 0 ? `${cacheHitRate}%` : '—'}
                 </span>
               </div>
               <div className="flex items-end justify-between gap-2">
-                <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
+                <div className="text-[26px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
                   <AnimatedNumber value={ana?.p95_latency_ms ?? 0} />
-                  <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">ms</span>
+                  <span className="text-[12.5px] font-normal text-[var(--text-muted)] ml-1">ms</span>
                 </div>
-                <div className="flex items-center gap-[3px] pb-1" title={`${tx('缓存命中率', 'Cache hit rate')} ${cacheHitRate}%`}>
+                <div
+                  className="flex items-center gap-[3px] pb-1"
+                  title={`${tx('缓存命中率', 'Cache hit rate')} ${cacheHitRate}%`}
+                >
                   {Array.from({ length: 8 }).map((_, idx) => {
                     const filled = totalCacheOps > 0 && idx < Math.round((cacheHitRate / 100) * 8);
                     return (
@@ -1115,23 +1424,44 @@ export function OverviewPage({
               </div>
             </SpotlightSurface>
 
-            <SpotlightSurface className="px-5 py-4 flex flex-col justify-between gap-2">
+            {/* KPI 4: Policy & Safety -> Audit / Envs / Tokens */}
+            <SpotlightSurface
+              role="button"
+              tabIndex={0}
+              onClick={() => onNavigate('access:audit')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onNavigate('access:audit');
+                }
+              }}
+              className="group px-5 py-3.5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)]/45 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+            >
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                <span>{tx('安全策略', 'Policy & Safety')}</span>
-                <span
-                  className={`font-mono-num font-medium ${
+                <span className="inline-flex items-center gap-1 group-hover:text-[var(--text-main)] transition-colors">
+                  <span>{tx('安全策略', 'Policy & Safety')}</span>
+                  <ArrowUpRight className="w-3 h-3 opacity-0 -translate-y-0.5 group-hover:opacity-80 group-hover:translate-y-0 transition-all text-[var(--accent-primary)]" />
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if ((ana?.deny_calls ?? 0) > 0) setLogFilter('deny');
+                    else onNavigate('access:audit');
+                  }}
+                  className={`font-mono-num font-medium hover:underline cursor-pointer ${
                     (ana?.deny_calls ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-500'
                   }`}
                 >
                   {(ana?.deny_calls ?? 0) > 0
                     ? `${ana?.deny_calls} ${tx('拦截', 'denied')}`
                     : tx('0 拦截', '0 denied')}
-                </span>
+                </button>
               </div>
               <div className="flex items-end justify-between gap-2">
-                <div className="text-[28px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
+                <div className="text-[26px] font-semibold font-mono-num tracking-[-0.03em] leading-none text-[var(--text-main)]">
                   <AnimatedNumber value={ana?.masked_hits ?? 0} />
-                  <span className="text-[13px] font-normal text-[var(--text-muted)] ml-1">{tx('脱敏', 'masked')}</span>
+                  <span className="text-[12.5px] font-normal text-[var(--text-muted)] ml-1">{tx('脱敏', 'masked')}</span>
                 </div>
                 <ShieldCheck
                   className={`w-5 h-5 shrink-0 mb-0.5 ${
@@ -1140,27 +1470,75 @@ export function OverviewPage({
                 />
               </div>
               <div className="flex items-center justify-between text-[11.5px] font-mono-num text-[var(--text-muted)]">
-                <span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNavigate('environments');
+                  }}
+                  className="hover:text-[var(--text-main)] transition-colors cursor-pointer"
+                >
                   {tx('只读环境', 'RO Envs')} {lockedEnvCount}
-                </span>
-                <span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNavigate('access:tokens');
+                  }}
+                  className="hover:text-[var(--text-main)] transition-colors cursor-pointer"
+                >
                   {tx('令牌', 'Tokens')} {counts.active_tokens}
-                </span>
+                </button>
               </div>
             </SpotlightSurface>
           </div>
 
           {/* =================================================================
-              LAYER 3: Minimalist 2-Card Full-Height Split (Calm & Focused)
+              LAYER 2.5: Compact Resource & Module Quick-Jump Dock
               ================================================================= */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+          <div className="shrink-0 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+            {quickNavPills.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate(item.target)}
+                  className="group shrink-0 flex-1 min-w-[116px] h-[38px] px-3 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-hover)]/55 shadow-[var(--card-shadow)] flex items-center justify-between gap-2 transition-all cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Icon className={`w-3.5 h-3.5 shrink-0 ${item.tone}`} />
+                    <span className="text-[12.5px] font-medium text-[var(--text-sub)] group-hover:text-[var(--text-main)] truncate transition-colors">
+                      {item.label}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    {item.count !== null && (
+                      <span className="font-mono-num text-[12px] font-semibold text-[var(--text-main)]">
+                        {item.count}
+                      </span>
+                    )}
+                    <ArrowUpRight className="w-3 h-3 text-[var(--text-muted)] group-hover:text-[var(--accent-primary)] transition-colors" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* =================================================================
+              LAYER 3: Balanced 7:5 Full-Height Operational Split
+              ================================================================= */}
+          <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch">
             {/* LEFT CARD (7 cols): Smooth Trend + Compact Tools & Clients */}
-            <div className="xl:col-span-7 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] flex flex-col overflow-hidden min-h-[380px]">
-              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <Activity className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span className="text-[14px] font-semibold text-[var(--text-main)]">{tx('调用趋势', 'Call Trend')}</span>
-                  <span className="font-mono-num text-[12px] text-[var(--text-muted)]">
+            <div className="xl:col-span-7 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] flex flex-col overflow-hidden min-h-[340px]">
+              <div className="px-5 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Activity className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                  <span className="text-[14px] font-semibold text-[var(--text-main)] shrink-0">
+                    {tx('调用趋势', 'Call Trend')}
+                  </span>
+                  <span className="font-mono-num text-[12px] text-[var(--text-muted)] truncate">
                     {tx('放行', 'Allow')} {ana?.allow_calls ?? 0} · {tx('拦截', 'Deny')} {ana?.deny_calls ?? 0} ·{' '}
                     {tx('异常', 'Err')} {ana?.error_calls ?? 0}
                   </span>
@@ -1168,20 +1546,22 @@ export function OverviewPage({
                 <button
                   type="button"
                   onClick={() => setViewTab('analytics')}
-                  className="text-[12px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+                  className="text-[12px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer shrink-0"
                 >
                   {tx('热力图 →', 'Heatmap →')}
                 </button>
               </div>
 
-              {/* Upper Smooth Spline Area Chart */}
-              <div className="flex-1 min-h-0 px-5 pt-4 pb-3 flex flex-col">
-                <SmoothTrendChart buckets={ana?.buckets ?? []} rangeKey={`${range}-${workspaceId}`} />
+              <div className="flex-1 min-h-0 px-5 pt-3.5 pb-2.5 flex flex-col">
+                <SmoothTrendChart
+                  buckets={ana?.buckets ?? []}
+                  rangeKey={`${range}-${effectiveWsId || 'global'}`}
+                  onPointClick={() => setViewTab('analytics')}
+                />
               </div>
 
-              {/* Lower Hairline Split: Top Tools | Connected Clients */}
-              <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/25 px-5 py-4 grid grid-cols-1 md:grid-cols-12 gap-5">
-                <div className="md:col-span-7 space-y-2.5">
+              <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/25 px-5 py-3.5 grid grid-cols-1 md:grid-cols-12 gap-5">
+                <div className="md:col-span-7 space-y-2">
                   <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                     <span className="font-medium text-[var(--text-sub)]">{tx('高频工具', 'Top Tools')}</span>
                     <button
@@ -1194,24 +1574,24 @@ export function OverviewPage({
                   </div>
 
                   {topTools.length === 0 ? (
-                    <div className="text-[12px] text-[var(--text-muted)] py-3">{tx('暂无数据', 'No data yet')}</div>
+                    <div className="text-[12px] text-[var(--text-muted)] py-2.5">{tx('暂无数据', 'No data yet')}</div>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="space-y-2">
                       {topTools.map((t) => {
                         const pct = Math.max(8, Math.round((t.count / maxToolCalls) * 100));
                         return (
                           <button
                             key={t.tool_name}
                             type="button"
-                            onClick={() => onNavigate(CATEGORY_TO_TAB[t.category] ?? 'access')}
+                            onClick={() => onNavigate(toolToTab(t.tool_name))}
                             className="w-full text-left group space-y-1 cursor-pointer"
                           >
                             <div className="flex items-center justify-between text-[12px] font-mono-num">
-                              <span className={`font-code font-medium ${CATEGORY_TEXT[t.category] ?? ''}`}>
+                              <span className={`font-code font-medium group-hover:underline ${CATEGORY_TEXT[t.category] ?? ''}`}>
                                 {t.tool_name}
                               </span>
                               <span className="text-[var(--text-muted)] group-hover:text-[var(--text-main)]">
-                                {t.count} 次 · {t.avg_latency_ms}ms
+                                {t.count} · {t.avg_latency_ms}ms
                               </span>
                             </div>
                             <div className="h-1 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
@@ -1231,7 +1611,7 @@ export function OverviewPage({
                   )}
                 </div>
 
-                <div className="md:col-span-5 md:border-l md:border-[var(--border-subtle)] md:pl-5 space-y-2.5">
+                <div className="md:col-span-5 md:border-l md:border-[var(--border-subtle)] md:pl-5 space-y-2">
                   <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                     <span className="font-medium text-[var(--text-sub)]">{tx('客户端', 'Clients')}</span>
                     <button
@@ -1244,7 +1624,13 @@ export function OverviewPage({
                   </div>
 
                   {runtimeAgents.length === 0 ? (
-                    <div className="text-[12px] text-[var(--text-muted)] py-3">{tx('暂无接入', 'No clients linked')}</div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('access')}
+                      className="w-full text-left text-[12px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] py-2.5 transition-colors cursor-pointer"
+                    >
+                      {tx('暂无接入 · 去连接客户端 →', 'No clients · Link one →')}
+                    </button>
                   ) : (
                     <div className="space-y-1">
                       {runtimeAgents.slice(0, 4).map((ag) => (
@@ -1273,23 +1659,25 @@ export function OverviewPage({
               </div>
             </div>
 
-            {/* RIGHT CARD (5 cols): Full-Height Live Activity Stream */}
-            <div className="xl:col-span-5 relative rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] flex flex-col min-h-[380px] overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2">
-                  <span className="relative flex h-2 w-2">
+            {/* RIGHT CARD (5 cols): Full-Height Live Activity Stream with Session Burst Grouping */}
+            <div className="xl:col-span-5 relative rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-solid)] shadow-[var(--card-shadow)] flex flex-col min-h-[340px] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="relative flex h-2 w-2 shrink-0">
                     <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
                   </span>
-                  <span className="text-[14px] font-semibold text-[var(--text-main)]">实时调用</span>
+                  <span className="text-[14px] font-semibold text-[var(--text-main)] truncate">
+                    {tx('实时调用', 'Live Activity')}
+                  </span>
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2 shrink-0">
                   <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[11px]">
                     {([
-                      { id: 'all', label: '全部' },
-                      { id: 'deny', label: '拦截' },
-                      { id: 'error', label: '异常' },
+                      { id: 'all', label: tx('全部', 'All') },
+                      { id: 'deny', label: tx('拦截', 'Deny') },
+                      { id: 'error', label: tx('异常', 'Err') },
                     ] as const).map((f) => (
                       <button
                         key={f.id}
@@ -1308,26 +1696,46 @@ export function OverviewPage({
                       </button>
                     ))}
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setStreamMode((m) => (m === 'grouped' ? 'raw' : 'grouped'))}
+                    title={tx('切换聚合/明细视图', 'Toggle grouped or raw stream')}
+                    className="px-1.5 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[var(--border-bright)] bg-[var(--bg-subtle)] text-[11px] text-[var(--text-sub)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+                  >
+                    {streamMode === 'grouped' ? tx('聚合', 'Grouped') : tx('明细', 'Raw')}
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => onNavigate('access:audit')}
                     className="text-[12px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
                   >
-                    全部 →
+                    {tx('全部 →', 'All →')}
                   </button>
                 </div>
               </div>
 
               {filteredLogs.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center gap-2 py-10 text-center">
-                  <span className="text-[12.5px] text-[var(--text-muted)]">暂无调用</span>
-                  {logFilter === 'all' && (
+                  <span className="text-[12.5px] text-[var(--text-muted)]">
+                    {tx('暂无调用记录', 'No activity yet')}
+                  </span>
+                  {logFilter === 'all' ? (
                     <button
                       type="button"
                       onClick={() => onNavigate('access')}
                       className="text-[12px] text-[var(--accent-primary)] hover:underline cursor-pointer"
                     >
-                      去接入 →
+                      {tx('前往接入客户端 →', 'Link an Agent client →')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLogFilter('all')}
+                      className="text-[12px] text-[var(--accent-primary)] hover:underline cursor-pointer"
+                    >
+                      {tx('查看全部记录', 'Show all logs')}
                     </button>
                   )}
                 </div>
@@ -1335,83 +1743,63 @@ export function OverviewPage({
                 <div className="relative flex-1 min-h-0">
                   <div className="xl:absolute xl:inset-0 overflow-y-auto divide-y divide-[var(--border-subtle)]/75 max-h-[520px] xl:max-h-none pb-5">
                     <AnimatePresence initial={false}>
-                      {filteredLogs.slice(0, 20).map((log) => {
-                        const wire = extractWireBadge(log.privacy_summary);
-                        const isFresh = freshLogIds.has(log.id);
-                        return (
-                          <motion.button
-                            key={log.id}
-                            layout="position"
-                            type="button"
-                            initial={{ opacity: 0, y: -10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, height: 0 }}
-                            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                            onClick={() => setSelectedAudit(log)}
-                            className={`w-full px-5 py-3 text-left hover:bg-[var(--bg-hover)]/75 transition-colors duration-300 cursor-pointer space-y-1 ${
-                              isFresh ? 'bg-emerald-500/[0.07]' : ''
-                            }`}
-                          >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  log.status === 'allow'
-                                    ? 'bg-emerald-500'
-                                    : log.status === 'deny'
-                                    ? 'bg-rose-500'
-                                    : 'bg-amber-500'
-                                }`}
-                              />
-                              <span
-                                className={`font-code text-[12.5px] font-medium truncate ${
-                                  log.status === 'deny' ? 'text-rose-400' : 'text-[var(--text-main)]'
-                                }`}
-                              >
-                                {log.tool_name}
-                              </span>
-                              {wire && (
-                                <span
-                                  className={`px-1 py-0.2 rounded border font-code text-[9.5px] font-semibold shrink-0 ${wire.cls}`}
+                      {streamMode === 'raw'
+                        ? filteredLogs.slice(0, 24).map((log) => renderSingleLogRow(log))
+                        : groupedLogs.map((grp) => {
+                            if (grp.items.length === 1) {
+                              return renderSingleLogRow(grp.lead);
+                            }
+                            const open = Boolean(expandedGroups[grp.key]);
+                            return (
+                              <div key={grp.key} className="divide-y divide-[var(--border-subtle)]/50">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))
+                                  }
+                                  className="w-full px-5 py-2.5 text-left hover:bg-[var(--bg-hover)]/75 transition-colors cursor-pointer space-y-1"
                                 >
-                                  {wire.label}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0 font-mono-num text-[11.5px]">
-                              {log.est_tokens ? (
-                                <span className="text-[var(--text-muted)]">{fmtTokens(log.est_tokens)} tok</span>
-                              ) : null}
-                              {(log.saved_tokens ?? 0) > 0 ? (
-                                <span className="text-emerald-500">-{fmtTokens(log.saved_tokens!)}</span>
-                              ) : null}
-                              <span
-                                className={
-                                  log.status === 'deny'
-                                    ? 'text-rose-400'
-                                    : log.latency_ms > 800
-                                    ? 'text-amber-500'
-                                    : 'text-[var(--text-sub)]'
-                                }
-                              >
-                                {log.latency_ms}ms
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pl-3.5 text-[11.5px] text-[var(--text-muted)]">
-                            <span className="font-code truncate">{log.target || log.privacy_summary || '—'}</span>
-                            <span className="shrink-0 font-mono-num flex items-center gap-1.5">
-                              {log.client_name && (
-                                <span className="max-w-[96px] truncate opacity-80">{log.client_name}</span>
-                              )}
-                              <span>·</span>
-                              <span>{fmtRelativeTime(log.ts)}</span>
-                            </span>
-                          </div>
-                          </motion.button>
-                        );
-                      })}
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {open ? (
+                                        <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                                      ) : (
+                                        <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                                      )}
+                                      <span className="font-code text-[12.5px] font-medium text-[var(--text-main)] truncate">
+                                        {grp.lead.tool_name}
+                                      </span>
+                                      <span className="px-1.5 py-0.2 rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)] font-mono-num text-[10.5px] font-semibold shrink-0">
+                                        ×{grp.items.length}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0 font-mono-num text-[11.5px]">
+                                      {grp.totalTokens > 0 && (
+                                        <span className="text-[var(--text-muted)]">{fmtTokens(grp.totalTokens)} tok</span>
+                                      )}
+                                      {grp.totalSaved > 0 && (
+                                        <span className="text-emerald-500">-{fmtTokens(grp.totalSaved)}</span>
+                                      )}
+                                      <span className="text-[var(--text-sub)]">{grp.avgLatencyMs}ms</span>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2 pl-5.5 text-[11.5px] text-[var(--text-muted)]">
+                                    <span className="font-code truncate">
+                                      {grp.lead.target || grp.lead.privacy_summary || tx('连续放行', 'All allowed')}
+                                    </span>
+                                    <span className="shrink-0 font-mono-num flex items-center gap-1.5">
+                                      {grp.lead.client_name && (
+                                        <span className="max-w-[96px] truncate opacity-80">{grp.lead.client_name}</span>
+                                      )}
+                                      <span>·</span>
+                                      <span>{fmtRelativeTime(grp.lead.ts, locale)}</span>
+                                    </span>
+                                  </div>
+                                </button>
+                                {open && grp.items.map((child) => renderSingleLogRow(child, true))}
+                              </div>
+                            );
+                          })}
                     </AnimatePresence>
                   </div>
                   <div
@@ -1423,10 +1811,14 @@ export function OverviewPage({
             </div>
           </div>
 
-          {/* Audit Detail Drill-Down Drawer (Portal) */}
+          {/* Audit Detail Drill-Down Drawer */}
           <SlideDrawer
             open={Boolean(selectedAudit)}
-            title={selectedAudit ? `调用详情 · ${selectedAudit.tool_name}` : '调用详情'}
+            title={
+              selectedAudit
+                ? `${tx('调用详情', 'Call Detail')} · ${selectedAudit.tool_name}`
+                : tx('调用详情', 'Call Detail')
+            }
             onClose={() => setSelectedAudit(null)}
             footer={
               selectedAudit && (
@@ -1436,7 +1828,7 @@ export function OverviewPage({
                     onClick={() => setSelectedAudit(null)}
                     className="px-4 py-2 rounded-xl text-[13.5px] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
                   >
-                    关闭
+                    {tx('关闭', 'Close')}
                   </button>
                   <PrimaryButton
                     onClick={() => {
@@ -1445,7 +1837,7 @@ export function OverviewPage({
                       onNavigate(dest);
                     }}
                   >
-                    前往模块 →
+                    {tx('前往对应模块 →', 'Open Module →')}
                   </PrimaryButton>
                 </div>
               )
@@ -1455,7 +1847,7 @@ export function OverviewPage({
               <div className="space-y-4 font-mono-num text-[13px]">
                 <div className="grid grid-cols-3 gap-3">
                   <div className="p-3 rounded-xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)]">
-                    <div className="text-[11.5px] text-[var(--text-muted)]">状态</div>
+                    <div className="text-[11.5px] text-[var(--text-muted)]">{tx('状态', 'Status')}</div>
                     <div
                       className={`mt-1 font-semibold uppercase ${
                         selectedAudit.status === 'allow'
@@ -1469,11 +1861,11 @@ export function OverviewPage({
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)]">
-                    <div className="text-[11.5px] text-[var(--text-muted)]">耗时</div>
+                    <div className="text-[11.5px] text-[var(--text-muted)]">{tx('耗时', 'Latency')}</div>
                     <div className="mt-1 font-semibold text-sky-400">{selectedAudit.latency_ms} ms</div>
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)]">
-                    <div className="text-[11.5px] text-[var(--text-muted)]">载荷</div>
+                    <div className="text-[11.5px] text-[var(--text-muted)]">{tx('载荷', 'Payload')}</div>
                     <div className="mt-1 font-semibold text-indigo-400">
                       {fmtTokens(selectedAudit.est_tokens ?? 0)} tok
                     </div>
@@ -1481,7 +1873,7 @@ export function OverviewPage({
                 </div>
                 <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] space-y-2">
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--text-muted)]">客户端</span>
+                    <span className="text-[var(--text-muted)]">{tx('客户端', 'Client')}</span>
                     <span className="text-sky-400">
                       {selectedAudit.client_name || '—'}
                       {selectedAudit.client_version ? ` v${selectedAudit.client_version}` : ''}
@@ -1492,21 +1884,21 @@ export function OverviewPage({
                     <span>{selectedAudit.token_name}</span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--text-muted)]">时间</span>
+                    <span className="text-[var(--text-muted)]">{tx('时间', 'Time')}</span>
                     <span>{selectedAudit.ts.replace('T', ' ').slice(0, 19)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--text-muted)]">工具</span>
+                    <span className="text-[var(--text-muted)]">{tx('工具', 'Tool')}</span>
                     <span className="font-code text-[var(--accent-cyan)]">{selectedAudit.tool_name}</span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--text-muted)]">目标</span>
+                    <span className="text-[var(--text-muted)]">{tx('目标', 'Target')}</span>
                     <span className="font-code truncate">{selectedAudit.target || '—'}</span>
                   </div>
                 </div>
                 {(selectedAudit.decision_steps?.length ?? 0) > 0 && (
                   <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] space-y-2">
-                    <div className="text-[11.5px] text-[var(--text-muted)]">策略校验</div>
+                    <div className="text-[11.5px] text-[var(--text-muted)]">{tx('策略校验', 'Policy Trace')}</div>
                     {selectedAudit.decision_steps!.map((st, idx) => (
                       <div key={idx} className="text-[12.5px] leading-relaxed text-[var(--text-main)]">
                         {idx + 1}. {st}
@@ -1515,16 +1907,16 @@ export function OverviewPage({
                   </div>
                 )}
                 <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] space-y-1.5">
-                  <div className="text-[11.5px] text-[var(--text-muted)]">摘要</div>
+                  <div className="text-[11.5px] text-[var(--text-muted)]">{tx('摘要', 'Summary')}</div>
                   <div className="text-[var(--text-main)] break-all leading-relaxed">
                     {selectedAudit.privacy_summary || '—'}
                   </div>
                 </div>
                 {(selectedAudit.args_preview || selectedAudit.response_preview) && (
                   <>
-                    <PayloadPreviewBlock title="入参" content={selectedAudit.args_preview} maxHeight="max-h-40" />
+                    <PayloadPreviewBlock title={tx('入参', 'Arguments')} content={selectedAudit.args_preview} maxHeight="max-h-40" />
                     <PayloadPreviewBlock
-                      title="返回"
+                      title={tx('返回', 'Response')}
                       content={selectedAudit.response_preview}
                       maxHeight="max-h-60"
                     />

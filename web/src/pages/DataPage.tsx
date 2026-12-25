@@ -47,6 +47,7 @@ import { RecordDetailModal } from '../components/RecordDetailModal';
 import { DatabaseTargetPicker } from '../components/ResourcePickers';
 import type { AssetSwitcherItem, AssetSwitcherTag } from '../components/AssetSwitcherBar';
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { useI18n } from '../lib/i18n';
 import { RedisBrowser } from '../components/RedisBrowser';
 import { AnimatedNumber, MorphCopyIcon, SlidingPill } from '../components/MotionCraft';
 import { FolderPickerModal } from '../components/FolderPickerModal';
@@ -345,6 +346,7 @@ function getOrCreateDBCache(cfg: DatabaseConfig): DBViewCache {
 }
 
 export function DataPage({ workspaceId }: { workspaceId: string }) {
+  const { tx } = useI18n();
   const toast = useToast();
   const [dbs, setDbs] = useState<DatabaseConfig[]>([]);
   const [hosts, setHosts] = useState<SSHHost[]>([]);
@@ -1069,8 +1071,8 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     value={redisTab}
                     onChange={setRedisTab}
                     items={[
-                      { id: 'scan', label: 'Key 浏览', icon: <Search className="w-3.5 h-3.5" /> },
-                      { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                      { id: 'scan', label: tx('Key 浏览', 'Key Browser'), icon: <Search className="w-3.5 h-3.5" /> },
+                      { id: 'monitor', label: tx('运行监控', 'Monitor'), icon: <Activity className="w-3.5 h-3.5" /> },
                     ]}
                   />
                 ) : (
@@ -1078,8 +1080,12 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     value={sqlTab}
                     onChange={setSqlTab}
                     items={[
-                      { id: 'query', label: active.kind === 'mongodb' ? '集合与查询' : '表结构与查询', icon: <Table2 className="w-3.5 h-3.5" /> },
-                      { id: 'monitor', label: '运行监控', icon: <Activity className="w-3.5 h-3.5" /> },
+                      {
+                        id: 'query',
+                        label: active.kind === 'mongodb' ? tx('集合与查询', 'Collections & Query') : tx('表结构与查询', 'Schema & Query'),
+                        icon: <Table2 className="w-3.5 h-3.5" />,
+                      },
+                      { id: 'monitor', label: tx('运行监控', 'Monitor'), icon: <Activity className="w-3.5 h-3.5" /> },
                     ]}
                   />
                 )
@@ -1094,10 +1100,10 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                         tone="amber"
                         holdMs={1200}
                         icon={<Lock className="w-3 h-3" />}
-                        label="只读"
-                        holdLabel="解锁中"
+                        label={tx('只读', 'Read-Only')}
+                        holdLabel={tx('解锁中', 'Unlock')}
                         className="w-[76px] justify-center"
-                        title="当前只读保护 · 长按 1.2 秒解锁 Agent 写入权限"
+                        title={tx('当前只读保护 · 长按 1.2 秒解锁 Agent 写入权限', 'Read-only · Hold 1.2s to enable Agent writes')}
                         onConfirm={async () => {
                           try {
                             await api.updateDatabase(active.id, {
@@ -1132,41 +1138,41 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                             toast(e.message || '切换失败', 'err');
                           }
                         }}
-                        title="当前允许 Agent 写入 · 点击立即锁回只读保护"
+                        title={tx('当前允许 Agent 写入 · 点击立即锁回只读保护', 'Writes enabled · Click to lock back to read-only')}
                         className="btn-press h-[30px] w-[76px] justify-center px-2 rounded-lg border border-amber-500/45 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <LockOpen className="w-3 h-3" />
-                        可写
+                        {tx('可写', 'RW')}
                       </button>
                     ))}
                   <TopbarButton
                     onClick={() => setNoteModalOpen(true)}
-                    title="配置脱敏字段与查询业务口径"
+                    title={tx('配置脱敏字段与查询业务口径', 'Configure masked columns and query notes')}
                     className={maskedDraft.trim().length > 0 || noteDraft.trim().length > 0 ? 'border-emerald-500/35 text-emerald-400' : ''}
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    <span className="hidden xl:inline">脱敏与注释</span>
+                    <span className="hidden xl:inline">{tx('脱敏与注释', 'Mask & Notes')}</span>
                   </TopbarButton>
                   <TopbarButton
                     onClick={() => setEphOpen(true)}
                     className={ephStatus.active ? 'border-amber-500/45 bg-amber-500/12 text-amber-400' : ''}
-                    title="配置临时访问凭据"
+                    title={tx('配置临时访问凭据', 'Configure ephemeral credentials')}
                   >
                     <Clock className="w-3.5 h-3.5" />
                     <span className="hidden xl:inline">
-                      {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : '临时凭据'}
+                      {ephStatus.active ? `${Math.ceil(ephStatus.remaining_sec / 60)}m` : tx('临时凭据', 'Ephemeral')}
                     </span>
                   </TopbarButton>
                   {((active.kind === 'redis' && redisTab === 'monitor') || (active.kind !== 'redis' && sqlTab === 'monitor')) && (
                     <TopbarButton
                       onClick={() => fetchMetrics(active, activeDatabase, true, false, false)}
-                      title="立即采集最新监控指标"
+                      title={tx('立即采集最新监控指标', 'Refresh live metrics')}
                     >
                       <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                      <span className="hidden 2xl:inline">采集</span>
+                      <span className="hidden 2xl:inline">{tx('采集', 'Probe')}</span>
                     </TopbarButton>
                   )}
-                  <TopbarButton onClick={() => openEdit(active)} title="编辑数据源连接配置">
+                  <TopbarButton onClick={() => openEdit(active)} title={tx('编辑数据源连接配置', 'Edit data source')}>
                     <Pencil className="w-3.5 h-3.5" />
                   </TopbarButton>
                   <ConfirmAction
@@ -1174,18 +1180,18 @@ export function DataPage({ workspaceId }: { workspaceId: string }) {
                     onConfirm={async () => {
                       await api.deleteDatabase(active.id);
                       reload();
-                      toast(`已删除 ${active.alias}`);
+                      toast(tx(`已删除 ${active.alias}`, `Deleted ${active.alias}`));
                     }}
                   />
-                  <TopbarButton primary onClick={openCreate} title="添加数据源">
+                  <TopbarButton primary onClick={openCreate} title={tx('添加数据源', 'Add data source')}>
                     <Plus className="w-3.5 h-3.5" />
-                    <span>新增</span>
+                    <span>{tx('新增', 'Add')}</span>
                   </TopbarButton>
                 </>
               ) : (
-                <TopbarButton primary onClick={openCreate} title="添加数据源">
+                <TopbarButton primary onClick={openCreate} title={tx('添加数据源', 'Add data source')}>
                   <Plus className="w-3.5 h-3.5" />
-                  <span>新增数据源</span>
+                  <span>{tx('新增数据源', 'Add Source')}</span>
                 </TopbarButton>
               )
             }

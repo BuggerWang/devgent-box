@@ -593,8 +593,7 @@ func (s *Server) handleLinkAllDetectedAgents(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if wsID == "" {
-		writeErr(w, http.StatusBadRequest, "workspace_id is required")
-		return
+		wsID = "global"
 	}
 
 	scheme := "http"

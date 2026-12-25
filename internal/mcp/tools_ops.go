@@ -4,11 +4,88 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	sshconn "github.com/BuggerWang/devgent-box/internal/connectors/ssh"
 	"github.com/BuggerWang/devgent-box/internal/policy"
 	"github.com/BuggerWang/devgent-box/internal/store"
 	"github.com/BuggerWang/devgent-box/internal/vault"
 )
+
+// projectHostMetrics returns the full HostMetricPoint when focus is empty, or a token-saving projected view
+// containing only requested slices (summary | cpu | memory | disk | network | procs | ports).
+func projectHostMetrics(m sshconn.HostMetricPoint, focusRaw string) any {
+	raw := strings.TrimSpace(focusRaw)
+	if raw == "" {
+		return m
+	}
+	parts := strings.FieldsFunc(strings.ToLower(raw), func(r rune) bool {
+		return r == ',' || r == '|' || r == ' ' || r == ';'
+	})
+	want := map[string]bool{}
+	for _, p := range parts {
+		want[p] = true
+	}
+	if len(want) == 0 || want["all"] {
+		return m
+	}
+
+	out := map[string]any{
+		"ts":       m.Timestamp,
+		"hostname": m.Hostname,
+		"focus":    parts,
+	}
+	if want["summary"] {
+		out["cpu_percent"] = m.CPUPercent
+		out["mem_percent"] = m.MemPercent
+		out["mem_used_gb"] = m.MemUsedGB
+		out["mem_total_gb"] = m.MemTotalGB
+		out["disk_percent"] = m.DiskPercent
+		out["disk_used_gb"] = m.DiskUsedGB
+		out["disk_total_gb"] = m.DiskTotalGB
+		out["load_avg"] = m.LoadAvg
+		out["uptime"] = m.Uptime
+		out["proc_total"] = m.ProcTotal
+		out["port_count"] = len(m.Ports)
+	}
+	if want["cpu"] {
+		out["cpu_percent"] = m.CPUPercent
+		out["cpu_user"] = m.CPUUser
+		out["cpu_sys"] = m.CPUSys
+		out["cpu_iowait"] = m.CPUIOWait
+		out["cores"] = m.Cores
+		out["load_avg"] = m.LoadAvg
+	}
+	if want["memory"] || want["mem"] {
+		out["mem_percent"] = m.MemPercent
+		out["mem_used_gb"] = m.MemUsedGB
+		out["mem_total_gb"] = m.MemTotalGB
+		out["mem_cached_gb"] = m.MemCachedGB
+		out["swap_used_gb"] = m.SwapUsedGB
+		out["swap_total_gb"] = m.SwapTotalGB
+		out["swap_percent"] = m.SwapPercent
+	}
+	if want["disk"] || want["disks"] {
+		out["disk_percent"] = m.DiskPercent
+		out["disk_used_gb"] = m.DiskUsedGB
+		out["disk_total_gb"] = m.DiskTotalGB
+		out["disks"] = m.Disks
+	}
+	if want["network"] || want["net"] {
+		out["net_rx_kbps"] = m.NetRxKBps
+		out["net_tx_kbps"] = m.NetTxKBps
+		out["tcp_established"] = m.TCPEstablished
+		out["tcp_time_wait"] = m.TCPTimeWait
+	}
+	if want["procs"] || want["top_procs"] || want["top_processes"] || want["processes"] {
+		out["proc_total"] = m.ProcTotal
+		out["top_procs"] = m.TopProcs
+	}
+	if want["ports"] || want["port"] {
+		out["ports"] = m.Ports
+	}
+	return out
+}
 
 func (s *Server) resolveSSHTarget(c ToolCallContext, alias string) (*store.SSHHost, *store.WorkspaceBinding, error) {
 	ws := s.resolveWorkspace(c)
@@ -94,11 +171,12 @@ func (s *Server) registerOpsTools() {
 
 	s.register(ToolSpec{
 		Name:        "ssh_metrics",
-		Description: "Collect live CPU, memory, disk, ports, and top processes from an SSH host.",
+		Description: "Collect live CPU, memory, disk, ports, and top processes from an SSH host. Pass focus (e.g. \"summary\", \"disk,ports\", \"cpu,procs\") to trim output tokens.",
 		InputSchema: objSchema(map[string]any{
-			"cwd":  prop("string", "Optional project directory"),
-			"env":  prop("string", "Optional workspace environment slug (defaults to active environment)"),
-			"host": prop("string", "Optional SSH host alias"),
+			"cwd":   prop("string", "Optional project directory"),
+			"env":   prop("string", "Optional workspace environment slug (defaults to active environment)"),
+			"host":  prop("string", "Optional SSH host alias"),
+			"focus": prop("string", "Optional comma-separated slices: summary | cpu | memory | disk | network | procs | ports"),
 		}),
 		Visible: func(sc policy.Scopes) bool { return len(sc.SSHAliases) > 0 },
 		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
@@ -115,8 +193,9 @@ func (s *Server) registerOpsTools() {
 			if err != nil {
 				return ToolResult{Target: h.Alias}, err
 			}
+			payload := projectHostMetrics(res.Current, argStr(c.Args, "focus"))
 			return ToolResult{
-				Data:           res.Current,
+				Data:           payload,
 				Target:         h.Alias,
 				PrivacySummary: fmt.Sprintf("cpu=%.1f%% mem=%.1f%% disk=%.1f%%", res.Current.CPUPercent, res.Current.MemPercent, res.Current.DiskPercent),
 			}, nil

@@ -248,11 +248,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
-	wsID := r.URL.Query().Get("workspace_id")
+	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
+	if wsID == "global" {
+		wsID = ""
+	}
 	stats, _ := s.store.GetAuditStats(wsID)
-	audits, _ := s.store.ListAudits(wsID, 20)
+	audits, _ := s.store.ListAudits(wsID, 30)
 	dbs, _ := s.store.ListDatabases(wsID)
 	hosts, _ := s.store.ListSSHHosts(wsID)
+	searchEngines, _ := s.store.ListSearchEngines()
+	workspaces, _ := s.store.ListWorkspaces()
 	envs, _ := s.store.ListEnvVars(wsID, "", false)
 	tokens, _ := s.store.ListTokens(wsID)
 
@@ -276,7 +281,9 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"counts": map[string]int{
 			"sql":           sqlCount,
 			"redis":         redisCount,
+			"search":        len(searchEngines),
 			"ssh":           len(hosts),
+			"workspaces":    len(workspaces),
 			"env_vars":      len(envs),
 			"active_tokens": activeTokens,
 		},
@@ -1293,7 +1300,10 @@ func (s *Server) handleGetSkill(w http.ResponseWriter, r *http.Request) {
 // --- Analytics & Agent Auto-Linker ---
 
 func (s *Server) handleAnalytics(w http.ResponseWriter, r *http.Request) {
-	wsID := r.URL.Query().Get("workspace_id")
+	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
+	if wsID == "global" {
+		wsID = ""
+	}
 	rangeKey := r.URL.Query().Get("range")
 	analytics, err := s.store.GetAuditAnalytics(wsID, rangeKey)
 	if err != nil {
@@ -1331,7 +1341,10 @@ func (s *Server) handleListAgentClients(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleListRuntimeAgents(w http.ResponseWriter, r *http.Request) {
-	wsID := r.URL.Query().Get("workspace_id")
+	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
+	if wsID == "global" {
+		wsID = ""
+	}
 	live := s.mcpServer.ActiveSessions(wsID)
 	hist, _ := s.store.ListHistoricalAgents(wsID)
 
@@ -1422,11 +1435,9 @@ func (s *Server) handleLinkAgentClient(w http.ResponseWriter, r *http.Request) {
 			wss, _ := s.store.ListWorkspaces()
 			if len(wss) > 0 {
 				wsID = wss[0].ID
+			} else {
+				wsID = "global"
 			}
-		}
-		if wsID == "" {
-			writeErr(w, http.StatusBadRequest, "workspace_id is required to auto-issue a token")
-			return
 		}
 		rec, raw, err := s.store.CreateToken("auto-"+in.ClientID, wsID, policy.Scopes{
 			RepoRead:       true,

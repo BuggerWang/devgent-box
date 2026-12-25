@@ -78,17 +78,25 @@ func (s *Server) registerExtensionTools() {
 	// 15. Elasticsearch / Solr Indices & Cores Discovery
 	s.register(ToolSpec{
 		Name:        "search_list_indices",
-		Description: "List Elasticsearch/Solr clusters or indices/cores (defaults to bound cluster).",
+		Description: "List Elasticsearch/Solr clusters or indices/cores (defaults to bound cluster; pass search & limit to keep output compact).",
 		InputSchema: objSchema(map[string]any{
 			"cwd":    prop("string", "Optional current working directory path for automatic project routing"),
 			"env":    prop("string", "Optional workspace environment slug (defaults to active environment)"),
 			"alias":  prop("string", "Optional search engine alias (omit to use project default or list all clusters)"),
 			"search": prop("string", "Optional substring filter for index/core names"),
+			"limit":  prop("integer", "Max indices to return (default 20, max 200)"),
 		}),
 		Visible: func(sc policy.Scopes) bool { return sc.AllowsSearch("*") || len(sc.SearchAliases) > 0 },
 		Handle: func(ctx context.Context, c ToolCallContext) (ToolResult, error) {
 			if s.search == nil {
 				return ToolResult{}, errors.New("search connector unavailable")
+			}
+			limit := argInt(c.Args, "limit", 20)
+			if limit <= 0 {
+				limit = 20
+			}
+			if limit > 200 {
+				limit = 200
 			}
 			alias := argStr(c.Args, "alias")
 			if alias == "" {
@@ -100,10 +108,15 @@ func (s *Server) registerExtensionTools() {
 					if iErr != nil {
 						return ToolResult{Target: se.Alias}, iErr
 					}
+					total := len(indices)
+					truncated := total > limit
+					if truncated {
+						indices = indices[:limit]
+					}
 					return ToolResult{
-						Data:           map[string]any{"engine": se.Alias, "kind": se.Kind, "default_index": se.DefaultIndex, "indices": indices},
+						Data:           map[string]any{"engine": se.Alias, "kind": se.Kind, "default_index": se.DefaultIndex, "total_indices": total, "truncated": truncated, "indices": indices},
 						Target:         se.Alias,
-						PrivacySummary: fmt.Sprintf("%s · %d indices/cores", se.Kind, len(indices)),
+						PrivacySummary: fmt.Sprintf("%s · %d/%d indices/cores", se.Kind, len(indices), total),
 					}, nil
 				}
 				all, _ := s.store.ListSearchEngines()
@@ -137,10 +150,15 @@ func (s *Server) registerExtensionTools() {
 			if err != nil {
 				return ToolResult{Target: se.Alias}, err
 			}
+			total := len(indices)
+			truncated := total > limit
+			if truncated {
+				indices = indices[:limit]
+			}
 			return ToolResult{
-				Data:           map[string]any{"engine": se.Alias, "kind": se.Kind, "indices": indices},
+				Data:           map[string]any{"engine": se.Alias, "kind": se.Kind, "total_indices": total, "truncated": truncated, "indices": indices},
 				Target:         se.Alias,
-				PrivacySummary: fmt.Sprintf("%s · %d indices/cores", se.Kind, len(indices)),
+				PrivacySummary: fmt.Sprintf("%s · %d/%d indices/cores", se.Kind, len(indices), total),
 			}, nil
 		},
 	})

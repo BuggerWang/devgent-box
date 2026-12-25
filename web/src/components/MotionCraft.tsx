@@ -124,15 +124,23 @@ export function SpotlightSurface({
   children,
   className = '',
   style,
-}: {
+  onMouseMove: userMouseMove,
+  ...rest
+}: React.HTMLAttributes<HTMLDivElement> & {
   children: React.ReactNode;
-  className?: string;
-  style?: React.CSSProperties;
 }) {
-  const onMouseMove = usePointerSpotlight();
+  const trackSpotlight = usePointerSpotlight();
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      trackSpotlight(e);
+      userMouseMove?.(e);
+    },
+    [trackSpotlight, userMouseMove]
+  );
   return (
     <div
-      onMouseMove={onMouseMove}
+      {...rest}
+      onMouseMove={handleMouseMove}
       style={style}
       className={cn('relative overflow-hidden spotlight-card', className)}
     >

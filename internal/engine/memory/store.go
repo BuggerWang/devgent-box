@@ -242,6 +242,10 @@ func (e *Engine) SyncNow(ctx context.Context) (SyncReport, error) {
 
 			parsedList, nextOff, pErr := col.ParseFile(path, fromOff, startIdx)
 			if pErr != nil {
+				report.FailedFiles++
+				if len(report.Errors) < 10 {
+					report.Errors = append(report.Errors, fmt.Sprintf("%s (%s): %v", col.ClientID(), filepath.Base(path), pErr))
+				}
 				continue
 			}
 
@@ -253,9 +257,14 @@ func (e *Engine) SyncNow(ctx context.Context) (SyncReport, error) {
 					continue
 				}
 				n, uErr := e.upsertParsedSession(parsed, fromOff == 0)
-				if uErr == nil {
-					newTurns += n
+				if uErr != nil {
+					report.FailedFiles++
+					if len(report.Errors) < 10 {
+						report.Errors = append(report.Errors, fmt.Sprintf("%s upsert (%s): %v", col.ClientID(), filepath.Base(path), uErr))
+					}
+					continue
 				}
+				newTurns += n
 				if len(parsed.Turns) > 0 {
 					if endIdx := parsed.Turns[len(parsed.Turns)-1].Index + 1; endIdx > lastIdx {
 						lastIdx = endIdx
@@ -867,28 +876,33 @@ func (e *Engine) BuildHandoffDraft(sessionID string, fromIdx, toIdx, maxTokens i
 	if maxTokens <= 0 {
 		maxTokens = 1200
 	}
-	sess, msgs, err := e.GetSessionMessages(sessionID, 400, 0)
-	if err != nil {
-		return HandoffDraft{}, err
-	}
-	if sess == nil {
-		return HandoffDraft{}, fmt.Errorf("session %q not found", sessionID)
-	}
 
+	var sess *SessionSummary
 	var selected []MessageRow
+	var err error
 	if fromIdx >= 0 && toIdx >= fromIdx {
+		var msgs []MessageRow
+		sess, msgs, err = e.GetSessionMessagesOrdered(sessionID, toIdx-fromIdx+1, fromIdx, false)
+		if err != nil {
+			return HandoffDraft{}, err
+		}
+		if sess == nil {
+			return HandoffDraft{}, fmt.Errorf("session %q not found", sessionID)
+		}
 		for _, m := range msgs {
 			if m.MsgIndex >= fromIdx && m.MsgIndex <= toIdx {
 				selected = append(selected, m)
 			}
 		}
 	} else {
-		// Default: last 10 turns for a concise handoff.
-		start := len(msgs) - 10
-		if start < 0 {
-			start = 0
+		// Default: actual latest 12 turns (handles 800+ turn sessions without truncating at #400).
+		sess, selected, err = e.loadRecentTurnsChronological(sessionID, 12)
+		if err != nil {
+			return HandoffDraft{}, err
 		}
-		selected = msgs[start:]
+		if sess == nil {
+			return HandoffDraft{}, fmt.Errorf("session %q not found", sessionID)
+		}
 	}
 
 	var linkedMem []MemoryEntry

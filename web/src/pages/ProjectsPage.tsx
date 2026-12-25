@@ -1,4 +1,5 @@
 import { ContextPickerPill, TopbarButton, TopbarSlot, UnderlineTabs } from '../components/WorkbenchChrome';
+import { useI18n } from '../lib/i18n';
 import { CodeRulesPanel } from '../components/CodeRulesPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -123,6 +124,7 @@ export function ProjectsPage({
   onOpenSettings?: (tab?: 'appearance' | 'ai' | 'storage' | 'about') => void;
 }) {
   const toast = useToast();
+  const { tx } = useI18n();
   const [subTab, setSubTab] = useState<ProjectSubTab>(initialSubTab);
   const [copiedKey, setCopiedKey] = useState('');
 
@@ -742,19 +744,19 @@ export function ProjectsPage({
                 activeId={activeWorkspace.id}
                 onSelect={onSelectWorkspace}
                 onAdd={onOpenCreateWorkspace}
-                addLabel="导入代码库"
-                searchPlaceholder="搜索代码库名称或路径..."
+                addLabel={tx('导入代码库', 'Add Repository')}
+                searchPlaceholder={tx('搜索代码库名称或路径...', 'Search repository name or path...')}
                 widthClass="w-[168px]"
               />
               <UnderlineTabs
                 value={activeGroup}
                 onChange={switchGroup}
                 items={[
-                  { id: 'overview', label: '概览', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-                  { id: 'code', label: '代码', icon: <Code2 className="w-3.5 h-3.5" /> },
+                  { id: 'overview', label: tx('概览', 'Overview'), icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+                  { id: 'code', label: tx('代码', 'Code'), icon: <Code2 className="w-3.5 h-3.5" /> },
                   {
                     id: 'knowledge',
-                    label: '文档与规则',
+                    label: tx('文档与规则', 'Docs & Rules'),
                     icon: <BookOpen className="w-3.5 h-3.5" />,
                     badge: runbooks.length + constraints.length + rulesCount || undefined,
                   },
@@ -783,13 +785,13 @@ export function ProjectsPage({
                   setBranchData(br);
                 }}
               />
-              <AppTooltip content={`复制项目路径：${activeWorkspace.path}`} side="bottom">
+              <AppTooltip content={`${tx('复制项目路径', 'Copy repo path')}: ${activeWorkspace.path}`} side="bottom">
                 <TopbarButton
                   onClick={async () => {
                     await navigator.clipboard.writeText(activeWorkspace.path).catch(() => {});
                     setCopiedKey('path');
                     setTimeout(() => setCopiedKey((cur) => (cur === 'path' ? '' : cur)), 1500);
-                    toast('已复制项目路径');
+                    toast(tx('已复制项目路径', 'Path copied'));
                   }}
                 >
                   <MorphCopyIcon copied={copiedKey === 'path'} className="w-3.5 h-3.5" />
@@ -800,19 +802,19 @@ export function ProjectsPage({
                   className="h-[30px] w-[30px] inline-flex items-center justify-center border border-[var(--border-subtle)] hover:border-rose-500/40 bg-[var(--bg-surface-solid)]/85"
                   onConfirm={async () => {
                     await api.deleteWorkspace(activeWorkspace.id);
-                    toast('已移除代码库');
+                    toast(tx('已移除代码库', 'Repository removed'));
                     onWorkspacesChanged();
                   }}
                 />
               )}
-              <TopbarButton primary onClick={onOpenCreateWorkspace} title="添加代码库">
+              <TopbarButton primary onClick={onOpenCreateWorkspace} title={tx('添加代码库', 'Add repository')}>
                 <Plus className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">添加代码库</span>
+                <span className="hidden xl:inline">{tx('添加代码库', 'Add Repo')}</span>
               </TopbarButton>
             </>
           ) : (
             <TopbarButton primary onClick={onOpenCreateWorkspace}>
-              <Plus className="w-3.5 h-3.5" /> 添加代码库
+              <Plus className="w-3.5 h-3.5" /> {tx('添加代码库', 'Add Repository')}
             </TopbarButton>
           )
         }

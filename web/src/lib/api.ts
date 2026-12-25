@@ -568,7 +568,15 @@ export interface AuditLog {
 export interface OverviewData {
   audit_stats: { total_today: number; denied: number; avg_latency_ms: number };
   recent_logs: AuditLog[];
-  counts: { sql: number; redis: number; ssh: number; env_vars: number; active_tokens: number };
+  counts: {
+    sql: number;
+    redis: number;
+    search?: number;
+    ssh: number;
+    workspaces?: number;
+    env_vars: number;
+    active_tokens: number;
+  };
   vault_mode: string;
 }
 
@@ -1634,6 +1642,14 @@ export const api = {
     req<{ session: MemorySession; messages: MemoryMessage[] }>(
       `/api/memory/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}&offset=${offset}&order=${order}`
     ),
+  memoryExportSession: (
+    sessionId: string,
+    payload: { target: 'codex' | 'claude_code'; work_dir?: string; max_turns?: number; max_tokens?: number }
+  ) =>
+    req<MemoryExportResult>(`/api/memory/sessions/${encodeURIComponent(sessionId)}/export`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   memoryToggleStar: (sessionId: string, starred: boolean) =>
     req<{ ok: boolean; starred: boolean }>(`/api/memory/sessions/${encodeURIComponent(sessionId)}/star`, {
       method: 'PATCH',
@@ -2214,11 +2230,25 @@ export interface MemorySyncReport {
   scanned_files: number;
   updated_files: number;
   skipped_files: number;
+  failed_files?: number;
+  errors?: string[];
   new_turns: number;
   by_client: Record<string, number>;
   duration_ms: number;
   last_synced_at: string;
   collector_count: number;
+}
+
+export interface MemoryExportResult {
+  target: 'codex' | 'claude_code' | string;
+  target_name: string;
+  session_id: string;
+  file_path: string;
+  work_dir: string;
+  exported_turns: number;
+  total_turns: number;
+  est_tokens: number;
+  resume_command: string;
 }
 
 export interface MemorySourceStatus {
