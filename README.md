@@ -306,6 +306,10 @@ web/                      React + TypeScript 控制台，并嵌入最终二进�
 
 Devgent Box 正在持续迭代，欢迎提交 [Issue](https://github.com/BuggerWang/devgent-box/issues) 或 Pull Request。
 
+## 社区与友链
+
+本项目认可并支持 [LINUX DO](https://linux.do/) 社区开源分享精神，欢迎前往社区交流与反馈。
+
 ## 开源协议
 
 MIT License，详见 [LICENSE](./LICENSE)。
